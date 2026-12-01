@@ -268,6 +268,7 @@ impl WasmMesherConfig {
         biome_resolver: Option<Arc<BiomeResolver>>,
         colormaps: Option<Arc<VanillaColormaps>>,
         ctm_solver: Option<Arc<CtmSolver>>,
+        painting_variants: Option<Arc<std::collections::HashMap<String, (u8, u8, String)>>>,
     ) -> MesherConfig {
         MesherConfig {
             coordinate_system: self.coordinate_system,
@@ -282,7 +283,7 @@ impl WasmMesherConfig {
             biome_resolver,
             colormaps,
             custom_aliases: None,
-            painting_variants: None,
+            painting_variants,
             enable_alternate_blocks: self.enable_alternate_blocks,
             enable_random_offsets: self.enable_random_offsets,
             enable_animated_textures: self.enable_animated_textures,

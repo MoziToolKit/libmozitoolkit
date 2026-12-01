@@ -286,20 +286,27 @@ fn apply_static_entity_delta_to_world(
     let mut affected = Vec::new();
     {
         let mut w = lock_world_write(world);
-        for uuid in removals {
-            for (&coord, sec) in &w.storage.sections {
-                if sec
-                    .static_entities
-                    .iter()
-                    .any(|e| e.entity_uuid.as_deref() == Some(uuid.as_str()))
-                    && !affected.contains(&coord)
-                {
-                    affected.push(coord);
+        let record_uuid_sections =
+            |storage: &mtk_voxel::VoxelStorage, uuid: &str, affected: &mut Vec<IVec3>| {
+                for (&coord, sec) in &storage.sections {
+                    if sec
+                        .static_entities
+                        .iter()
+                        .any(|e| e.entity_uuid.as_deref() == Some(uuid))
+                        && !affected.contains(&coord)
+                    {
+                        affected.push(coord);
+                    }
                 }
-            }
+            };
+        for uuid in removals {
+            record_uuid_sections(&w.storage, uuid, &mut affected);
             w.storage.remove_static_entity_by_uuid(uuid);
         }
         for se in upserts {
+            if let Some(ref uuid) = se.entity_uuid {
+                record_uuid_sections(&w.storage, uuid, &mut affected);
+            }
             let sec_coord = IVec3::new(
                 se.block_pos[0].div_euclid(16),
                 se.block_pos[1].div_euclid(16),
@@ -527,5 +534,51 @@ mod tests {
             SeqOutcome::Gap { expected: 43 }
         );
         assert_eq!(state.sequence, 42, "a gap must not move the sequence");
+    }
+
+    #[test]
+    fn static_entity_delta_upsert_across_sections_reports_both_old_and_new_sections() {
+        use glam::IVec3;
+        use mtk_core::Direction;
+        use mtk_model::{StaticEntityData, StaticEntityKind};
+        use mtk_voxel::VoxelWorld;
+        use std::sync::{Arc, RwLock};
+
+        let world = Arc::new(RwLock::new(VoxelWorld::new(None, None, None)));
+        let mut state = SessionState::default();
+
+        let initial = StaticEntityData {
+            entity_uuid: Some("ent-1".to_string()),
+            pos: [2.5, 4.5, 2.5],
+            block_pos: [2, 4, 2],
+            facing: Direction::North,
+            kind: StaticEntityKind::Painting {
+                variant: "minecraft:kebab".to_string(),
+            },
+        };
+        let moved = StaticEntityData {
+            entity_uuid: Some("ent-1".to_string()),
+            pos: [34.5, 4.5, 2.5],
+            block_pos: [34, 4, 2],
+            facing: Direction::North,
+            kind: StaticEntityKind::Painting {
+                variant: "minecraft:kebab".to_string(),
+            },
+        };
+
+        let first =
+            super::apply_static_entity_delta_to_world(&[initial], &[], &mut state, &world, true);
+        assert_eq!(first, vec![IVec3::new(0, 0, 0)]);
+
+        let second =
+            super::apply_static_entity_delta_to_world(&[moved], &[], &mut state, &world, true);
+        assert!(
+            second.contains(&IVec3::new(0, 0, 0)),
+            "old section (0,0,0) must be reported in affected sections: {second:?}"
+        );
+        assert!(
+            second.contains(&IVec3::new(2, 0, 0)),
+            "new section (2,0,0) must be reported in affected sections: {second:?}"
+        );
     }
 }

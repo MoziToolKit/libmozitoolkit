@@ -1,5 +1,6 @@
 //! In-memory `.mtkcache` loader for WebAssembly save & modded world rendering.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use js_sys::Uint8Array;
@@ -26,6 +27,7 @@ pub struct WasmAssetCache {
     biome_resolver: Arc<BiomeResolver>,
     colormaps: Option<Arc<VanillaColormaps>>,
     ctm_solver: Option<Arc<CtmSolver>>,
+    painting_variants: Option<Arc<HashMap<String, (u8, u8, String)>>>,
 }
 
 #[wasm_bindgen]
@@ -60,6 +62,10 @@ impl WasmAssetCache {
             .load_ctm_solver()
             .map_err(|e| JsValue::from_str(&e.to_string()))?
             .map(Arc::new);
+        let painting_variants = reader
+            .load_painting_variants()
+            .map_err(|e| JsValue::from_str(&e.to_string()))?
+            .map(Arc::new);
 
         Ok(Self {
             reader: Arc::new(reader),
@@ -70,6 +76,7 @@ impl WasmAssetCache {
             biome_resolver,
             colormaps,
             ctm_solver,
+            painting_variants,
         })
     }
 
@@ -129,6 +136,10 @@ impl WasmAssetCache {
 
     pub(crate) fn ctm_solver(&self) -> Option<Arc<CtmSolver>> {
         self.ctm_solver.clone()
+    }
+
+    pub(crate) fn painting_variants(&self) -> Option<Arc<HashMap<String, (u8, u8, String)>>> {
+        self.painting_variants.clone()
     }
 
     pub(crate) fn load_banner_baker(&self) -> Result<BannerBaker, String> {

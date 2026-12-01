@@ -122,6 +122,7 @@ impl WasmScenePackage {
             self.biome_resolver.clone(),
             self.colormaps.clone(),
             self.ctm_solver.clone(),
+            None,
         );
         let culler = cfg.to_face_culler();
 

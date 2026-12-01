@@ -52,6 +52,7 @@ pub struct WasmSaveWorld {
     biome_resolver: Arc<BiomeResolver>,
     colormaps: Option<Arc<VanillaColormaps>>,
     ctm_solver: Option<Arc<CtmSolver>>,
+    painting_variants: Option<Arc<std::collections::HashMap<String, (u8, u8, String)>>>,
     world: VoxelWorld,
     has_initial_mesh: bool,
     last_config: Option<WasmMesherConfig>,
@@ -100,6 +101,7 @@ impl WasmSaveWorld {
         let biome_resolver = cache.biome_resolver();
         let colormaps = cache.colormaps();
         let ctm_solver = cache.ctm_solver();
+        let painting_variants = cache.painting_variants();
         let banner_baker = cache
             .load_banner_baker()
             .map_err(|e| JsValue::from_str(&e))?;
@@ -114,6 +116,7 @@ impl WasmSaveWorld {
             Some(Arc::clone(&biome_resolver)),
             colormaps.clone(),
             ctm_solver.clone(),
+            painting_variants.clone(),
         );
         let culler = default_cfg.to_face_culler();
         let mut world = VoxelWorld::new(Some(config), Some(culler), Some(Arc::clone(&base_models)));
@@ -127,6 +130,7 @@ impl WasmSaveWorld {
             biome_resolver,
             colormaps,
             ctm_solver,
+            painting_variants,
             world,
             has_initial_mesh: false,
             last_config: None,
@@ -316,6 +320,7 @@ impl WasmSaveWorld {
                 Some(Arc::clone(&self.biome_resolver)),
                 self.colormaps.clone(),
                 self.ctm_solver.clone(),
+                self.painting_variants.clone(),
             );
             self.world.culler = effective.to_face_culler();
             self.world.set_config(next_config);

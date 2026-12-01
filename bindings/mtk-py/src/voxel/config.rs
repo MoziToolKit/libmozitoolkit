@@ -91,6 +91,7 @@ impl PyMesherConfig {
             weld_mode: parsed_weld_mode,
             coordinate_system: coord_sys,
             atlas_address_map: atlas.map(|a| Arc::new(a.inner.address_map.clone())),
+            painting_variants: atlas.and_then(|a| a.painting_variants.clone()),
             biome_resolver: biome_resolver.map(|r| Arc::new(r.inner.clone())),
             custom_aliases: custom_aliases.map(Arc::new),
             enable_alternate_blocks,

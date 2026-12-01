@@ -56,14 +56,14 @@
 | **会话状态** | `SyncLifecycle` | 会话生命周期状态枚举（`Connecting`, `ReceivingBaseline`, `ValidatingHash`, `Live`, 等）。 |
 | **事件流** | `SyncEvent` | 宿主订阅的高阶事件枚举（`WorldMeshReady`, `StreamProgress`, `DeltaApplied`, `SelectionUpdated`, 等）。 |
 | **进度归一** | `normalize_stream_progress` | 权威两阶段进度归一化算子（将 download 与 meshing 阶段平滑映射至单调 0..100%）。 |
-| **协议模型** | `Packet`, `DeltaChangeEntry` | 强类型 RFC v3.1 / v3.2 二进制通信数据包枚举与增量修改条目。 |
+| **协议模型** | `Packet`, `DeltaChangeEntry` | 强类型 Protocol v5 二进制通信数据包枚举与增量修改条目。 |
 | **协议编解码** | `decode_packet`, `encode_packet` | 零拷贝二进制数据包解码与小端序封包。 |
 | **哈希校验 SSOT**| `compute_sparse_state_hash`, `compute_sparse_state_hash_for_storage`, `compute_sparse_state_hash_for_point_cloud` | 基于 xxHash64 的权威 3D 稀疏世界指纹计算，保障 0ms 重连与一致性自愈。 |
-| **协议常量与枚举**| `Opcode`, `SyncDecision`, `PROTOCOL_MAGIC`, `PROTOCOL_VERSION` | RFC v3.1 / v3.2 协议规范常量与指令码。 |
+| **协议常量与枚举**| `Opcode`, `SyncDecision`, `PROTOCOL_MAGIC`, `PROTOCOL_VERSION` | Protocol v5（`0x05`）协议规范常量与指令码。 |
 
 ---
 
-## 3. 二进制网络协议规范 (RFC v3.1 & v3.2)
+## 3. 二进制网络协议规范 (Protocol v5)
 
 ### 3.1 数据包头部与版本协商
 

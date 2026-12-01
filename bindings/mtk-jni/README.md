@@ -4,7 +4,7 @@
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)](https://www.gnu.org/licenses/gpl-3.0.html)
 
 **`mtk-jni`** 是 `libmozitoolkit` 原生核心的高性能 Java Native Interface (JNI) 绑定 Crate。
-作为专为 Minecraft 服务端伴生模组（[`yefira`](https://github.com/MoziToolKit/yefira)）与 JVM 数据管道量身打造的跨平台底层扩展，它将 Protocol v4（`0x04`）二进制流式封包、xxHash64 权威指纹计算与多线程异步 WebSocket 服务端（`LiveSyncServer`）全量下沉至 Rust 原生层，消除 JVM 垃圾回收（GC）暂停与低效对象分配。
+作为专为 Minecraft 服务端伴生模组（[`yefira`](https://github.com/MoziToolKit/yefira)）与 JVM 数据管道量身打造的跨平台底层扩展，它将 Protocol v5（`0x05`）二进制流式封包、xxHash64 权威指纹计算、静态实体原版 NBT 统一解码与多线程异步 WebSocket/IPC 服务端（`LiveSyncServer`）全量下沉至 Rust 原生层，消除 JVM 垃圾回收（GC）暂停与低效对象分配。
 
 ---
 
@@ -119,7 +119,24 @@ public static native void nativeServerSubmitDeltas(
 public static native void nativeServerBroadcastPacket(long handle, byte[] data);
 ```
 
-### 2.4 Protocol v4 事件轮询
+### 2.4 Protocol v5 静态实体能力协商与流式推送
+```java
+// 查询所有已连接客户端在 Hello 握手中声明的静态实体类型并集（如 minecraft:painting, minecraft:item_frame）
+public static native String[] nativeServerGetSubscribedEntities(long handle);
+
+// 将原版实体 NBT（entity.saveWithoutId）交由 Rust 统一解码并推送全量静态实体基线（0x13）
+// clientId <= 0 时广播给所有客户端
+public static native boolean nativeServerPublishBaselineStaticEntities(
+    long handle, long clientId, String[] uuids, byte[][] nbtPayloads
+);
+
+// 增量推送静态实体新增/更新（原版 NBT）与 UUID 删除（0x14）
+public static native boolean nativeServerPushStaticEntityDelta(
+    long handle, String[] upsertUuids, byte[][] upsertNbtPayloads, String[] removalUuids
+);
+```
+
+### 2.5 Protocol v5 事件轮询
 ```java
 // 原生事件轮询 (client_connected=1, client_disconnected=2, baseline_requested=3, client_resync=4, warning=5)
 public static native ServerEvent[] nativeServerPollEvents(long handle);

@@ -90,6 +90,7 @@ impl PyScenePackageReader {
                 skipped_animations: Vec::new(),
             },
             banner_baker: None,
+            painting_variants: None,
         });
         dict.set_item("atlas", atlas_val)?;
 

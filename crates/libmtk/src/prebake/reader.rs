@@ -200,6 +200,38 @@ impl AssetCacheReader {
         Ok(Some(solver))
     }
 
+    /// Loads painting variant dimensions `(width, height, asset_id)` from the packaged
+    /// `entities/painting_variants` chunk for direct injection into `MesherConfig::painting_variants`.
+    pub fn load_painting_variants(
+        &self,
+    ) -> Result<Option<HashMap<String, (u8, u8, String)>>, MtkError> {
+        let Some(raw) = self.contents().painting_variants()? else {
+            return Ok(None);
+        };
+        let mut parsed = HashMap::with_capacity(raw.len());
+        for (variant_id, val) in raw {
+            let width = val
+                .get("width")
+                .and_then(|v| v.as_u64())
+                .and_then(|w| u8::try_from(w).ok())
+                .unwrap_or(1)
+                .max(1);
+            let height = val
+                .get("height")
+                .and_then(|v| v.as_u64())
+                .and_then(|h| u8::try_from(h).ok())
+                .unwrap_or(1)
+                .max(1);
+            let asset_id = val
+                .get("asset_id")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .unwrap_or_else(|| variant_id.clone());
+            parsed.insert(variant_id, (width, height, asset_id));
+        }
+        Ok(Some(parsed))
+    }
+
     /// Loads a pre-populated `BannerBaker` containing cached base cloth and pattern sprites.
     pub fn load_banner_baker(&self) -> Result<mtk_texture::BannerBaker, MtkError> {
         let mut baker = mtk_texture::BannerBaker::default();

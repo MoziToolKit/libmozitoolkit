@@ -18,6 +18,8 @@ use crate::resource::PyResourcePackStack;
 pub struct PyBakedAtlas {
     pub(crate) inner: BakedAtlas,
     pub(crate) banner_baker: Option<std::sync::Arc<mtk_texture::BannerBaker>>,
+    pub(crate) painting_variants:
+        Option<std::sync::Arc<std::collections::HashMap<String, (u8, u8, String)>>>,
 }
 
 fn chunk_meta_to_dict<'py>(
@@ -74,6 +76,7 @@ impl PyBakedAtlas {
                 skipped_animations: Vec::new(),
             },
             banner_baker: None,
+            painting_variants: None,
         })
     }
 
@@ -285,6 +288,7 @@ impl PyAtlasBuilder {
         Ok(PyBakedAtlas {
             inner: baked,
             banner_baker: None,
+            painting_variants: None,
         })
     }
 }

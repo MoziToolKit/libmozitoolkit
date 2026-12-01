@@ -223,6 +223,12 @@ impl PyAssetCache {
             .load_atlas_mapping()
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
         let banner_baker = self.inner.load_banner_baker().ok().map(std::sync::Arc::new);
+        let painting_variants = self
+            .inner
+            .load_painting_variants()
+            .ok()
+            .flatten()
+            .map(std::sync::Arc::new);
         Ok(crate::texture::PyBakedAtlas {
             inner: mtk_texture::BakedAtlas {
                 chunks: Vec::new(),
@@ -230,6 +236,7 @@ impl PyAssetCache {
                 skipped_animations: Vec::new(),
             },
             banner_baker,
+            painting_variants,
         })
     }
 

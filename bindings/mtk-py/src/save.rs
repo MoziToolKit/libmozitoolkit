@@ -241,6 +241,11 @@ pub fn load_and_mesh_minecraft_save(
             if let Ok(baker) = reader.load_banner_baker() {
                 world.set_banner_baker(baker);
             }
+            if world.config.painting_variants.is_none() {
+                if let Ok(Some(variants)) = reader.load_painting_variants() {
+                    world.config.painting_variants = Some(std::sync::Arc::new(variants));
+                }
+            }
         }
     }
 

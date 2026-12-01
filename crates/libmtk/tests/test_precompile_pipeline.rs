@@ -507,5 +507,14 @@ fn test_precompile_extensible_metadata_chunks_roundtrip() {
     assert_eq!(kebab["width"].as_u64(), Some(1));
     assert_eq!(kebab["height"].as_u64(), Some(1));
 
+    let parsed_variants = reader
+        .load_painting_variants()
+        .expect("load_painting_variants")
+        .expect("parsed painting_variants must exist");
+    assert_eq!(
+        parsed_variants.get("minecraft:kebab"),
+        Some(&(1u8, 1u8, "minecraft:kebab".to_string()))
+    );
+
     let _ = fs::remove_dir_all(&temp_cache_dir);
 }
