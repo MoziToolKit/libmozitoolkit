@@ -33,11 +33,11 @@ impl VoxelPointCloud {
             effective_config.selection_bounds = Some(([bx, by, bz], [sx, sy, sz]));
         }
 
-        // Pre-estimate non-air block count for single reallocation
+        // Pre-estimate non-air block + static entity count for single reallocation
         let total_est: usize = non_empty
             .iter()
             .filter_map(|c| storage.sections.get(c))
-            .map(|sec| sec.non_air_count as usize)
+            .map(|sec| sec.non_air_count as usize + sec.static_entities.len())
             .sum();
 
         let mut cloud = Self::with_capacity(total_est);
@@ -157,6 +157,46 @@ impl VoxelPointCloud {
                         }
                     }
                 }
+
+                // Append static entities anchored in this section at their floating-point center position,
+                // carrying their full visual NBT JSON in `entity_palette`.
+                for se in &sec.static_entities {
+                    let [wx, wy, wz] = se.block_pos;
+                    if !is_fully_inside && !storage.contains(wx, wy, wz) {
+                        continue;
+                    }
+                    let center = Vec3::from(se.visual_center());
+                    let transformed = effective_config.transform_position(center);
+                    let biome = storage.get_biome(wx, wy, wz);
+
+                    cloud.positions.extend_from_slice(&[
+                        transformed.x,
+                        transformed.y,
+                        transformed.z,
+                    ]);
+                    cloud.block_x.push(wx);
+                    cloud.block_y.push(wy);
+                    cloud.block_z.push(wz);
+                    cloud.state_indices.push(palette_index(
+                        &mut cloud.state_palette,
+                        &mut state_map,
+                        se.state_id(),
+                    ));
+                    cloud.biome_indices.push(palette_index(
+                        &mut cloud.biome_palette,
+                        &mut biome_map,
+                        biome,
+                    ));
+                    cloud.light_levels.push(0);
+
+                    let json_str = se.to_visual_json();
+                    let ent_idx =
+                        palette_index(&mut cloud.entity_palette, &mut entity_map, &json_str);
+                    if cloud.entity_indices.len() < cloud.len() - 1 {
+                        cloud.entity_indices.resize(cloud.len() - 1, -1);
+                    }
+                    cloud.entity_indices.push(ent_idx);
+                }
             }
         }
 
@@ -209,20 +249,30 @@ impl VoxelPointCloud {
                 .sections
                 .entry(sec_coord)
                 .or_insert_with(|| SectionStorage::new(sec_coord));
-            sec.set_local(lx, ly, lz, state);
 
+            let mut handled_as_static_entity = false;
             if has_entities {
                 let ent_idx = self.entity_indices[i];
                 if ent_idx >= 0 {
                     if let Some(json_str) = self.entity_palette.get(ent_idx as usize) {
-                        if let Some(entity_data) =
+                        if let Some(static_entity) =
+                            mtk_model::StaticEntityData::from_visual_json(json_str)
+                        {
+                            sec.static_entities.push(static_entity);
+                            handled_as_static_entity = true;
+                        } else if let Some(entity_data) =
                             mtk_model::BlockEntityData::from_visual_json(json_str)
                         {
+                            sec.set_local(lx, ly, lz, state);
                             let local_idx = crate::storage::block_index(lx, ly, lz) as u16;
                             sec.set_block_entity(local_idx, Some(entity_data));
+                            handled_as_static_entity = true;
                         }
                     }
                 }
+            }
+            if !handled_as_static_entity {
+                sec.set_local(lx, ly, lz, state);
             }
 
             // Rebuild the section-level 4x4x4 quart biomes from the per-point data so the

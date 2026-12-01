@@ -47,20 +47,30 @@ impl PointCloudVoxelSource {
             let sec = sections
                 .entry(sec_coord)
                 .or_insert_with(|| SectionStorage::new(sec_coord));
-            sec.set_local(lx, ly, lz, state);
 
+            let mut handled_as_static_entity = false;
             if has_entities {
                 let ent_idx = cloud.entity_indices[i];
                 if ent_idx >= 0 {
                     if let Some(json_str) = cloud.entity_palette.get(ent_idx as usize) {
-                        if let Some(entity_data) =
+                        if let Some(static_entity) =
+                            mtk_model::StaticEntityData::from_visual_json(json_str)
+                        {
+                            sec.static_entities.push(static_entity);
+                            handled_as_static_entity = true;
+                        } else if let Some(entity_data) =
                             mtk_model::BlockEntityData::from_visual_json(json_str)
                         {
+                            sec.set_local(lx, ly, lz, state);
                             let local_idx = crate::storage::block_index(lx, ly, lz) as u16;
                             sec.set_block_entity(local_idx, Some(entity_data));
+                            handled_as_static_entity = true;
                         }
                     }
                 }
+            }
+            if !handled_as_static_entity {
+                sec.set_local(lx, ly, lz, state);
             }
 
             if let Some(biome) = cloud.biome_at(i) {

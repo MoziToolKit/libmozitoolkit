@@ -76,4 +76,32 @@ impl StaticEntityData {
             _ => None,
         }
     }
+
+    /// Canonical identifier string used as the point state in `VoxelPointCloud` / `SparseVoxelPayload`.
+    #[inline]
+    pub fn state_id(&self) -> &'static str {
+        match &self.kind {
+            StaticEntityKind::Painting { .. } => "minecraft:painting",
+            StaticEntityKind::ItemFrame { glowing: true, .. } => "minecraft:glow_item_frame",
+            StaticEntityKind::ItemFrame { glowing: false, .. } => "minecraft:item_frame",
+        }
+    }
+
+    /// World-space floating-point center position of this static entity (used as the point-cloud vertex).
+    #[inline]
+    pub fn visual_center(&self) -> [f32; 3] {
+        self.pos
+    }
+
+    /// Serializes this static entity into canonical visual JSON for `entity_palette` storage.
+    pub fn to_visual_json(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
+
+    /// Deserializes a `StaticEntityData` from an `entity_palette` visual JSON string.
+    ///
+    /// Returns `None` for `BlockEntityData` JSON entries (which use `{"id": ...}` rather than `{"kind": ...}`).
+    pub fn from_visual_json(json: &str) -> Option<Self> {
+        serde_json::from_str::<Self>(json).ok()
+    }
 }

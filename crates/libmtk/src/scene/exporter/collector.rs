@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use mtk_model::{BakedModelDatabase, BlockEntityData};
+use mtk_model::{BakedModelDatabase, BlockEntityData, StaticEntityData, StaticEntityKind};
 use mtk_voxel::{FluidType, SparseVoxelPayload};
 
 /// Collected asset identifiers needed by the scene.
@@ -31,47 +31,7 @@ pub fn collect_needed_assets(
     // 1. Inspect blockstates and their model elements / faces
     for state in &voxels.state_palette {
         needed_blockstates.insert(state.clone());
-        if let Some(model) = source_models.get(state) {
-            for elem in &model.elements {
-                for face in elem.faces.values() {
-                    if !face.texture.is_empty() {
-                        needed_textures.insert(face.texture.clone());
-                    }
-                }
-            }
-            for face in &model.faces {
-                if !face.texture.is_empty() {
-                    needed_textures.insert(face.texture.clone());
-                }
-            }
-            for obj_face in &model.obj_faces {
-                if !obj_face.texture.is_empty() {
-                    needed_textures.insert(obj_face.texture.clone());
-                }
-            }
-        }
-
-        if let Some(group) = source_models.get_variant_group(state) {
-            for model in &group.models {
-                for elem in &model.elements {
-                    for face in elem.faces.values() {
-                        if !face.texture.is_empty() {
-                            needed_textures.insert(face.texture.clone());
-                        }
-                    }
-                }
-                for face in &model.faces {
-                    if !face.texture.is_empty() {
-                        needed_textures.insert(face.texture.clone());
-                    }
-                }
-                for obj_face in &model.obj_faces {
-                    if !obj_face.texture.is_empty() {
-                        needed_textures.insert(obj_face.texture.clone());
-                    }
-                }
-            }
-        }
+        collect_model_textures(state, source_models, &mut needed_textures);
     }
 
     // 2. Canonical fluid resolution via FluidType
@@ -101,29 +61,68 @@ pub fn collect_needed_assets(
         }
     }
 
-    // 3. Inspect block entity visual NBTs for custom texture identifiers
+    // 3. Inspect block entity & static entity visual NBTs for models and custom texture identifiers
     for entity_json in &voxels.entity_palette {
-        if let Some(be) = BlockEntityData::from_visual_json(entity_json) {
-            if let Some(tex) = be.texture_identifier() {
-                needed_textures.insert(tex);
-            }
-            match &be {
-                BlockEntityData::DecoratedPot { sherds } => {
-                    for sherd in sherds.iter().flatten() {
-                        needed_textures.insert(BlockEntityData::sherd_texture(Some(sherd)));
+        if let Some(se) = StaticEntityData::from_visual_json(entity_json) {
+            match &se.kind {
+                StaticEntityKind::Painting { variant } => {
+                    let (ns, path) = variant.split_once(':').unwrap_or(("minecraft", variant));
+                    let front_tex = if path.starts_with("painting/") {
+                        format!("{ns}:{path}")
+                    } else {
+                        format!("{ns}:painting/{path}")
+                    };
+                    needed_textures.insert(front_tex);
+                    needed_textures.insert("minecraft:painting/back".to_string());
+                }
+                StaticEntityKind::ItemFrame {
+                    glowing,
+                    invisible,
+                    item,
+                    ..
+                } => {
+                    let has_map = item.as_ref().and_then(|i| i.map_id).is_some();
+                    if !invisible {
+                        let frame_state = match (*glowing, has_map) {
+                            (false, false) => "minecraft:item_frame[map=false]",
+                            (false, true) => "minecraft:item_frame[map=true]",
+                            (true, false) => "minecraft:glow_item_frame[map=false]",
+                            (true, true) => "minecraft:glow_item_frame[map=true]",
+                        };
+                        needed_blockstates.insert(frame_state.to_string());
+                        collect_model_textures(frame_state, source_models, &mut needed_textures);
+                    }
+                    if let Some(framed) = item {
+                        let (ns, path) = framed
+                            .item_id
+                            .split_once(':')
+                            .unwrap_or(("minecraft", &framed.item_id));
+                        let item_key = if path.starts_with("item/") {
+                            format!("{ns}:{path}")
+                        } else {
+                            format!("{ns}:item/{path}")
+                        };
+                        if source_models.get(&item_key).is_some()
+                            || source_models.get_variant_group(&item_key).is_some()
+                        {
+                            needed_blockstates.insert(item_key.clone());
+                            collect_model_textures(&item_key, source_models, &mut needed_textures);
+                        } else {
+                            needed_blockstates.insert(framed.item_id.clone());
+                            collect_model_textures(
+                                &framed.item_id,
+                                source_models,
+                                &mut needed_textures,
+                            );
+                        }
+                        if let Some(be) = &framed.block_entity {
+                            collect_block_entity_textures(be, &mut needed_textures);
+                        }
                     }
                 }
-                BlockEntityData::Banner {
-                    base_color,
-                    patterns,
-                } => {
-                    needed_textures.insert("minecraft:entity/banner/banner_base".to_string());
-                    needed_textures.insert(mtk_model::banner::banner_texture_identifier(
-                        base_color, patterns,
-                    ));
-                }
-                _ => {}
             }
+        } else if let Some(be) = BlockEntityData::from_visual_json(entity_json) {
+            collect_block_entity_textures(&be, &mut needed_textures);
         }
     }
 
@@ -152,5 +151,181 @@ pub fn collect_needed_assets(
         needed_textures,
         needed_blockstates,
         shaken_ctm_rules,
+    }
+}
+
+fn collect_model_textures(
+    key: &str,
+    source_models: &BakedModelDatabase,
+    needed_textures: &mut BTreeSet<String>,
+) {
+    if let Some(model) = source_models.get(key) {
+        collect_baked_model_textures(model, needed_textures);
+    }
+    if let Some(group) = source_models.get_variant_group(key) {
+        for model in &group.models {
+            collect_baked_model_textures(model, needed_textures);
+        }
+    }
+}
+
+fn collect_baked_model_textures(
+    model: &mtk_model::BakedModel,
+    needed_textures: &mut BTreeSet<String>,
+) {
+    for elem in &model.elements {
+        for face in elem.faces.values() {
+            if !face.texture.is_empty() {
+                needed_textures.insert(face.texture.clone());
+            }
+        }
+    }
+    for face in &model.faces {
+        if !face.texture.is_empty() {
+            needed_textures.insert(face.texture.clone());
+        }
+    }
+    for obj_face in &model.obj_faces {
+        if !obj_face.texture.is_empty() {
+            needed_textures.insert(obj_face.texture.clone());
+        }
+    }
+}
+
+fn collect_block_entity_textures(be: &BlockEntityData, needed_textures: &mut BTreeSet<String>) {
+    if let Some(tex) = be.texture_identifier() {
+        needed_textures.insert(tex);
+    }
+    match be {
+        BlockEntityData::DecoratedPot { sherds } => {
+            for sherd in sherds.iter().flatten() {
+                needed_textures.insert(BlockEntityData::sherd_texture(Some(sherd)));
+            }
+        }
+        BlockEntityData::Banner {
+            base_color,
+            patterns,
+        } => {
+            needed_textures.insert("minecraft:entity/banner/banner_base".to_string());
+            needed_textures.insert(mtk_model::banner::banner_texture_identifier(
+                base_color, patterns,
+            ));
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mtk_core::Direction;
+    use mtk_model::{
+        BakedModel, FramedItemData, PlayerProfileData, SkullKind, StaticEntityData,
+        StaticEntityKind,
+    };
+
+    #[test]
+    fn collector_gathers_painting_textures_frame_models_and_framed_item_assets() {
+        let mut db = BakedModelDatabase::new();
+        let mut frame_model = BakedModel {
+            block_state: "minecraft:item_frame[map=false]".to_string(),
+            ..Default::default()
+        };
+        frame_model.faces[0].texture = "minecraft:block/birch_planks".to_string();
+        db.insert("minecraft:item_frame[map=false]".to_string(), frame_model);
+
+        let mut sword_model = BakedModel {
+            block_state: "minecraft:item/diamond_sword".to_string(),
+            ..Default::default()
+        };
+        sword_model.faces[0].texture = "minecraft:item/diamond_sword".to_string();
+        db.insert("minecraft:item/diamond_sword".to_string(), sword_model);
+
+        let painting = StaticEntityData {
+            pos: [0.5, 0.5, 0.96875],
+            block_pos: [0, 0, 0],
+            facing: Direction::North,
+            kind: StaticEntityKind::Painting {
+                variant: "minecraft:alban".to_string(),
+            },
+        };
+        let sword_frame = StaticEntityData {
+            pos: [1.5, 0.5, 0.96875],
+            block_pos: [1, 0, 0],
+            facing: Direction::North,
+            kind: StaticEntityKind::ItemFrame {
+                glowing: false,
+                invisible: false,
+                fixed: false,
+                item_rotation: 0,
+                item: Some(FramedItemData {
+                    item_id: "minecraft:diamond_sword".to_string(),
+                    block_entity: None,
+                    dyed_color: None,
+                    map_id: None,
+                }),
+            },
+        };
+        let skull_frame = StaticEntityData {
+            pos: [2.5, 0.5, 0.96875],
+            block_pos: [2, 0, 0],
+            facing: Direction::North,
+            kind: StaticEntityKind::ItemFrame {
+                glowing: true,
+                invisible: true,
+                fixed: false,
+                item_rotation: 0,
+                item: Some(FramedItemData {
+                    item_id: "minecraft:player_head".to_string(),
+                    block_entity: Some(BlockEntityData::new_skull(
+                        SkullKind::Player,
+                        None,
+                        Some(PlayerProfileData {
+                            name: Some("Notch".to_string()),
+                            id: None,
+                            skin_url: None,
+                            skin_base64: None,
+                        }),
+                    )),
+                    dyed_color: None,
+                    map_id: None,
+                }),
+            },
+        };
+
+        let mut voxels = SparseVoxelPayload::with_capacity(3);
+        for se in [&painting, &sword_frame, &skull_frame] {
+            let json = se.to_visual_json();
+            voxels.push_with_entity_json(
+                se.block_pos[0],
+                se.block_pos[1],
+                se.block_pos[2],
+                se.state_id(),
+                "minecraft:plains",
+                Some(&json),
+                None,
+            );
+        }
+
+        let needed = collect_needed_assets(&voxels, &db, None);
+        assert!(needed.needed_textures.contains("minecraft:painting/alban"));
+        assert!(needed.needed_textures.contains("minecraft:painting/back"));
+        assert!(needed
+            .needed_blockstates
+            .contains("minecraft:item_frame[map=false]"));
+        assert!(needed
+            .needed_textures
+            .contains("minecraft:block/birch_planks"));
+        assert!(needed
+            .needed_blockstates
+            .contains("minecraft:item/diamond_sword"));
+        assert!(needed
+            .needed_textures
+            .contains("minecraft:item/diamond_sword"));
+        assert!(
+            needed.needed_textures.iter().any(|t| t.contains("notch")),
+            "framed player head skin texture must be collected: {:?}",
+            needed.needed_textures
+        );
     }
 }

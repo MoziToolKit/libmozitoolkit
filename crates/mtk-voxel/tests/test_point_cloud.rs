@@ -422,3 +422,76 @@ fn test_point_cloud_block_entity_palette_and_roundtrip() {
     assert_eq!(restored_world.get_block_entity(3, 3, 3), Some(&banner));
     assert_eq!(restored_world.get_block_entity(0, 0, 0), None);
 }
+
+#[test]
+fn test_point_cloud_and_sparse_payload_static_entity_roundtrip() {
+    let mut world = VoxelStorage::new();
+    world.set_bounds(0, 0, 0, 16, 16, 16);
+
+    // Co-located block at (2, 3, 4) plus a hanging painting & an item frame at the same block_pos.
+    world.set_block(2, 3, 4, "minecraft:torch", Some("minecraft:plains"));
+    let painting = mtk_model::StaticEntityData {
+        pos: [2.5, 3.5, 4.96875],
+        block_pos: [2, 3, 4],
+        facing: mtk_core::Direction::North,
+        kind: mtk_model::StaticEntityKind::Painting {
+            variant: "minecraft:kebab".to_string(),
+        },
+    };
+    let frame = mtk_model::StaticEntityData {
+        pos: [2.03125, 3.5, 4.5],
+        block_pos: [2, 3, 4],
+        facing: mtk_core::Direction::East,
+        kind: mtk_model::StaticEntityKind::ItemFrame {
+            glowing: true,
+            invisible: false,
+            fixed: false,
+            item_rotation: 3,
+            item: Some(mtk_model::FramedItemData {
+                item_id: "minecraft:diamond_sword".to_string(),
+                block_entity: None,
+                dyed_color: None,
+                map_id: None,
+            }),
+        },
+    };
+    world.add_static_entity(painting.clone());
+    world.add_static_entity(frame.clone());
+
+    let config = MesherConfig {
+        origin_centered: false,
+        ..Default::default()
+    };
+    let cloud = world.to_point_cloud(&config);
+    assert_eq!(
+        cloud.len(),
+        3,
+        "torch + painting + item_frame must all be points"
+    );
+
+    // Verify painting point sits at its exact floating-point center position, not integer block center.
+    let painting_idx = (0..cloud.len())
+        .find(|&i| cloud.state_at(i) == Some("minecraft:painting"))
+        .expect("painting point must exist");
+    let px = cloud.positions[painting_idx * 3];
+    let py = cloud.positions[painting_idx * 3 + 1];
+    let pz = cloud.positions[painting_idx * 3 + 2];
+    assert!((px - 2.5).abs() < 1e-5 && (py - 3.5).abs() < 1e-5 && (pz - 4.96875).abs() < 1e-5);
+
+    // SparseVoxelPayload (.mtkscene VOXL chunk) roundtrip preserves float center + co-located block!
+    let sparse = mtk_voxel::SparseVoxelPayload::from_point_cloud(&cloud).expect("to sparse");
+    let cloud_from_sparse = sparse.to_point_cloud(Some(&config));
+    assert_eq!(cloud_from_sparse.positions, cloud.positions);
+
+    let restored = sparse.reconstruct_storage();
+    assert_eq!(
+        restored.get_block(2, 3, 4),
+        "minecraft:torch",
+        "static entities must not clobber co-located blocks"
+    );
+    let sec = restored
+        .sections
+        .get(&glam::IVec3::ZERO)
+        .expect("section 0 must exist");
+    assert_eq!(sec.static_entities, vec![painting, frame]);
+}

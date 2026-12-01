@@ -500,11 +500,35 @@ impl SparseVoxelPayload {
             }
         }
 
+        // Pre-parse any static entities in `entity_palette` once so `to_point_cloud` restores
+        // their exact floating-point center position instead of integer block center `(bx+0.5)`.
+        let static_entity_centers: Vec<Option<[f32; 3]>> = self
+            .entity_palette
+            .iter()
+            .map(|json| {
+                mtk_model::StaticEntityData::from_visual_json(json).map(|se| se.visual_center())
+            })
+            .collect();
+
         for i in 0..count {
-            let bx = self.columns.x[i];
-            let by = self.columns.y[i];
-            let bz = self.columns.z[i];
-            let center = glam::Vec3::new(bx as f32 + 0.5, by as f32 + 0.5, bz as f32 + 0.5);
+            let e_idx = entity_indices[i];
+            let center = if e_idx >= 0 {
+                if let Some(Some(pos)) = static_entity_centers.get(e_idx as usize) {
+                    glam::Vec3::from(*pos)
+                } else {
+                    glam::Vec3::new(
+                        self.columns.x[i] as f32 + 0.5,
+                        self.columns.y[i] as f32 + 0.5,
+                        self.columns.z[i] as f32 + 0.5,
+                    )
+                }
+            } else {
+                glam::Vec3::new(
+                    self.columns.x[i] as f32 + 0.5,
+                    self.columns.y[i] as f32 + 0.5,
+                    self.columns.z[i] as f32 + 0.5,
+                )
+            };
             let transformed = eff_config.transform_position(center);
             positions.push(transformed.x);
             positions.push(transformed.y);
