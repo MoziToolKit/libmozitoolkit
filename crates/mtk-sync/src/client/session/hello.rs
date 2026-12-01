@@ -25,6 +25,10 @@ pub(crate) fn default_hello(auth_token: &str) -> Packet {
         cached_state_hash: 0,
         auth_token: auth_token.to_string(),
         cached_dimension: "minecraft:overworld".to_string(),
+        supported_entities: mtk_model::SUPPORTED_STATIC_ENTITY_IDS
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect(),
     }
 }
 
@@ -60,6 +64,7 @@ pub(crate) fn reconnect_hello(initial_hello: &Packet, state: &SessionState) -> P
             capabilities,
             flags,
             auth_token,
+            supported_entities,
             ..
         } = initial_hello
         {
@@ -76,6 +81,7 @@ pub(crate) fn reconnect_hello(initial_hello: &Packet, state: &SessionState) -> P
                 cached_state_hash: state.current_state_hash,
                 auth_token: auth_token.clone(),
                 cached_dimension: state.dimension.clone(),
+                supported_entities: supported_entities.clone(),
             };
         }
     }

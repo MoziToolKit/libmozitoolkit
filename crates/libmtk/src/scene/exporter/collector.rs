@@ -242,6 +242,7 @@ mod tests {
         db.insert("minecraft:item/diamond_sword".to_string(), sword_model);
 
         let painting = StaticEntityData {
+            entity_uuid: None,
             pos: [0.5, 0.5, 0.96875],
             block_pos: [0, 0, 0],
             facing: Direction::North,
@@ -250,6 +251,7 @@ mod tests {
             },
         };
         let sword_frame = StaticEntityData {
+            entity_uuid: None,
             pos: [1.5, 0.5, 0.96875],
             block_pos: [1, 0, 0],
             facing: Direction::North,
@@ -267,6 +269,7 @@ mod tests {
             },
         };
         let skull_frame = StaticEntityData {
+            entity_uuid: None,
             pos: [2.5, 0.5, 0.96875],
             block_pos: [2, 0, 0],
             facing: Direction::North,

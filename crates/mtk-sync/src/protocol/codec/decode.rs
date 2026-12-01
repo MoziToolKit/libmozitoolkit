@@ -174,6 +174,8 @@ pub fn decode_packet(buf: &[u8]) -> Result<Packet, ProtocolError> {
         Opcode::Error => decode_error(buf, &mut offset),
         Opcode::BaselineBlockEntities => decode_baseline_entities(buf, &mut offset),
         Opcode::DeltaBlockEntity => decode_delta_entity(buf, &mut offset),
+        Opcode::BaselineStaticEntities => decode_baseline_static_entities(buf, &mut offset),
+        Opcode::DeltaStaticEntities => decode_delta_static_entities(buf, &mut offset),
     }
 }
 
@@ -200,6 +202,11 @@ fn decode_hello(buf: &[u8], offset: &mut usize) -> Result<Packet, ProtocolError>
 
     let auth_token = read_str(buf, offset, "Hello auth_token")?.to_string();
     let cached_dimension = read_str(buf, offset, "Hello cached_dimension")?.to_string();
+    let supported_count = read_u16_le(buf, offset, "Hello supported_entities_count")? as usize;
+    let mut supported_entities = Vec::with_capacity(supported_count.min(256));
+    for _ in 0..supported_count {
+        supported_entities.push(read_str(buf, offset, "Hello supported_entity")?.to_string());
+    }
 
     Ok(Packet::Hello {
         min_version,
@@ -214,6 +221,7 @@ fn decode_hello(buf: &[u8], offset: &mut usize) -> Result<Packet, ProtocolError>
         cached_state_hash,
         auth_token,
         cached_dimension,
+        supported_entities,
     })
 }
 
@@ -454,5 +462,62 @@ fn decode_delta_entity(buf: &[u8], offset: &mut usize) -> Result<Packet, Protoco
         seq_id,
         rel_pos: IVec3::new(rx, ry, rz),
         entity,
+    })
+}
+
+fn decode_baseline_static_entities(
+    buf: &[u8],
+    offset: &mut usize,
+) -> Result<Packet, ProtocolError> {
+    if *offset + 28 > buf.len() {
+        return Err(ProtocolError::TruncatedPayload {
+            field: "BaselineStaticEntities header",
+        });
+    }
+    let epoch = read_u64_le(buf, offset, "BaselineStaticEntities epoch")?;
+    let snapshot_uuid = read_array::<16>(buf, offset, "BaselineStaticEntities snapshot_uuid")?;
+    let count = read_u32_le(buf, offset, "BaselineStaticEntities count")? as usize;
+    let mut entities = Vec::with_capacity(count.min(4096));
+    for _ in 0..count {
+        let len = read_u32_le(buf, offset, "BaselineStaticEntities entry_len")? as usize;
+        let slice = read_slice(buf, offset, len, "BaselineStaticEntities entry")?;
+        if let Ok(se) = serde_json::from_slice::<mtk_model::StaticEntityData>(slice) {
+            entities.push(se);
+        }
+    }
+    Ok(Packet::BaselineStaticEntities {
+        epoch,
+        snapshot_uuid,
+        entities,
+    })
+}
+
+fn decode_delta_static_entities(buf: &[u8], offset: &mut usize) -> Result<Packet, ProtocolError> {
+    if *offset + 20 > buf.len() {
+        return Err(ProtocolError::TruncatedPayload {
+            field: "DeltaStaticEntities header",
+        });
+    }
+    let epoch = read_u64_le(buf, offset, "DeltaStaticEntities epoch")?;
+    let seq_id = read_u64_le(buf, offset, "DeltaStaticEntities seq_id")?;
+    let upsert_count = read_u32_le(buf, offset, "DeltaStaticEntities upsert_count")? as usize;
+    let mut upserts = Vec::with_capacity(upsert_count.min(1024));
+    for _ in 0..upsert_count {
+        let len = read_u32_le(buf, offset, "DeltaStaticEntities upsert_len")? as usize;
+        let slice = read_slice(buf, offset, len, "DeltaStaticEntities upsert")?;
+        if let Ok(se) = serde_json::from_slice::<mtk_model::StaticEntityData>(slice) {
+            upserts.push(se);
+        }
+    }
+    let removal_count = read_u32_le(buf, offset, "DeltaStaticEntities removal_count")? as usize;
+    let mut removals = Vec::with_capacity(removal_count.min(1024));
+    for _ in 0..removal_count {
+        removals.push(read_str(buf, offset, "DeltaStaticEntities removal_uuid")?.to_string());
+    }
+    Ok(Packet::DeltaStaticEntities {
+        epoch,
+        seq_id,
+        upserts,
+        removals,
     })
 }

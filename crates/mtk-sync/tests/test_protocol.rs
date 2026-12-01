@@ -16,6 +16,10 @@ fn test_hello_and_welcome_codec_roundtrip() {
         cached_state_hash: 0xDEADBEEFCAFE,
         auth_token: "secret_token".to_string(),
         cached_dimension: "minecraft:overworld".to_string(),
+        supported_entities: vec![
+            "minecraft:painting".to_string(),
+            "minecraft:item_frame".to_string(),
+        ],
     };
 
     let encoded = encode_packet(&hello).expect("encode packet");

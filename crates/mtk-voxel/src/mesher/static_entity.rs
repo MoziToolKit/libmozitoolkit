@@ -699,6 +699,7 @@ mod tests {
             biome_data: None,
             block_entities: Default::default(),
             static_entities: vec![StaticEntityData {
+                entity_uuid: None,
                 pos: [2.5, 3.0, 4.96875],
                 block_pos: [2, 3, 4],
                 facing: Direction::North,
@@ -736,6 +737,7 @@ mod tests {
             biome_data: None,
             block_entities: Default::default(),
             static_entities: vec![StaticEntityData {
+                entity_uuid: None,
                 pos: [1.5, 2.5, 3.96875],
                 block_pos: [1, 2, 3],
                 facing: Direction::North,

@@ -75,18 +75,18 @@
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
 |       Magic: 'M' (0x4D)       |       Magic: 'T' (0x54)       |
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-|     Version: 0x04 (Protocol)  |     Opcode (0x01..0x12)       |
+|     Version: 0x05 (Protocol)  |     Opcode (0x01..0x14)       |
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
 ```
 
 - **`PROTOCOL_MAGIC`**: `[0x4D, 0x54]` (ASCII `"MT"`)。
-- **`PROTOCOL_VERSION`**: `0x04`（Protocol v4）。
+- **`PROTOCOL_VERSION`**: `0x05`（Protocol v5）。
 
 ### 3.2 强类型数据包与操作码 (`Opcode`)
 
 | Opcode | 标识符 | 方向 | 职责描述 |
 | :--- | :--- | :--- | :--- |
-| `0x01` | `Hello` | C $\to$ S | 客户端握手发起，携带版本范围、Capabilities、Auth Token 与缓存状态指纹。 |
+| `0x01` | `Hello` | C $\to$ S | 客户端握手发起，携带版本范围、Capabilities、Auth Token、缓存状态指纹与 `supported_entities` 静态实体订阅名单。 |
 | `0x02` | `Welcome` | S $\to$ C | 服务端握手响应，包含协商决策 (`SyncDecision`)、世界 UUID、Epoch 与选区信息。 |
 | `0x03` | `BaselineBegin` | S $\to$ C | 全量基线开始，包含包围盒、调色板、切片总量与压缩格式。 |
 | `0x04` | `BaselineChunk` | S $\to$ C | 基线体素切片数据流（含 xxHash64 校验码）。 |
@@ -101,6 +101,8 @@
 | `0x10` | `Error` | 双向 | 错误诊断响应 (`ErrorCode`)。 |
 | `0x11` | `BaselineBlockEntities`| S $\to$ C | RFC v3.2 选区稀疏方块实体伴生基线流。 |
 | `0x12` | `DeltaBlockEntity` | S $\to$ C | RFC v3.2 增量稀疏方块实体修改。 |
+| `0x13` | `BaselineStaticEntities`| S $\to$ C | 选区非方块静态实体（画、物品展示框等）伴生基线流。 |
+| `0x14` | `DeltaStaticEntities` | S $\to$ C | 选区静态实体增量新增/更新（`upserts`）与按 UUID 删除（`removals`）。 |
 
 ---
 

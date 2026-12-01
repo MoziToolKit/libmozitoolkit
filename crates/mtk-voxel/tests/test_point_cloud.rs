@@ -431,6 +431,7 @@ fn test_point_cloud_and_sparse_payload_static_entity_roundtrip() {
     // Co-located block at (2, 3, 4) plus a hanging painting & an item frame at the same block_pos.
     world.set_block(2, 3, 4, "minecraft:torch", Some("minecraft:plains"));
     let painting = mtk_model::StaticEntityData {
+        entity_uuid: None,
         pos: [2.5, 3.5, 4.96875],
         block_pos: [2, 3, 4],
         facing: mtk_core::Direction::North,
@@ -439,6 +440,7 @@ fn test_point_cloud_and_sparse_payload_static_entity_roundtrip() {
         },
     };
     let frame = mtk_model::StaticEntityData {
+        entity_uuid: None,
         pos: [2.03125, 3.5, 4.5],
         block_pos: [2, 3, 4],
         facing: mtk_core::Direction::East,

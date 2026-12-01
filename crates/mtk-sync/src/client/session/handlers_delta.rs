@@ -215,6 +215,114 @@ pub(crate) fn handle_delta_block_entity(
     apply_block_entity_to_world(rel_pos, &entity, state, world, true);
 }
 
+pub(crate) fn handle_delta_static_entities(
+    packet: Packet,
+    bytes_len: usize,
+    state: &mut SessionState,
+    world: &Arc<RwLock<VoxelWorld>>,
+    cmd_sender: &Sender<ClientCommand>,
+    event_sender: &Sender<SyncEvent>,
+) {
+    let (epoch, seq_id) = match &packet {
+        Packet::DeltaStaticEntities { epoch, seq_id, .. } => (*epoch, *seq_id),
+        _ => return,
+    };
+    if epoch != state.epoch {
+        return;
+    }
+    if state.lifecycle != SyncLifecycle::Live {
+        if state.staging.push(seq_id, packet, bytes_len).is_err() {
+            abort_baseline(
+                state,
+                cmd_sender,
+                event_sender,
+                ResyncReason::StateHashMismatch,
+                "Delta staging buffer overflow; requesting a fresh snapshot...",
+            );
+        }
+        return;
+    }
+    let (upserts, removals) = match packet {
+        Packet::DeltaStaticEntities {
+            upserts, removals, ..
+        } => (upserts, removals),
+        _ => return,
+    };
+    match advance_sequence(state, seq_id) {
+        SeqOutcome::Contiguous | SeqOutcome::Duplicate => {
+            let change_count = upserts.len() + removals.len();
+            let affected =
+                apply_static_entity_delta_to_world(&upserts, &removals, state, world, true);
+            if !affected.is_empty() {
+                let _ = event_sender.send(SyncEvent::DeltaApplied {
+                    change_count,
+                    affected_sections: affected,
+                });
+            }
+        }
+        SeqOutcome::Gap { expected } => {
+            state.awaiting_baseline();
+            send_resync_request(
+                state,
+                cmd_sender,
+                event_sender,
+                ResyncReason::SequenceGap,
+                &format!(
+                    "Static entity delta sequence gap (expected {}, got {}); resynchronizing...",
+                    expected, seq_id
+                ),
+            );
+        }
+    }
+}
+
+fn apply_static_entity_delta_to_world(
+    upserts: &[mtk_model::StaticEntityData],
+    removals: &[String],
+    state: &mut SessionState,
+    world: &Arc<RwLock<VoxelWorld>>,
+    mark_dirty: bool,
+) -> Vec<IVec3> {
+    let mut affected = Vec::new();
+    {
+        let mut w = lock_world_write(world);
+        for uuid in removals {
+            for (&coord, sec) in &w.storage.sections {
+                if sec
+                    .static_entities
+                    .iter()
+                    .any(|e| e.entity_uuid.as_deref() == Some(uuid.as_str()))
+                    && !affected.contains(&coord)
+                {
+                    affected.push(coord);
+                }
+            }
+            w.storage.remove_static_entity_by_uuid(uuid);
+        }
+        for se in upserts {
+            let sec_coord = IVec3::new(
+                se.block_pos[0].div_euclid(16),
+                se.block_pos[1].div_euclid(16),
+                se.block_pos[2].div_euclid(16),
+            );
+            if !affected.contains(&sec_coord) {
+                affected.push(sec_coord);
+            }
+            w.storage.upsert_static_entity(se.clone());
+        }
+    }
+    if mark_dirty && !affected.is_empty() {
+        let now = Instant::now();
+        if state.dirty_since.is_none() {
+            state.dirty_since = Some(now);
+        }
+        state.last_delta_at = Some(now);
+        state.pending_dirty_rebuild = true;
+        state.last_progress_at = now;
+    }
+    affected
+}
+
 fn apply_block_entity_to_world(
     rel_pos: IVec3,
     entity: &Option<mtk_model::BlockEntityData>,
@@ -307,6 +415,15 @@ pub(crate) fn apply_staged_packet(
         } => {
             state.sequence = seq_id;
             apply_block_entity_to_world(rel_pos, &entity, state, world, mark_dirty);
+        }
+        Packet::DeltaStaticEntities {
+            seq_id,
+            upserts,
+            removals,
+            ..
+        } => {
+            state.sequence = seq_id;
+            apply_static_entity_delta_to_world(&upserts, &removals, state, world, mark_dirty);
         }
         _ => {}
     }

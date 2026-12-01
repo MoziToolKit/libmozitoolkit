@@ -153,6 +153,66 @@ pub(crate) fn handle_baseline_block_entities(
     }
 }
 
+pub(crate) fn handle_baseline_static_entities(
+    epoch: u64,
+    snapshot_uuid: [u8; 16],
+    entities: Vec<mtk_model::StaticEntityData>,
+    state: &mut SessionState,
+    world: &Arc<RwLock<VoxelWorld>>,
+    event_sender: &Sender<SyncEvent>,
+) {
+    if let Some(assembler) = state.assembler.as_mut() {
+        if epoch == assembler.epoch
+            && (snapshot_uuid == [0u8; 16] || snapshot_uuid == assembler.snapshot_uuid)
+        {
+            assembler.static_entities.extend(entities);
+        }
+        return;
+    }
+
+    if epoch != state.epoch || state.lifecycle != SyncLifecycle::Live {
+        return;
+    }
+
+    let change_count = entities.len();
+    let mut dirty_sections = Vec::new();
+    {
+        let mut w = lock_world_write(world);
+        for (&coord, sec) in &mut w.storage.sections {
+            if !sec.static_entities.is_empty() {
+                sec.static_entities.clear();
+                dirty_sections.push(coord);
+            }
+        }
+        for coord in &dirty_sections {
+            w.storage.dirty_sections.insert(*coord);
+        }
+        for se in entities {
+            let sec_coord = glam::IVec3::new(
+                se.block_pos[0].div_euclid(16),
+                se.block_pos[1].div_euclid(16),
+                se.block_pos[2].div_euclid(16),
+            );
+            if !dirty_sections.contains(&sec_coord) {
+                dirty_sections.push(sec_coord);
+            }
+            w.storage.add_static_entity(se);
+        }
+    }
+    if !dirty_sections.is_empty() {
+        if state.dirty_since.is_none() {
+            state.dirty_since = Some(Instant::now());
+        }
+        state.last_delta_at = Some(Instant::now());
+        state.pending_dirty_rebuild = true;
+        state.last_progress_at = Instant::now();
+        let _ = event_sender.send(SyncEvent::DeltaApplied {
+            change_count,
+            affected_sections: dirty_sections,
+        });
+    }
+}
+
 pub(crate) fn handle_baseline_end(
     packet: &Packet,
     epoch: u64,

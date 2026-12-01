@@ -4,10 +4,11 @@ use serde::{Deserialize, Serialize};
 /// Protocol magic header bytes: 'M' (0x4D), 'T' (0x54).
 pub const PROTOCOL_MAGIC: [u8; 2] = [0x4D, 0x54];
 
-/// Canonical protocol version number (Version 4.0, Protocol v4).
+/// Canonical protocol version number (Version 5.0, Protocol v5).
 ///
-/// 4.0 drops the continuous visual entity stream (opcodes 0x13/0x14) that 3.x carried.
-pub const PROTOCOL_VERSION: u8 = 0x04;
+/// 5.0 adds capability-driven `supported_entities` negotiation in `Hello` and
+/// `BaselineStaticEntities` / `DeltaStaticEntities` (opcodes 0x13/0x14).
+pub const PROTOCOL_VERSION: u8 = 0x05;
 
 /// Standard 4-byte header size: Magic(2) + Version(1) + Opcode(1).
 pub(crate) const HEADER_SIZE: usize = 4;
@@ -54,6 +55,10 @@ pub enum Opcode {
     BaselineBlockEntities = 0x11,
     /// 0x12: Sparse BlockEntity Delta Update (S -> C)
     DeltaBlockEntity = 0x12,
+    /// 0x13: Baseline Static Entities Stream (S -> C)
+    BaselineStaticEntities = 0x13,
+    /// 0x14: Incremental Static Entities Delta Update (S -> C)
+    DeltaStaticEntities = 0x14,
 }
 
 impl Opcode {
@@ -74,6 +79,8 @@ impl Opcode {
             0x10 => Some(Opcode::Error),
             0x11 => Some(Opcode::BaselineBlockEntities),
             0x12 => Some(Opcode::DeltaBlockEntity),
+            0x13 => Some(Opcode::BaselineStaticEntities),
+            0x14 => Some(Opcode::DeltaStaticEntities),
             _ => None,
         }
     }

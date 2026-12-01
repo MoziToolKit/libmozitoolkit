@@ -842,8 +842,15 @@ fn test_save_and_cache_parity_with_testkit() {
     }
 
     let mut storage = mtk_voxel::VoxelStorage::new();
-    mtk_save::SaveLoader::load_box_into_storage(&save_dir, "overworld", min_b, max_b, &mut storage)
-        .expect("load_box_into_storage");
+    mtk_save::SaveLoader::load_box_from_regions_into_storage(
+        &region_refs,
+        &ext_map,
+        min_b,
+        max_b,
+        &mut storage,
+        None,
+    )
+    .expect("load_box_from_regions_into_storage");
 
     let cache_reader = libmtk::AssetCacheReader::open(&precompile.package_path).unwrap();
     let models = cache_reader.load_models().unwrap();

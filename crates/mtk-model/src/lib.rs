@@ -25,4 +25,6 @@ pub use parser::{
     ModelOverride, ModelTransform, ObjAssetStore, ParsedMtlLibrary, ParsedObjModel,
     ResolvedBlockModel, RotationJson, RotationValue, TextureValue, VariantModel,
 };
-pub use static_entity::{FramedItemData, StaticEntityData, StaticEntityKind};
+pub use static_entity::{
+    FramedItemData, StaticEntityData, StaticEntityKind, SUPPORTED_STATIC_ENTITY_IDS,
+};

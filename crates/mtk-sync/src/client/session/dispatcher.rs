@@ -389,6 +389,20 @@ pub(crate) fn handle_packet(
                 state,
             );
         }
+        Packet::BaselineStaticEntities {
+            epoch,
+            snapshot_uuid,
+            entities,
+        } => {
+            super::handlers_baseline::handle_baseline_static_entities(
+                epoch,
+                snapshot_uuid,
+                entities,
+                state,
+                world,
+                event_sender,
+            );
+        }
         ref end @ Packet::BaselineEnd {
             epoch,
             snapshot_uuid,
@@ -430,6 +444,16 @@ pub(crate) fn handle_packet(
         }
         packet @ Packet::DeltaBlockEntity { .. } => {
             super::handlers_delta::handle_delta_block_entity(
+                packet,
+                bytes_len,
+                state,
+                world,
+                cmd_sender,
+                event_sender,
+            );
+        }
+        packet @ Packet::DeltaStaticEntities { .. } => {
+            super::handlers_delta::handle_delta_static_entities(
                 packet,
                 bytes_len,
                 state,

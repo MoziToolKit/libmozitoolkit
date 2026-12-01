@@ -865,6 +865,7 @@ dependencies = [
  "glam",
  "jni",
  "mtk-model",
+ "mtk-save",
  "mtk-sync",
  "serde_json",
  "xxhash-rust",

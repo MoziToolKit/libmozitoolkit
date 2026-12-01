@@ -13,6 +13,19 @@ use crate::block_entity::{decode_banner, decode_decorated_pot, decode_skull};
 use crate::error::SaveError;
 use crate::nbt::{self, Nbt, NbtCompound};
 
+/// Decodes a single raw NBT compound payload (as written by Minecraft's `entity.saveWithoutId` +
+/// `NbtIo.write`) into a [`StaticEntityData`] when it represents a supported static entity.
+///
+/// Used by `mtk-jni` to decode live entities streamed from Minecraft servers (`yefira`) without
+/// duplicating NBT parsing or hardcoding entity schemas on the JVM side.
+pub fn decode_static_entity_nbt(nbt_bytes: &[u8]) -> Option<StaticEntityData> {
+    let mut cursor = Cursor::new(nbt_bytes);
+    let Nbt::Some(base) = nbt::read(&mut cursor).ok()? else {
+        return None;
+    };
+    decode_static_entity(base.as_compound())
+}
+
 /// Parses all supported static entities from a decompressed entity-chunk (or legacy region-chunk) NBT payload.
 pub(crate) fn parse_static_entities_from_chunk(
     nbt_bytes: &[u8],
@@ -162,6 +175,7 @@ fn decode_painting(comp: &NbtCompound) -> Option<StaticEntityData> {
         .unwrap_or_else(|| "minecraft:kebab".to_string());
 
     Some(StaticEntityData {
+        entity_uuid: None,
         pos,
         block_pos,
         facing,
@@ -186,6 +200,7 @@ fn decode_item_frame(comp: &NbtCompound, glowing: bool) -> Option<StaticEntityDa
     let item = comp.compound("Item").and_then(decode_framed_item);
 
     Some(StaticEntityData {
+        entity_uuid: None,
         pos,
         block_pos,
         facing,

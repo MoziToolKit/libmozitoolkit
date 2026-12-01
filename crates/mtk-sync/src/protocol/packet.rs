@@ -36,6 +36,8 @@ pub enum Packet {
         cached_state_hash: u64,
         auth_token: String,
         cached_dimension: String,
+        /// Entity type IDs the client can render (SSOT from `mtk_model::SUPPORTED_STATIC_ENTITY_IDS`).
+        supported_entities: Vec<String>,
     },
 
     /// 0x02: Server Handshake Response (S -> C)
@@ -163,5 +165,20 @@ pub enum Packet {
         seq_id: u64,
         rel_pos: IVec3,
         entity: Option<mtk_model::BlockEntityData>,
+    },
+
+    /// 0x13: Baseline Static Entities Stream (Protocol v5, S -> C)
+    BaselineStaticEntities {
+        epoch: u64,
+        snapshot_uuid: [u8; 16],
+        entities: Vec<mtk_model::StaticEntityData>,
+    },
+
+    /// 0x14: Incremental Static Entities Delta Update (Protocol v5, S -> C)
+    DeltaStaticEntities {
+        epoch: u64,
+        seq_id: u64,
+        upserts: Vec<mtk_model::StaticEntityData>,
+        removals: Vec<String>,
     },
 }

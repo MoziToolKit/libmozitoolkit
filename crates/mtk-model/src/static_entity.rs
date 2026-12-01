@@ -6,9 +6,22 @@ use serde::{Deserialize, Serialize};
 
 use crate::block_entity::BlockEntityData;
 
+/// Canonical SSOT list of Minecraft entity type IDs supported by `mtk-model` / `mtk-voxel`.
+///
+/// Advertised by `mtk-sync` clients during handshake (`Packet::Hello`) so server-side mods
+/// (`yefira`) dynamically filter and stream matching entities without hardcoding entity lists.
+pub const SUPPORTED_STATIC_ENTITY_IDS: &[&str] = &[
+    "minecraft:painting",
+    "minecraft:item_frame",
+    "minecraft:glow_item_frame",
+];
+
 /// Canonical world-space static entity (e.g. hanging painting or item frame).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StaticEntityData {
+    /// Optional stable entity UUID (populated during Live Sync for incremental upsert/removal).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entity_uuid: Option<String>,
     /// World-space floating-point position `[x, y, z]`.
     pub pos: [f32; 3],
     /// Attached integer block coordinate `[x, y, z]` (`block_pos` / `TileX,Y,Z`).

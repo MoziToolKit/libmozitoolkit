@@ -25,6 +25,7 @@ pub fn decode_packet<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, P
             cached_state_hash,
             auth_token,
             cached_dimension,
+            supported_entities,
         } => {
             dict.set_item("type", "HELLO")?;
             dict.set_item("min_version", min_version)?;
@@ -43,6 +44,7 @@ pub fn decode_packet<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, P
             dict.set_item("cached_state_hash", format!("0x{:016x}", cached_state_hash))?;
             dict.set_item("auth_token", auth_token)?;
             dict.set_item("cached_dimension", cached_dimension)?;
+            dict.set_item("supported_entities", supported_entities)?;
         }
         Packet::Welcome {
             negotiated_version,
@@ -292,6 +294,38 @@ pub fn decode_packet<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, P
             } else {
                 dict.set_item("entity", py.None())?;
             }
+        }
+        Packet::BaselineStaticEntities {
+            epoch,
+            snapshot_uuid,
+            entities,
+        } => {
+            dict.set_item("type", "BASELINE_STATIC_ENTITIES")?;
+            dict.set_item("epoch", epoch)?;
+            dict.set_item("snapshot_uuid", PyBytes::new(py, &snapshot_uuid))?;
+            let ent_list = pyo3::types::PyList::empty(py);
+            for ed in entities {
+                let json_str = serde_json::to_string(&ed).unwrap_or_default();
+                ent_list.append(json_str)?;
+            }
+            dict.set_item("entities", ent_list)?;
+        }
+        Packet::DeltaStaticEntities {
+            epoch,
+            seq_id,
+            upserts,
+            removals,
+        } => {
+            dict.set_item("type", "DELTA_STATIC_ENTITIES")?;
+            dict.set_item("epoch", epoch)?;
+            dict.set_item("seq_id", seq_id)?;
+            let upsert_list = pyo3::types::PyList::empty(py);
+            for ed in upserts {
+                let json_str = serde_json::to_string(&ed).unwrap_or_default();
+                upsert_list.append(json_str)?;
+            }
+            dict.set_item("upserts", upsert_list)?;
+            dict.set_item("removals", removals)?;
         }
     }
 

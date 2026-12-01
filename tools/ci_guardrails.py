@@ -503,7 +503,7 @@ _INTERNAL_DEP_WHITELIST = {
     "mtk-cli": {"*"},
     "mtk-testkit": set(),
     "mtk-py": {"*"},
-    "mtk-jni": {"mtk-model", "mtk-sync"},
+    "mtk-jni": {"mtk-model", "mtk-save", "mtk-sync"},
     "mtk-wasm": {
         "libmtk",
         "mtk-block-entity-textures",

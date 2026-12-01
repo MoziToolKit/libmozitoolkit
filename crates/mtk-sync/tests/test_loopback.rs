@@ -220,6 +220,7 @@ fn make_test_hello(
         cached_state_hash: hash,
         auth_token: token.to_string(),
         cached_dimension: "minecraft:overworld".to_string(),
+        supported_entities: Vec::new(),
     }
 }
 

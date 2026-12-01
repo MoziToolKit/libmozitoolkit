@@ -69,7 +69,14 @@ fn spawn_ws_listener(
 
                     let client_id = inner_clone.next_client_id.fetch_add(1, Ordering::Relaxed);
                     let (tx, rx) = crossbeam_channel::unbounded();
-                    clients.insert(client_id, ClientHandle { tx, is_ipc: false });
+                    clients.insert(
+                        client_id,
+                        ClientHandle {
+                            tx,
+                            is_ipc: false,
+                            supported_entities: Vec::new(),
+                        },
+                    );
                     drop(clients);
 
                     let worker_inner = inner_clone.clone();
@@ -195,7 +202,14 @@ impl LiveSyncServer {
                             let client_id =
                                 inner_clone.next_client_id.fetch_add(1, Ordering::Relaxed);
                             let (tx, rx) = crossbeam_channel::unbounded();
-                            clients.insert(client_id, ClientHandle { tx, is_ipc: true });
+                            clients.insert(
+                                client_id,
+                                ClientHandle {
+                                    tx,
+                                    is_ipc: true,
+                                    supported_entities: Vec::new(),
+                                },
+                            );
                             drop(clients);
 
                             let worker_inner = inner_clone.clone();
@@ -502,6 +516,56 @@ impl LiveSyncServer {
 
         self.stream_baseline(client_id, &stream)?;
         Ok(stream.state_hash)
+    }
+
+    /// Returns the sorted, deduplicated union of entity type IDs advertised by currently
+    /// connected clients in `Packet::Hello` (e.g. `["minecraft:glow_item_frame", "minecraft:item_frame", "minecraft:painting"]`).
+    pub fn subscribed_entities(&self) -> Vec<String> {
+        self.inner.subscribed_entities()
+    }
+
+    /// Publishes a full baseline batch of static entities (paintings, item frames) to a specific
+    /// client or broadcasts to all connected clients when `client_id` is `None`.
+    pub fn publish_baseline_static_entities(
+        &self,
+        client_id: Option<u64>,
+        entities: Vec<mtk_model::StaticEntityData>,
+    ) -> Result<(), ProtocolError> {
+        let epoch = self.inner.epoch.load(Ordering::Relaxed);
+        let pkt = Packet::BaselineStaticEntities {
+            epoch,
+            snapshot_uuid: [0u8; 16],
+            entities,
+        };
+        let bytes = encode_packet(&pkt)?;
+        if let Some(cid) = client_id {
+            self.send_packet_bytes(cid, bytes)?;
+        } else {
+            self.broadcast_packet_bytes(bytes);
+        }
+        Ok(())
+    }
+
+    /// Broadcasts incremental static entity upserts and UUID removals to all connected clients.
+    pub fn push_static_entity_delta(
+        &self,
+        upserts: Vec<mtk_model::StaticEntityData>,
+        removals: Vec<String>,
+    ) -> Result<(), ProtocolError> {
+        if upserts.is_empty() && removals.is_empty() {
+            return Ok(());
+        }
+        let epoch = self.inner.epoch.load(Ordering::Relaxed);
+        let seq_id = self.inner.sequence.fetch_add(1, Ordering::Relaxed) + 1;
+        let pkt = Packet::DeltaStaticEntities {
+            epoch,
+            seq_id,
+            upserts,
+            removals,
+        };
+        let bytes = encode_packet(&pkt)?;
+        self.broadcast_packet_bytes(bytes);
+        Ok(())
     }
 
     /// Broadcasts a pre-encoded raw RFC frame to all connected clients.

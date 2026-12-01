@@ -41,6 +41,7 @@ pub fn encode_packet(packet: &Packet) -> Result<Vec<u8>, ProtocolError> {
             cached_state_hash,
             auth_token,
             cached_dimension,
+            supported_entities,
         } => {
             buf.push(Opcode::Hello as u8);
             buf.extend_from_slice(&min_version.to_le_bytes());
@@ -59,6 +60,10 @@ pub fn encode_packet(packet: &Packet) -> Result<Vec<u8>, ProtocolError> {
             buf.extend_from_slice(&cached_state_hash.to_le_bytes());
             write_str(&mut buf, auth_token)?;
             write_str(&mut buf, cached_dimension)?;
+            buf.extend_from_slice(&(supported_entities.len() as u16).to_le_bytes());
+            for id in supported_entities {
+                write_str(&mut buf, id)?;
+            }
         }
 
         Packet::Welcome {
@@ -315,6 +320,43 @@ pub fn encode_packet(packet: &Packet) -> Result<Vec<u8>, ProtocolError> {
                 buf.extend_from_slice(&ed_bytes);
             } else {
                 buf.extend_from_slice(&0u32.to_le_bytes());
+            }
+        }
+
+        Packet::BaselineStaticEntities {
+            epoch,
+            snapshot_uuid,
+            entities,
+        } => {
+            buf.push(Opcode::BaselineStaticEntities as u8);
+            buf.extend_from_slice(&epoch.to_le_bytes());
+            buf.extend_from_slice(snapshot_uuid);
+            buf.extend_from_slice(&(entities.len() as u32).to_le_bytes());
+            for se in entities {
+                let se_bytes = serde_json::to_vec(se).unwrap_or_default();
+                buf.extend_from_slice(&(se_bytes.len() as u32).to_le_bytes());
+                buf.extend_from_slice(&se_bytes);
+            }
+        }
+
+        Packet::DeltaStaticEntities {
+            epoch,
+            seq_id,
+            upserts,
+            removals,
+        } => {
+            buf.push(Opcode::DeltaStaticEntities as u8);
+            buf.extend_from_slice(&epoch.to_le_bytes());
+            buf.extend_from_slice(&seq_id.to_le_bytes());
+            buf.extend_from_slice(&(upserts.len() as u32).to_le_bytes());
+            for se in upserts {
+                let se_bytes = serde_json::to_vec(se).unwrap_or_default();
+                buf.extend_from_slice(&(se_bytes.len() as u32).to_le_bytes());
+                buf.extend_from_slice(&se_bytes);
+            }
+            buf.extend_from_slice(&(removals.len() as u32).to_le_bytes());
+            for uuid in removals {
+                write_str(&mut buf, uuid)?;
             }
         }
     }

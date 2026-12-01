@@ -181,6 +181,11 @@ impl BaselineAssembler {
             sec.set_block_entity(local_idx, Some(entity.clone()));
         }
 
+        // Apply Protocol v5 Static Entities (paintings, item frames)
+        for se in &self.static_entities {
+            storage.add_static_entity(se.clone());
+        }
+
         // Validate state_hash SSOT
         let computed_hash = compute_sparse_state_hash_for_storage(
             &storage,

@@ -61,6 +61,10 @@ impl LiveSyncSession {
             cached_state_hash: state_hash,
             auth_token: self.auth_token.clone(),
             cached_dimension: dimension,
+            supported_entities: mtk_model::SUPPORTED_STATIC_ENTITY_IDS
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
         };
         self.start_with_hello(url, auto_reconnect, max_reconnect_attempts, Some(hello))
     }

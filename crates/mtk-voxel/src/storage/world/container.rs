@@ -302,6 +302,38 @@ impl VoxelStorage {
         self.advance_generation();
     }
 
+    /// Inserts or replaces a static entity identified by `entity.entity_uuid` (if present),
+    /// removing any previous copy with the same UUID across sections and marking affected sections dirty.
+    pub fn upsert_static_entity(&mut self, entity: mtk_model::StaticEntityData) {
+        if let Some(ref uuid) = entity.entity_uuid {
+            self.remove_static_entity_by_uuid(uuid);
+        }
+        self.add_static_entity(entity);
+    }
+
+    /// Removes any static entity matching `entity_uuid`, marking affected sections dirty.
+    pub fn remove_static_entity_by_uuid(&mut self, entity_uuid: &str) -> bool {
+        let mut removed = false;
+        let mut dirty = Vec::new();
+        for (&coord, section) in &mut self.sections {
+            let before = section.static_entities.len();
+            section
+                .static_entities
+                .retain(|e| e.entity_uuid.as_deref() != Some(entity_uuid));
+            if section.static_entities.len() != before {
+                removed = true;
+                dirty.push(coord);
+            }
+        }
+        for coord in dirty {
+            self.dirty_sections.insert(coord);
+        }
+        if removed {
+            self.advance_generation();
+        }
+        removed
+    }
+
     /// Returns the biome registry identifier for block coordinate `(x, y, z)`.
     pub fn get_biome(&self, x: i32, y: i32, z: i32) -> &str {
         let sec_coord = IVec3::new(x >> 4, y >> 4, z >> 4);
