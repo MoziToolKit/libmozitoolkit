@@ -284,6 +284,24 @@ impl VoxelStorage {
         state_changed
     }
 
+    /// Appends a static entity (painting, item frame) to the section containing its `block_pos`,
+    /// marking that section dirty for meshing.
+    pub fn add_static_entity(&mut self, entity: mtk_model::StaticEntityData) {
+        let sec_coord = IVec3::new(
+            entity.block_pos[0].div_euclid(16),
+            entity.block_pos[1].div_euclid(16),
+            entity.block_pos[2].div_euclid(16),
+        );
+        let section = self
+            .sections
+            .entry(sec_coord)
+            .or_insert_with(|| SectionStorage::new(sec_coord));
+        section.static_entities.push(entity);
+        self.dirty_sections.insert(sec_coord);
+        self.known_empty_sections.remove(&sec_coord);
+        self.advance_generation();
+    }
+
     /// Returns the biome registry identifier for block coordinate `(x, y, z)`.
     pub fn get_biome(&self, x: i32, y: i32, z: i32) -> &str {
         let sec_coord = IVec3::new(x >> 4, y >> 4, z >> 4);

@@ -54,7 +54,8 @@ impl SectionMesher {
     where
         F: FnMut(&str) -> ModelSource<'a>,
     {
-        if padded.is_empty && padded.block_entities.is_empty() {
+        if padded.is_empty && padded.block_entities.is_empty() && padded.static_entities.is_empty()
+        {
             return MeshData::new();
         }
 
@@ -558,6 +559,17 @@ impl SectionMesher {
             }
         }
 
+        if !padded.static_entities.is_empty() {
+            has_non_grid_geometry = true;
+            super::static_entity::emit_section_static_entities(
+                &mut mesh,
+                &mut collector,
+                padded,
+                &mut get_model_source,
+                config,
+            );
+        }
+
         collector.attach_to_mesh(&mut mesh);
         if let Some((mut tri_mesh, tri_collector)) = tri_ctx {
             tri_collector.attach_to_mesh(&mut tri_mesh);
@@ -638,6 +650,7 @@ mod tests {
             is_empty: true,
             biome_data: None,
             block_entities,
+            static_entities: Vec::new(),
         };
 
         let culler = FaceCuller::default();

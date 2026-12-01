@@ -6,6 +6,7 @@ mod builtin;
 mod error;
 mod item;
 mod parser;
+mod static_entity;
 
 // Top-level re-exports
 pub use baker::{
@@ -24,3 +25,4 @@ pub use parser::{
     ModelOverride, ModelTransform, ObjAssetStore, ParsedMtlLibrary, ParsedObjModel,
     ResolvedBlockModel, RotationJson, RotationValue, TextureValue, VariantModel,
 };
+pub use static_entity::{FramedItemData, StaticEntityData, StaticEntityKind};

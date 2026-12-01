@@ -291,4 +291,12 @@ impl<'a> NbtList<'a> {
             _ => None,
         }
     }
+
+    #[inline]
+    pub fn doubles(&self) -> Option<&[f64]> {
+        match self {
+            Self::Double(v) => Some(v),
+            _ => None,
+        }
+    }
 }

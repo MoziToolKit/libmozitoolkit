@@ -33,7 +33,7 @@ pub(crate) fn decode_block_entity(
 }
 
 /// Decodes Decorated Pot NBT data (pre-1.20.5 `sherds` list and 1.20.5+ `minecraft:pot_decorations` component).
-fn decode_decorated_pot(comp: &NbtCompound) -> Option<BlockEntityData> {
+pub(crate) fn decode_decorated_pot(comp: &NbtCompound) -> Option<BlockEntityData> {
     let mut sherds = [None, None, None, None];
 
     // 1. Check pre-1.20.5 `sherds` list
@@ -117,7 +117,10 @@ pub(crate) fn dye_color_id_to_name(id: i32) -> &'static str {
 }
 
 /// Decodes Banner NBT data (pre-1.20.5 `Patterns` list and 1.20.5+ `minecraft:banner_patterns` component).
-fn decode_banner(comp: &NbtCompound, invert_legacy_banner_colors: bool) -> Option<BlockEntityData> {
+pub(crate) fn decode_banner(
+    comp: &NbtCompound,
+    invert_legacy_banner_colors: bool,
+) -> Option<BlockEntityData> {
     // 1. Determine base color (strings in 1.13+, inverted `Base` int in 1.8–1.12.2)
     let base_color = comp
         .string("BaseColor")
@@ -234,7 +237,7 @@ fn decode_nbt_uuid(comp: &NbtCompound, key: &str) -> Option<String> {
 /// `item_id` lets the item path resolve the species from the item id (`dragon_head`); block
 /// entities carry a bare `minecraft:skull` id and get their species patched from the block
 /// state instead.
-fn decode_skull(comp: &NbtCompound, item_id: Option<&str>) -> Option<BlockEntityData> {
+pub(crate) fn decode_skull(comp: &NbtCompound, item_id: Option<&str>) -> Option<BlockEntityData> {
     let rotation = comp
         .byte("Rot")
         .or_else(|| comp.int("Rot").map(|i| i as i8))

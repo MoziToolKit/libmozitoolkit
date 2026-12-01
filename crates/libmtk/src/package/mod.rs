@@ -9,7 +9,7 @@
 //! payload is therefore added once — not in each reader — which keeps the cache, the scene package
 //! and a future asset library from drifting apart.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use mtk_material::{BiomeResolver, VanillaColormaps};
@@ -53,6 +53,12 @@ pub mod chunks {
     pub const BANNER_PATTERNS: &str = "banner/patterns";
     /// Resolver overrides baked into the cache.
     pub const RESOLVER_OVERRIDES: &str = "resolver/overrides";
+    /// Inherited unrecognized / mod-specific model JSON fields (`model_id -> { key: value }`), as JSON.
+    pub const MODEL_EXTRA_META: &str = "models/extra_meta";
+    /// Raw 1.21.4+ item definitions (`assets/<ns>/items/*.json`, `item_id -> raw JSON`), as JSON.
+    pub const ITEM_DEFINITIONS: &str = "items/definitions";
+    /// Raw painting variant definitions (`data/<ns>/painting_variant/*.json`, `variant_id -> raw JSON`), as JSON.
+    pub const PAINTING_VARIANTS: &str = "entities/painting_variants";
 
     /// Full chunk id of an atlas texture.
     ///
@@ -229,6 +235,38 @@ impl<'a> PackageContents<'a> {
         let bytes = self.reader.read_chunk_decompressed(chunks::VOXELS_SPARSE)?;
         Ok(postcard::from_bytes(&bytes)?)
     }
+
+    /// Inherited unrecognized / mod-specific model JSON fields (`model_id -> { key: value }`), when present.
+    pub fn model_extra_meta(
+        &self,
+    ) -> Result<Option<BTreeMap<String, BTreeMap<String, serde_json::Value>>>, MtkError> {
+        if !self.has(chunks::MODEL_EXTRA_META) {
+            return Ok(None);
+        }
+        Ok(Some(self.reader.read_chunk_json(chunks::MODEL_EXTRA_META)?))
+    }
+
+    /// Raw 1.21.4+ item definitions (`item_id -> raw JSON`), when present.
+    pub fn item_definitions(
+        &self,
+    ) -> Result<Option<BTreeMap<String, serde_json::Value>>, MtkError> {
+        if !self.has(chunks::ITEM_DEFINITIONS) {
+            return Ok(None);
+        }
+        Ok(Some(self.reader.read_chunk_json(chunks::ITEM_DEFINITIONS)?))
+    }
+
+    /// Raw painting variant definitions (`variant_id -> raw JSON`), when present.
+    pub fn painting_variants(
+        &self,
+    ) -> Result<Option<BTreeMap<String, serde_json::Value>>, MtkError> {
+        if !self.has(chunks::PAINTING_VARIANTS) {
+            return Ok(None);
+        }
+        Ok(Some(
+            self.reader.read_chunk_json(chunks::PAINTING_VARIANTS)?,
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -239,6 +277,9 @@ mod tests {
     fn chunk_ids_are_stable() {
         // These strings are on-disk identifiers: changing one silently invalidates every package.
         assert_eq!(chunks::MODELS_DATABASE, "models/database");
+        assert_eq!(chunks::MODEL_EXTRA_META, "models/extra_meta");
+        assert_eq!(chunks::ITEM_DEFINITIONS, "items/definitions");
+        assert_eq!(chunks::PAINTING_VARIANTS, "entities/painting_variants");
         assert_eq!(chunks::ATLAS_MAPPING, "atlas/mapping");
         assert_eq!(chunks::BIOME_MAPPING, "biome/mapping");
         assert_eq!(chunks::CTM_RULES, "ctm/rules");

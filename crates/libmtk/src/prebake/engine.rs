@@ -12,7 +12,7 @@ use mtk_resource::{AtlasCategory, ResourcePackStack};
 use mtk_texture::{AtlasBuilder, AtlasBuilderConfig};
 
 use crate::prebake::models::prebake_all_models_with_preloaded;
-use crate::prebake::preload::preload_model_and_obj_assets;
+use crate::prebake::preload::{collect_painting_variants, preload_model_and_obj_assets};
 use crate::prebake::reader::fingerprint_str_to_bytes16;
 use crate::MtkError;
 
@@ -420,22 +420,53 @@ fn precompile_all_assets_inner(
     // 2. Full-Scale Model Baking & Postcard Packaging (Zstd compressed)
     if config.compile_models {
         let atlas_map = baked_atlas_opt.as_ref().map(|a| &a.address_map);
-        let preloaded = match preloaded_opt {
+        let mut preloaded = match preloaded_opt {
             Some(p) => p,
             None => preload_model_and_obj_assets(stack)?,
         };
-        let model_db = profiler.measure("models", "bake", |_| {
+        let item_definitions = std::mem::take(&mut preloaded.item_definitions);
+        let prebaked = profiler.measure("models", "bake", |_| {
             prebake_all_models_with_preloaded(stack, preloaded, atlas_map, progress_callback)
         })?;
-        baked_count = model_db.len();
-        let bin_bytes = model_db.to_binary()?;
+        baked_count = prebaked.database.len();
+        let bin_bytes = prebaked.database.to_binary()?;
         writer.add_chunk(
             *b"MODL",
-            "models/database",
+            crate::package::chunks::MODELS_DATABASE,
             &bin_bytes,
             &ChunkWriteOptions::raw(),
         )?;
+        if !prebaked.extra_meta.is_empty() {
+            writer.add_json_chunk(
+                *b"MODL",
+                crate::package::chunks::MODEL_EXTRA_META,
+                &prebaked.extra_meta,
+                &ChunkWriteOptions::zstd_fast(),
+            )?;
+        }
+        if !item_definitions.is_empty() {
+            writer.add_json_chunk(
+                *b"ITEM",
+                crate::package::chunks::ITEM_DEFINITIONS,
+                &item_definitions,
+                &ChunkWriteOptions::zstd_fast(),
+            )?;
+        }
     }
+
+    // 2b. Package raw painting variant definitions (`data/<ns>/painting_variant/*.json`)
+    profiler.measure("entities", "bake", |_| -> Result<(), MtkError> {
+        let painting_variants = collect_painting_variants(stack)?;
+        if !painting_variants.is_empty() {
+            writer.add_json_chunk(
+                *b"ENTT",
+                crate::package::chunks::PAINTING_VARIANTS,
+                &painting_variants,
+                &ChunkWriteOptions::zstd_fast(),
+            )?;
+        }
+        Ok(())
+    })?;
 
     // 3. Package Banner Patterns and Base Cloth into BANR chunks for runtime Dynamic Entity Atlas synthesis
     profiler.measure("banner", "bake", |_| -> Result<_, MtkError> {

@@ -1,6 +1,6 @@
 //! Multi-threaded block model baking for asset precompilation.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
@@ -66,6 +66,13 @@ enum ItemBakeError {
     Diagnostic { key: String, reason: &'static str },
 }
 
+/// Output of prebaking all blockstates and item models, alongside sparse inherited extra JSON
+/// metadata (`model_id -> { key: value }`) for unrecognized / mod-specific fields.
+pub(crate) struct PrebakedModels {
+    pub database: BakedModelDatabase,
+    pub extra_meta: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
+}
+
 /// Prebakes all blockstates discovered across all active resource packs in the stack with physical progress reporting.
 pub(crate) fn prebake_all_models_with_progress(
     stack: &ResourcePackStack,
@@ -74,6 +81,7 @@ pub(crate) fn prebake_all_models_with_progress(
 ) -> Result<BakedModelDatabase, MtkError> {
     let preloaded = preload_model_and_obj_assets(stack)?;
     prebake_all_models_with_preloaded(stack, preloaded, atlas_map, progress_callback)
+        .map(|out| out.database)
 }
 
 /// Prebakes all blockstates and item models reusing an already-scanned `PreloadedModelAssets`.
@@ -82,7 +90,7 @@ pub(crate) fn prebake_all_models_with_preloaded(
     preloaded: PreloadedModelAssets,
     atlas_map: Option<&AtlasAddressMap>,
     progress_callback: Option<ProgressCallback>,
-) -> Result<BakedModelDatabase, MtkError> {
+) -> Result<PrebakedModels, MtkError> {
     let blockstate_locs = stack.list_all_blockstate_locations();
 
     if let Some(cb) = progress_callback {
@@ -536,7 +544,17 @@ pub(crate) fn prebake_all_models_with_preloaded(
         }
     }
 
-    Ok(db)
+    let mut extra_meta: BTreeMap<String, BTreeMap<String, serde_json::Value>> = BTreeMap::new();
+    for (id, resolved) in shared_resolved.iter() {
+        if !resolved.extra.is_empty() {
+            extra_meta.insert(id.clone(), resolved.extra.clone());
+        }
+    }
+
+    Ok(PrebakedModels {
+        database: db,
+        extra_meta,
+    })
 }
 
 /// Prebakes all blockstates discovered across all active resource packs in the stack.

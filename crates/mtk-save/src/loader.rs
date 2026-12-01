@@ -14,6 +14,7 @@ use crate::plan::{
     RegionSelectionPlan,
 };
 use crate::region::RegionFile;
+use crate::static_entity::parse_static_entities_from_chunk;
 
 /// Raw in-memory bytes for a single Anvil `.mca` region file at `(rx, rz)`.
 #[derive(Debug, Clone, Copy)]
@@ -284,9 +285,22 @@ impl SaveLoader {
             .map(|plan| decode_region_file(plan, &sel))
             .collect();
 
-        Ok(finalize_loaded_sections(
-            storage, decoded?, &sel, &throttler, progress,
-        ))
+        let loaded_sections =
+            finalize_loaded_sections(storage, decoded?, &sel, &throttler, progress);
+
+        // Load static entities (paintings, item frames) from 1.17+ `entities/r.X.Z.mca` when
+        // present, or fall back to pre-1.17 `Level.Entities` inside `region/r.X.Z.mca`.
+        let entities_dir = region_dir
+            .parent()
+            .map(|p| p.join("entities"))
+            .filter(|p| p.is_dir());
+        let entity_source_dir = entities_dir.as_deref().unwrap_or(&region_dir);
+        let static_entities = load_static_entities_in_box(entity_source_dir, &sel)?;
+        for entity in static_entities {
+            storage.add_static_entity(entity);
+        }
+
+        Ok(loaded_sections)
     }
 
     /// Loads chunk sections within `[min_block, max_block]` from caller-supplied in-memory `.mca` buffers.
@@ -443,6 +457,72 @@ fn decode_region_reader<'a, R: Read + Seek>(
     }
 
     Ok(out)
+}
+
+fn load_static_entities_in_box(
+    entities_dir: &Path,
+    sel: &BoxSelectionBounds,
+) -> Result<Vec<mtk_model::StaticEntityData>, SaveError> {
+    let mut plans: Vec<RegionPlan> = Vec::new();
+    for rx in sel.min_reg_x..=sel.max_reg_x {
+        for rz in sel.min_reg_z..=sel.max_reg_z {
+            let mca_path = entities_dir.join(format!("r.{}.{}.mca", rx, rz));
+            if mca_path.exists() {
+                plans.push(RegionPlan {
+                    path: mca_path,
+                    xs: sel.region_chunk_range_x(rx),
+                    zs: sel.region_chunk_range_z(rz),
+                });
+            }
+        }
+    }
+    if plans.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let decode_entities_region =
+        |plan: &RegionPlan| -> Result<Vec<mtk_model::StaticEntityData>, SaveError> {
+            let mut region_file = match RegionFile::open(&plan.path) {
+                Ok(rf) => rf,
+                Err(_) => return Ok(Vec::new()),
+            };
+            let mut found = Vec::new();
+            for cx in plan.xs.clone() {
+                for cz in plan.zs.clone() {
+                    if !region_file.has_chunk(cx, cz) {
+                        continue;
+                    }
+                    let Some(decompressed) = region_file.read_chunk_decompressed(cx, cz)? else {
+                        continue;
+                    };
+                    for entity in parse_static_entities_from_chunk(&decompressed)? {
+                        let [wx, wy, wz] = entity.block_pos;
+                        if wx >= sel.true_min.x
+                            && wx <= sel.true_max.x
+                            && wy >= sel.true_min.y
+                            && wy <= sel.true_max.y
+                            && wz >= sel.true_min.z
+                            && wz <= sel.true_max.z
+                        {
+                            found.push(entity);
+                        }
+                    }
+                }
+            }
+            Ok(found)
+        };
+
+    #[cfg(feature = "parallel")]
+    let per_region: Result<Vec<Vec<mtk_model::StaticEntityData>>, SaveError> = {
+        use rayon::prelude::*;
+        mtk_core::threading::install(|| plans.par_iter().map(decode_entities_region).collect())
+    };
+
+    #[cfg(not(feature = "parallel"))]
+    let per_region: Result<Vec<Vec<mtk_model::StaticEntityData>>, SaveError> =
+        plans.iter().map(decode_entities_region).collect();
+
+    Ok(per_region?.into_iter().flatten().collect())
 }
 
 #[cfg(test)]

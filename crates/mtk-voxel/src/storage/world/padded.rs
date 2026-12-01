@@ -86,6 +86,12 @@ impl VoxelStorage {
                     self.contains(sec_wx + lx, sec_wy + ly, sec_wz + lz)
                 });
             }
+
+            if !padded.static_entities.is_empty() {
+                padded
+                    .static_entities
+                    .retain(|e| self.contains(e.block_pos[0], e.block_pos[1], e.block_pos[2]));
+            }
         }
 
         let has_biomes = sec.biomes.is_some()

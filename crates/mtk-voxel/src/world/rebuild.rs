@@ -21,6 +21,11 @@ impl VoxelWorld {
         state: &str,
     ) -> crate::mesher::ModelSource<'a> {
         if let Some(db) = db {
+            if state.contains(":item/") {
+                if let Some(model) = db.get_item(state) {
+                    return crate::mesher::ModelSource::Single(model);
+                }
+            }
             if let Some(group) = db.get_variant_group(state) {
                 return crate::mesher::ModelSource::Variant(group);
             }

@@ -49,6 +49,12 @@ pub struct SectionStorage {
     /// Key is local block index (0..4095: lx * 256 + ly * 16 + lz).
     #[cfg_attr(feature = "serde", serde(default))]
     pub block_entities: HashMap<u16, mtk_model::BlockEntityData>,
+    /// Static entities (paintings, item frames) whose anchor falls inside this 16x16x16 section.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub static_entities: Vec<mtk_model::StaticEntityData>,
 }
 
 #[cfg(feature = "serde")]
@@ -63,6 +69,8 @@ struct SectionStorageDef {
     biomes: Option<super::biome::SectionBiomes>,
     #[serde(default)]
     block_entities: HashMap<u16, mtk_model::BlockEntityData>,
+    #[serde(default)]
+    static_entities: Vec<mtk_model::StaticEntityData>,
 }
 
 #[cfg(feature = "serde")]
@@ -77,6 +85,7 @@ impl TryFrom<SectionStorageDef> for SectionStorage {
             non_air_count: def.non_air_count,
             biomes: def.biomes,
             block_entities: def.block_entities,
+            static_entities: def.static_entities,
         };
         storage.validate().map_err(|e| e.to_string())?;
         Ok(storage)
@@ -157,6 +166,7 @@ impl SectionStorage {
             non_air_count: 0,
             biomes: None,
             block_entities: HashMap::new(),
+            static_entities: Vec::new(),
         }
     }
 
@@ -167,6 +177,7 @@ impl SectionStorage {
         self.non_air_count = 0;
         self.biomes = None;
         self.block_entities.clear();
+        self.static_entities.clear();
     }
 
     /// Retrieves the optional block entity associated with a local voxel index (0..4095).
@@ -226,10 +237,10 @@ impl SectionStorage {
         section
     }
 
-    /// Checks if this section is known to be entirely empty (all air).
+    /// Checks if this section is known to be entirely empty (all air and no static entities).
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.non_air_count == 0
+        self.non_air_count == 0 && self.static_entities.is_empty()
     }
 
     /// Returns the palette index at local section coordinate `(x, y, z)` in `0..16`.
@@ -413,6 +424,7 @@ impl SectionStorage {
             is_empty: self.is_empty(),
             biome_data: None,
             block_entities: self.block_entities.clone(),
+            static_entities: self.static_entities.clone(),
         }
     }
 }
@@ -428,7 +440,7 @@ pub struct PaddedVoxelArray {
     pub palette: Vec<String>,
     /// 18x18x18 padded array indexed by `px * 324 + py * 18 + pz`.
     pub padded_voxels: Vec<u16>,
-    /// Whether the core section contains only air.
+    /// Whether the core section contains only air and no static entities.
     pub is_empty: bool,
     /// Precomputed smoothed biome columns (lx * 16 + lz in 0..256), if available.
     #[cfg_attr(feature = "serde", serde(default))]
@@ -436,6 +448,12 @@ pub struct PaddedVoxelArray {
     /// RFC v3.2: Sparse block entities from the core 16x16x16 section.
     #[cfg_attr(feature = "serde", serde(default))]
     pub block_entities: HashMap<u16, mtk_model::BlockEntityData>,
+    /// Static entities (paintings, item frames) anchored in the core 16x16x16 section.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub static_entities: Vec<mtk_model::StaticEntityData>,
 }
 
 #[cfg(feature = "serde")]
@@ -449,6 +467,8 @@ struct PaddedVoxelArrayDef {
     biome_data: Option<Vec<crate::biome::SmoothedBiomeColumn>>,
     #[serde(default)]
     block_entities: HashMap<u16, mtk_model::BlockEntityData>,
+    #[serde(default)]
+    static_entities: Vec<mtk_model::StaticEntityData>,
 }
 
 #[cfg(feature = "serde")]
@@ -463,6 +483,7 @@ impl TryFrom<PaddedVoxelArrayDef> for PaddedVoxelArray {
             is_empty: def.is_empty,
             biome_data: def.biome_data,
             block_entities: def.block_entities,
+            static_entities: def.static_entities,
         };
         arr.validate().map_err(|e| e.to_string())?;
         Ok(arr)

@@ -282,6 +282,7 @@ impl WasmMesherConfig {
             biome_resolver,
             colormaps,
             custom_aliases: None,
+            painting_variants: None,
             enable_alternate_blocks: self.enable_alternate_blocks,
             enable_random_offsets: self.enable_random_offsets,
             enable_animated_textures: self.enable_animated_textures,

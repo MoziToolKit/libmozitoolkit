@@ -51,6 +51,9 @@ pub struct MesherConfig {
     /// Optional custom material/texture alias map.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub custom_aliases: Option<Arc<std::collections::HashMap<String, Vec<String>>>>,
+    /// Optional painting variant definitions (`variant_id -> (width, height, asset_id)`) loaded from `.mtkcache`.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub painting_variants: Option<Arc<std::collections::HashMap<String, (u8, u8, String)>>>,
     /// Whether to enable vanilla alternate block models (deterministic random rotation for dirt, stone, sand, etc.).
     pub enable_alternate_blocks: bool,
     /// Whether to enable deterministic position offsets for plants (flowers, tall grass, roots, etc.).
@@ -78,6 +81,7 @@ impl Default for MesherConfig {
             biome_resolver: None,
             colormaps: None,
             custom_aliases: None,
+            painting_variants: None,
             enable_alternate_blocks: true,
             enable_random_offsets: true,
             enable_animated_textures: true,

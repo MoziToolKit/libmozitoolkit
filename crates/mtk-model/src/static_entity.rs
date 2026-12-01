@@ -1,0 +1,79 @@
+//! Canonical data model for static world entities (paintings, item frames)
+//! that participate in the unified voxel storage and meshing pipeline.
+
+use mtk_core::Direction;
+use serde::{Deserialize, Serialize};
+
+use crate::block_entity::BlockEntityData;
+
+/// Canonical world-space static entity (e.g. hanging painting or item frame).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StaticEntityData {
+    /// World-space floating-point position `[x, y, z]`.
+    pub pos: [f32; 3],
+    /// Attached integer block coordinate `[x, y, z]` (`block_pos` / `TileX,Y,Z`).
+    pub block_pos: [i32; 3],
+    /// Facing direction the entity points toward.
+    pub facing: Direction,
+    /// Entity-specific visual payload.
+    pub kind: StaticEntityKind,
+}
+
+/// Visual payload for supported static entities.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum StaticEntityKind {
+    /// Vanilla `minecraft:painting`.
+    #[serde(rename = "minecraft:painting")]
+    Painting {
+        /// Canonical painting variant identifier (e.g. `"minecraft:kebab"`).
+        variant: String,
+    },
+    /// Vanilla `minecraft:item_frame` or `minecraft:glow_item_frame`.
+    #[serde(rename = "minecraft:item_frame")]
+    ItemFrame {
+        /// `true` for `minecraft:glow_item_frame`.
+        #[serde(default)]
+        glowing: bool,
+        /// `true` when the wooden backing frame is hidden (`Invisible: 1b`).
+        #[serde(default)]
+        invisible: bool,
+        /// `true` when fixed (`Fixed: 1b`).
+        #[serde(default)]
+        fixed: bool,
+        /// Item rotation in 45° clockwise steps (`0..=7`).
+        #[serde(default)]
+        item_rotation: u8,
+        /// Optional item displayed inside the frame.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        item: Option<FramedItemData>,
+    },
+}
+
+/// Visual representation of an item stack displayed inside a static entity.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct FramedItemData {
+    /// Canonical item ID (e.g. `"minecraft:diamond_sword"`, `"minecraft:grass_block"`).
+    pub item_id: String,
+    /// Optional block-entity visual payload attached to the item (player head profile, banner patterns, decorated pot sherds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block_entity: Option<BlockEntityData>,
+    /// Optional explicit RGB dye/potion color (`0x00RRGGBB`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dyed_color: Option<u32>,
+    /// Optional filled map ID (`minecraft:map_id` / `tag.map`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map_id: Option<i32>,
+}
+
+impl StaticEntityData {
+    /// Returns any embedded `BlockEntityData` carried by this static entity (e.g. a player skull or banner inside an item frame).
+    pub fn embedded_block_entity(&self) -> Option<&BlockEntityData> {
+        match &self.kind {
+            StaticEntityKind::ItemFrame {
+                item: Some(framed), ..
+            } => framed.block_entity.as_ref(),
+            _ => None,
+        }
+    }
+}

@@ -359,3 +359,153 @@ fn precompile_filters_catchall_non_block_directories_from_blocks_json() {
 
     let _ = fs::remove_dir_all(&temp_cache_dir);
 }
+
+#[test]
+fn test_precompile_extensible_metadata_chunks_roundtrip() {
+    let mut stack = ResourcePackStack::new();
+    let mut pack = MemoryPack::new("TestExtensibleMeta");
+
+    let img = image::RgbaImage::from_pixel(16, 16, image::Rgba([80, 180, 90, 255]));
+    let mut png_bytes = Vec::new();
+    img.write_to(
+        &mut std::io::Cursor::new(&mut png_bytes),
+        image::ImageFormat::Png,
+    )
+    .unwrap();
+    pack.insert("assets/minecraft/textures/block/stone.png", png_bytes);
+
+    // Parent model declares two custom/mod fields; child overrides one and inherits the other.
+    pack.insert(
+        "assets/minecraft/models/block/custom_base.json",
+        br##"{
+            "render_type": "minecraft:cutout",
+            "neoforge:custom_flag": true,
+            "elements": [{
+                "from": [0, 0, 0], "to": [16, 16, 16],
+                "faces": { "up": { "texture": "#all" } }
+            }]
+        }"##
+        .to_vec(),
+    );
+    pack.insert(
+        "assets/minecraft/models/block/custom_child.json",
+        br##"{
+            "parent": "minecraft:block/custom_base",
+            "render_type": "minecraft:translucent",
+            "textures": { "all": "minecraft:block/stone" }
+        }"##
+        .to_vec(),
+    );
+    // Plain vanilla model without extra fields must NOT appear in `models/extra_meta`.
+    pack.insert(
+        "assets/minecraft/models/block/plain_stone.json",
+        br##"{
+            "textures": { "all": "minecraft:block/stone" },
+            "elements": [{
+                "from": [0, 0, 0], "to": [16, 16, 16],
+                "faces": { "up": { "texture": "#all" } }
+            }]
+        }"##
+        .to_vec(),
+    );
+    pack.insert(
+        "assets/minecraft/blockstates/custom_child.json",
+        br#"{"variants":{"":{"model":"minecraft:block/custom_child"}}}"#.to_vec(),
+    );
+    pack.insert(
+        "assets/minecraft/blockstates/plain_stone.json",
+        br#"{"variants":{"":{"model":"minecraft:block/plain_stone"}}}"#.to_vec(),
+    );
+
+    // 1.21.4+ item definition (verbatim JSON)
+    pack.insert(
+        "assets/minecraft/items/grass_block.json",
+        br#"{
+            "model": {
+                "type": "minecraft:model",
+                "model": "minecraft:block/grass_block",
+                "tints": [{ "type": "minecraft:grass", "temperature": 0.5, "downfall": 1.0 }]
+            }
+        }"#
+        .to_vec(),
+    );
+
+    // Painting variant definition (verbatim JSON)
+    pack.insert(
+        "data/minecraft/painting_variant/kebab.json",
+        br#"{
+            "asset_id": "minecraft:kebab",
+            "width": 1,
+            "height": 1
+        }"#
+        .to_vec(),
+    );
+
+    stack.push_pack(Box::new(pack));
+
+    let temp_cache_dir =
+        std::env::temp_dir().join(format!("mtk_test_extensible_meta_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&temp_cache_dir);
+
+    let config = PrecompileConfig {
+        max_atlas_width: 512,
+        max_atlas_height: 512,
+        atlas_category: "blocks".to_string(),
+        compile_atlas: true,
+        compile_models: true,
+        num_threads: None,
+        resolver_overrides: None,
+    };
+    let result = precompile_all_assets(&stack, &temp_cache_dir, &config).expect("precompile");
+    let reader = AssetCacheReader::open(&result.package_path).expect("open cache");
+    let contents = reader.contents();
+
+    let extra_meta = contents
+        .model_extra_meta()
+        .expect("read extra_meta")
+        .expect("extra_meta chunk must exist");
+    let child_meta = extra_meta
+        .get("minecraft:block/custom_child")
+        .expect("child extra meta");
+    assert_eq!(
+        child_meta.get("render_type").and_then(|v| v.as_str()),
+        Some("minecraft:translucent")
+    );
+    assert_eq!(
+        child_meta
+            .get("neoforge:custom_flag")
+            .and_then(|v| v.as_bool()),
+        Some(true)
+    );
+    // Already-baked fields must NOT leak into extra_meta.
+    assert!(!child_meta.contains_key("elements"));
+    assert!(!child_meta.contains_key("textures"));
+    assert!(!child_meta.contains_key("parent"));
+    // Plain model with no extra fields must be omitted (sparse).
+    assert!(!extra_meta.contains_key("minecraft:block/plain_stone"));
+
+    let item_defs = contents
+        .item_definitions()
+        .expect("read item_definitions")
+        .expect("items/definitions chunk must exist");
+    let grass_def = item_defs
+        .get("minecraft:grass_block")
+        .expect("grass_block item definition");
+    assert_eq!(
+        grass_def["model"]["tints"][0]["type"].as_str(),
+        Some("minecraft:grass")
+    );
+
+    let painting_variants = contents
+        .painting_variants()
+        .expect("read painting_variants")
+        .expect("entities/painting_variants chunk must exist");
+    let kebab = painting_variants
+        .get("minecraft:kebab")
+        .expect("kebab painting variant");
+    assert_eq!(kebab["asset_id"].as_str(), Some("minecraft:kebab"));
+    assert_eq!(kebab["width"].as_u64(), Some(1));
+    assert_eq!(kebab["height"].as_u64(), Some(1));
+
+    let _ = fs::remove_dir_all(&temp_cache_dir);
+}

@@ -4,7 +4,7 @@
 //! `FaceAttributesCollector`, calculating vertex positions, coordinate
 //! transforms, AO brightness interpolation, and anisotropy diagonal flips.
 
-use glam::{IVec3, Vec3};
+use glam::{Affine3A, IVec3, Mat3, Vec3};
 use mtk_core::Direction;
 use mtk_core::{MeshData, UvLayout};
 use mtk_model::BakedFace;
@@ -89,6 +89,77 @@ pub fn emit_baked_face(
         shading,
         final_tint_data,
         corner_tint_colors,
+        block_pos,
+        face.tint_index,
+        face.uv_rot,
+    );
+}
+
+/// Emits a baked model face transformed by a world-space 3D affine matrix (`Affine3A`).
+///
+/// Reuses the exact same `FaceAttributesCollector`, UV, tint, and topology path as standard
+/// integer-grid blocks, while supporting arbitrary translation, rotation, scaling, and
+/// negative-determinant mirroring (automatically flipping quad winding and inverse-transposing normals).
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn emit_baked_face_transformed(
+    mesh: &mut MeshData,
+    face: &BakedFace,
+    transform: Affine3A,
+    ao_brightness: [f32; 4],
+    config: &MesherConfig,
+    collector: &mut FaceAttributesCollector,
+    shading: &ResolvedFaceShading<'_>,
+    final_tint_data: [f32; 4],
+    corner_tint_colors: [[f32; 4]; 4],
+    block_pos: IVec3,
+) {
+    mesh.uv_layout = UvLayout::PerLoop;
+    let base_idx = mesh.positions.len() as u32;
+
+    let mat3 = Mat3::from(transform.matrix3);
+    let det = mat3.determinant();
+    let normal_mat = if det.abs() > 1e-8 {
+        mat3.inverse().transpose()
+    } else {
+        mat3
+    };
+    let world_norm = (normal_mat * face.normal).normalize_or_zero();
+    let norm = config.transform_direction(world_norm);
+    let n = [norm.x, norm.y, norm.z];
+
+    let order: [usize; 4] = if det < 0.0 {
+        [3, 2, 1, 0]
+    } else {
+        [0, 1, 2, 3]
+    };
+
+    let mut ordered_ao = [1.0f32; 4];
+    let mut ordered_tints = [[1.0f32; 4]; 4];
+
+    for (out_i, &src_i) in order.iter().enumerate() {
+        let world_v = transform.transform_point3(face.vertices[src_i]);
+        let p = config.transform_position(world_v);
+        mesh.positions.push([p.x, p.y, p.z]);
+        mesh.normals.push(n);
+        if let Some(ref uvs) = shading.override_uvs {
+            mesh.uvs.push([uvs[src_i].x, uvs[src_i].y]);
+        } else {
+            mesh.uvs.push([face.uvs[src_i].x, 1.0 - face.uvs[src_i].y]);
+        }
+        ordered_ao[out_i] = ao_brightness[src_i];
+        ordered_tints[out_i] = corner_tint_colors[src_i];
+        collector.ao_values.push(ordered_ao[out_i]);
+    }
+
+    emit_quad_shading_and_topology(
+        mesh,
+        collector,
+        [base_idx, base_idx + 1, base_idx + 2, base_idx + 3],
+        ordered_ao,
+        shading,
+        final_tint_data,
+        ordered_tints,
         block_pos,
         face.tint_index,
         face.uv_rot,

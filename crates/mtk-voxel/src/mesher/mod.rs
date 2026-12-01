@@ -8,6 +8,7 @@ pub(crate) mod heuristic;
 pub(crate) mod palette_entry;
 mod section_mesher;
 pub(crate) mod shading;
+mod static_entity;
 pub(crate) mod tint;
 
 pub(crate) use collector::FaceAttributesCollector;

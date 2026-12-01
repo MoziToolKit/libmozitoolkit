@@ -1,6 +1,6 @@
 //! Pre-scan loader for model JSONs, Wavefront `.obj`/`.mtl` assets, and non-`block/` textures.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use mtk_model::{BlockModelJson, ObjAssetStore, ParsedMtlLibrary, ParsedObjModel};
@@ -11,6 +11,7 @@ use crate::MtkError;
 pub(crate) struct PreloadedModelAssets {
     pub model_cache: HashMap<String, BlockModelJson>,
     pub item_model_locs: Vec<ResourceLocation>,
+    pub item_definitions: BTreeMap<String, serde_json::Value>,
     pub discovery_failures: Vec<(String, &'static str)>,
     pub obj_assets: Arc<ObjAssetStore>,
     pub extra_atlas_textures: Vec<ResourceLocation>,
@@ -44,6 +45,7 @@ pub(crate) fn preload_model_and_obj_assets(
 ) -> Result<PreloadedModelAssets, MtkError> {
     let mut model_cache: HashMap<String, BlockModelJson> = HashMap::new();
     let mut item_model_locs: Vec<ResourceLocation> = Vec::new();
+    let mut item_definitions: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     let mut seen_items = HashSet::new();
     let mut discovery_failures: Vec<(String, &'static str)> = Vec::new();
     let mut png_files = HashSet::new();
@@ -52,6 +54,18 @@ pub(crate) fn preload_model_and_obj_assets(
     for file in &all_files {
         if file.ends_with(".png") && file.contains("/textures/") {
             png_files.insert(file.clone());
+            continue;
+        }
+        if file.ends_with(".json") && file.contains("/items/") {
+            if let Some(loc) = ResourceLocation::from_asset_path(file, "items", "json") {
+                if let Some(bytes) = stack.open_asset_raw(file)? {
+                    if !bytes.iter().all(u8::is_ascii_whitespace) {
+                        if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                            item_definitions.insert(loc.as_string(), val);
+                        }
+                    }
+                }
+            }
             continue;
         }
         if file.ends_with(".json") && file.contains("/models/") {
@@ -155,8 +169,44 @@ pub(crate) fn preload_model_and_obj_assets(
     Ok(PreloadedModelAssets {
         model_cache,
         item_model_locs,
+        item_definitions,
         discovery_failures,
         obj_assets: Arc::new(obj_assets),
         extra_atlas_textures: extra_textures.into_iter().collect(),
     })
+}
+
+/// Scans `data/<ns>/painting_variant/*.json` across the active pack stack and returns raw JSON
+/// definitions keyed by canonical `ResourceLocation` string (e.g. `"minecraft:kebab"`).
+pub(crate) fn collect_painting_variants(
+    stack: &ResourcePackStack,
+) -> Result<BTreeMap<String, serde_json::Value>, MtkError> {
+    let mut variants = BTreeMap::new();
+    for file in stack.list_asset_files("data/") {
+        if !file.ends_with(".json") || !file.contains("/painting_variant/") {
+            continue;
+        }
+        let Some(rest) = file.strip_prefix("data/") else {
+            continue;
+        };
+        let Some((ns, tail)) = rest.split_once("/painting_variant/") else {
+            continue;
+        };
+        let Some(name) = tail.strip_suffix(".json") else {
+            continue;
+        };
+        if ns.is_empty() || name.is_empty() {
+            continue;
+        }
+        let Some(bytes) = stack.open_asset_raw(&file)? else {
+            continue;
+        };
+        if bytes.iter().all(u8::is_ascii_whitespace) {
+            continue;
+        }
+        if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+            variants.insert(format!("{ns}:{name}"), val);
+        }
+    }
+    Ok(variants)
 }

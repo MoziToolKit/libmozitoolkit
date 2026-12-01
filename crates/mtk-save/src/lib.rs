@@ -20,6 +20,7 @@ mod lz4;
 mod nbt;
 mod plan;
 mod region;
+mod static_entity;
 mod upgrade;
 
 pub use error::SaveError;

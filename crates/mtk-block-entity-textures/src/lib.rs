@@ -172,12 +172,18 @@ impl BlockEntityTextureProvider for BlockEntityTextures {
             let Some(section) = storage.sections.get(&sec_coord) else {
                 continue;
             };
-            for (&local_idx, entity) in &section.block_entities {
-                if storage.has_explicit_bounds {
-                    let (wx, wy, wz) = local_to_world(sec_coord, local_idx);
-                    if !storage.contains(wx, wy, wz) {
-                        continue;
-                    }
+            let section_entities = section
+                .block_entities
+                .iter()
+                .map(|(&local_idx, entity)| (local_to_world(sec_coord, local_idx), entity))
+                .chain(section.static_entities.iter().filter_map(|se| {
+                    se.embedded_block_entity()
+                        .map(|entity| ((se.block_pos[0], se.block_pos[1], se.block_pos[2]), entity))
+                }));
+
+            for ((wx, wy, wz), entity) in section_entities {
+                if storage.has_explicit_bounds && !storage.contains(wx, wy, wz) {
+                    continue;
                 }
 
                 match entity {
@@ -415,12 +421,18 @@ impl BlockEntityTextureProvider for BlockEntityTextures {
         let mut requests = Vec::new();
 
         for (&sec_coord, section) in &storage.sections {
-            for (&local_idx, entity) in &section.block_entities {
-                if storage.has_explicit_bounds {
-                    let (wx, wy, wz) = local_to_world(sec_coord, local_idx);
-                    if !storage.contains(wx, wy, wz) {
-                        continue;
-                    }
+            let section_entities = section
+                .block_entities
+                .iter()
+                .map(|(&local_idx, entity)| (local_to_world(sec_coord, local_idx), entity))
+                .chain(section.static_entities.iter().filter_map(|se| {
+                    se.embedded_block_entity()
+                        .map(|entity| ((se.block_pos[0], se.block_pos[1], se.block_pos[2]), entity))
+                }));
+
+            for ((wx, wy, wz), entity) in section_entities {
+                if storage.has_explicit_bounds && !storage.contains(wx, wy, wz) {
+                    continue;
                 }
                 let BlockEntityData::Skull {
                     kind,
@@ -498,26 +510,35 @@ impl BlockEntityTextureProvider for BlockEntityTextures {
         let normalized_uuid = clean_uuid(key);
         let mut dirty = Vec::new();
         for (&sec_coord, section) in &storage.sections {
-            let matches_section = section.block_entities.values().any(|entity| {
-                let BlockEntityData::Skull {
-                    kind,
-                    profile: Some(profile),
-                    ..
-                } = entity
-                else {
-                    return false;
-                };
-                if *kind != SkullKind::Player {
-                    return false;
-                }
-                let url = profile.skin_url.as_deref();
-                let uuid = profile.id.as_deref();
-                let name = profile.name.as_deref();
-                let derived = derive_skin_key(url, uuid, name);
-                derived == key
-                    || name.is_some_and(|n| clean_player_name(n) == normalized_req)
-                    || uuid.is_some_and(|u| clean_uuid(u) == normalized_uuid)
-            });
+            let matches_section = section
+                .block_entities
+                .values()
+                .chain(
+                    section
+                        .static_entities
+                        .iter()
+                        .filter_map(|se| se.embedded_block_entity()),
+                )
+                .any(|entity| {
+                    let BlockEntityData::Skull {
+                        kind,
+                        profile: Some(profile),
+                        ..
+                    } = entity
+                    else {
+                        return false;
+                    };
+                    if *kind != SkullKind::Player {
+                        return false;
+                    }
+                    let url = profile.skin_url.as_deref();
+                    let uuid = profile.id.as_deref();
+                    let name = profile.name.as_deref();
+                    let derived = derive_skin_key(url, uuid, name);
+                    derived == key
+                        || name.is_some_and(|n| clean_player_name(n) == normalized_req)
+                        || uuid.is_some_and(|u| clean_uuid(u) == normalized_uuid)
+                });
             if matches_section {
                 dirty.push(sec_coord);
             }

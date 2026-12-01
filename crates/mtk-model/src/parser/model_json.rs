@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -261,6 +261,12 @@ pub struct BlockModelJson {
         skip_serializing_if = "Option::is_none"
     )]
     pub transform: Option<ModelRootTransformJson>,
+
+    /// Unrecognized / mod-specific extra JSON fields (e.g. `render_type`, `automatic_culling`,
+    /// custom loader properties) captured automatically so downstream consumers can read new
+    /// fields without changing the baked geometry schema or rebuilding `.mtkcache`.
+    #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
 impl BlockModelJson {
@@ -352,6 +358,7 @@ impl BlockModelJson {
         let mut children = self.children.clone();
         let mut item_render_order = self.item_render_order.clone();
         let mut root_transform = self.transform.as_ref().map(|t| t.to_mat4().to_cols_array());
+        let mut extra = self.extra.clone();
 
         let mut display_chain: Vec<ItemTransformsJson> = Vec::new();
         if let Some(ref d) = self.display {
@@ -436,6 +443,11 @@ impl BlockModelJson {
             // 6. Collect display transforms up the parent chain
             if let Some(ref d) = parent_model.display {
                 display_chain.push(d.clone());
+            }
+
+            // 7. Inherit unrecognized / mod-specific extra metadata (child overrides parent)
+            for (k, v) in &parent_model.extra {
+                extra.entry(k.clone()).or_insert_with(|| v.clone());
             }
 
             curr_parent = parent_model.parent;
@@ -595,6 +607,7 @@ impl BlockModelJson {
             obj_specs,
             transforms: resolved_transforms,
             overrides: overrides.unwrap_or_default(),
+            extra,
         })
     }
 
@@ -667,6 +680,9 @@ pub struct ResolvedBlockModel {
     pub transforms: ItemTransforms,
     /// Item predicate-based model overrides.
     pub overrides: Vec<ModelOverride>,
+    /// Inherited unrecognized / mod-specific extra JSON metadata (child overrides parent).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
 impl ResolvedBlockModel {
