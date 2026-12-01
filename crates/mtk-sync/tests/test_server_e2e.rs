@@ -850,11 +850,13 @@ fn test_handshake_entity_subscription_and_static_entity_sync_e2e() {
     let mut baseline_events = Vec::new();
     while Instant::now() < deadline {
         baseline_events.extend(client.poll_events());
-        let w = client.world.read().expect("read world");
-        if let Some(sec) = w.storage.sections.get(&IVec3::new(0, 4, 0)) {
-            if sec.static_entities.len() == 1 && sec.static_entities[0] == painting {
-                got_painting = true;
-                break;
+        {
+            let w = client.world.read().expect("read world");
+            if let Some(sec) = w.storage.sections.get(&IVec3::new(0, 4, 0)) {
+                if sec.static_entities.len() == 1 && sec.static_entities[0] == painting {
+                    got_painting = true;
+                    break;
+                }
             }
         }
         std::thread::sleep(Duration::from_millis(15));
@@ -905,11 +907,13 @@ fn test_handshake_entity_subscription_and_static_entity_sync_e2e() {
     let mut delta_events = Vec::new();
     while Instant::now() < deadline {
         delta_events.extend(client.poll_events());
-        let w = client.world.read().expect("read world");
-        if let Some(sec) = w.storage.sections.get(&IVec3::new(0, 4, 0)) {
-            if sec.static_entities.len() == 1 && sec.static_entities[0] == frame {
-                delta_applied = true;
-                break;
+        {
+            let w = client.world.read().expect("read world");
+            if let Some(sec) = w.storage.sections.get(&IVec3::new(0, 4, 0)) {
+                if sec.static_entities.len() == 1 && sec.static_entities[0] == frame {
+                    delta_applied = true;
+                    break;
+                }
             }
         }
         std::thread::sleep(Duration::from_millis(15));
