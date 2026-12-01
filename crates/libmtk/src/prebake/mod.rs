@@ -4,6 +4,7 @@
 //! and multi-threaded Model baking) directly into `.mtkcache` binary package files.
 
 mod engine;
+mod items;
 mod models;
 mod preload;
 mod reader;

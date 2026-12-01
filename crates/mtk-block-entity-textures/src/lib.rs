@@ -177,9 +177,7 @@ impl BlockEntityTextureProvider for BlockEntityTextures {
                 .iter()
                 .flat_map(|(&local_idx, entity)| {
                     let pos = local_to_world(sec_coord, local_idx);
-                    flatten_block_entity(entity)
-                        .into_iter()
-                        .map(move |e| (pos, e))
+                    flatten_block_entity(entity).map(move |e| (pos, e))
                 })
                 .chain(section.static_entities.iter().filter_map(|se| {
                     se.embedded_block_entity()
@@ -431,9 +429,7 @@ impl BlockEntityTextureProvider for BlockEntityTextures {
                 .iter()
                 .flat_map(|(&local_idx, entity)| {
                     let pos = local_to_world(sec_coord, local_idx);
-                    flatten_block_entity(entity)
-                        .into_iter()
-                        .map(move |e| (pos, e))
+                    flatten_block_entity(entity).map(move |e| (pos, e))
                 })
                 .chain(section.static_entities.iter().filter_map(|se| {
                     se.embedded_block_entity()
@@ -523,7 +519,7 @@ impl BlockEntityTextureProvider for BlockEntityTextures {
             let matches_section = section
                 .block_entities
                 .values()
-                .flat_map(|entity| flatten_block_entity(entity))
+                .flat_map(flatten_block_entity)
                 .chain(
                     section
                         .static_entities
@@ -565,12 +561,14 @@ impl BlockEntityTextureProvider for BlockEntityTextures {
     }
 }
 
-fn flatten_block_entity(entity: &BlockEntityData) -> Vec<&BlockEntityData> {
-    match entity {
-        BlockEntityData::Shelf { items, .. } => items
-            .iter()
-            .filter_map(|slot| slot.as_ref().and_then(|f| f.block_entity.as_ref()))
-            .collect(),
-        other => vec![other],
-    }
+fn flatten_block_entity(entity: &BlockEntityData) -> impl Iterator<Item = &BlockEntityData> {
+    let slots: [Option<&BlockEntityData>; 3] = match entity {
+        BlockEntityData::Shelf { items, .. } => [
+            items[0].as_ref().and_then(|f| f.block_entity.as_ref()),
+            items[1].as_ref().and_then(|f| f.block_entity.as_ref()),
+            items[2].as_ref().and_then(|f| f.block_entity.as_ref()),
+        ],
+        other => [Some(other), None, None],
+    };
+    slots.into_iter().flatten()
 }

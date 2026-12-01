@@ -66,13 +66,7 @@ pub fn collect_needed_assets(
         if let Some(se) = StaticEntityData::from_visual_json(entity_json) {
             match &se.kind {
                 StaticEntityKind::Painting { variant } => {
-                    let (ns, path) = variant.split_once(':').unwrap_or(("minecraft", variant));
-                    let front_tex = if path.starts_with("painting/") {
-                        format!("{ns}:{path}")
-                    } else {
-                        format!("{ns}:painting/{path}")
-                    };
-                    needed_textures.insert(front_tex);
+                    needed_textures.insert(StaticEntityData::painting_texture_key(variant));
                     needed_textures.insert("minecraft:painting/back".to_string());
                 }
                 StaticEntityKind::ItemFrame {
@@ -93,31 +87,12 @@ pub fn collect_needed_assets(
                         collect_model_textures(frame_state, source_models, &mut needed_textures);
                     }
                     if let Some(framed) = item {
-                        let (ns, path) = framed
-                            .item_id
-                            .split_once(':')
-                            .unwrap_or(("minecraft", &framed.item_id));
-                        let item_key = if path.starts_with("item/") {
-                            format!("{ns}:{path}")
-                        } else {
-                            format!("{ns}:item/{path}")
-                        };
-                        if source_models.get(&item_key).is_some()
-                            || source_models.get_variant_group(&item_key).is_some()
-                        {
-                            needed_blockstates.insert(item_key.clone());
-                            collect_model_textures(&item_key, source_models, &mut needed_textures);
-                        } else {
-                            needed_blockstates.insert(framed.item_id.clone());
-                            collect_model_textures(
-                                &framed.item_id,
-                                source_models,
-                                &mut needed_textures,
-                            );
-                        }
-                        if let Some(be) = &framed.block_entity {
-                            collect_block_entity_textures(be, &mut needed_textures);
-                        }
+                        collect_framed_item_assets(
+                            framed,
+                            source_models,
+                            &mut needed_blockstates,
+                            &mut needed_textures,
+                        );
                     }
                 }
             }
@@ -125,31 +100,12 @@ pub fn collect_needed_assets(
             collect_block_entity_textures(&be, &mut needed_textures);
             if let BlockEntityData::Shelf { items, .. } = &be {
                 for framed in items.iter().flatten() {
-                    let (ns, path) = framed
-                        .item_id
-                        .split_once(':')
-                        .unwrap_or(("minecraft", &framed.item_id));
-                    let item_key = if path.starts_with("item/") {
-                        format!("{ns}:{path}")
-                    } else {
-                        format!("{ns}:item/{path}")
-                    };
-                    if source_models.get(&item_key).is_some()
-                        || source_models.get_variant_group(&item_key).is_some()
-                    {
-                        needed_blockstates.insert(item_key.clone());
-                        collect_model_textures(&item_key, source_models, &mut needed_textures);
-                    } else {
-                        needed_blockstates.insert(framed.item_id.clone());
-                        collect_model_textures(
-                            &framed.item_id,
-                            source_models,
-                            &mut needed_textures,
-                        );
-                    }
-                    if let Some(inner_be) = &framed.block_entity {
-                        collect_block_entity_textures(inner_be, &mut needed_textures);
-                    }
+                    collect_framed_item_assets(
+                        framed,
+                        source_models,
+                        &mut needed_blockstates,
+                        &mut needed_textures,
+                    );
                 }
             }
         }
@@ -180,6 +136,27 @@ pub fn collect_needed_assets(
         needed_textures,
         needed_blockstates,
         shaken_ctm_rules,
+    }
+}
+
+fn collect_framed_item_assets(
+    framed: &mtk_model::FramedItemData,
+    source_models: &BakedModelDatabase,
+    needed_blockstates: &mut BTreeSet<String>,
+    needed_textures: &mut BTreeSet<String>,
+) {
+    let item_key = framed.item_model_key();
+    if source_models.get(&item_key).is_some()
+        || source_models.get_variant_group(&item_key).is_some()
+    {
+        needed_blockstates.insert(item_key.clone());
+        collect_model_textures(&item_key, source_models, needed_textures);
+    } else {
+        needed_blockstates.insert(framed.item_id.clone());
+        collect_model_textures(&framed.item_id, source_models, needed_textures);
+    }
+    if let Some(inner_be) = &framed.block_entity {
+        collect_block_entity_textures(inner_be, needed_textures);
     }
 }
 

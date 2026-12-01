@@ -79,7 +79,37 @@ pub struct FramedItemData {
     pub map_id: Option<i32>,
 }
 
+impl FramedItemData {
+    /// Returns the canonical baked item-model lookup key (`"<ns>:item/<path>"`) for this item.
+    #[inline]
+    pub fn item_model_key(&self) -> String {
+        let (ns, path) = self
+            .item_id
+            .split_once(':')
+            .unwrap_or(("minecraft", &self.item_id));
+        if path.starts_with("item/") {
+            format!("{ns}:{path}")
+        } else {
+            format!("{ns}:item/{path}")
+        }
+    }
+}
+
 impl StaticEntityData {
+    /// Returns the canonical painting front-face texture key (`"<ns>:painting/<path>"`) for a
+    /// painting variant or `asset_id`.
+    #[inline]
+    pub fn painting_texture_key(asset_or_variant: &str) -> String {
+        let (ns, path) = asset_or_variant
+            .split_once(':')
+            .unwrap_or(("minecraft", asset_or_variant));
+        if path.starts_with("painting/") {
+            format!("{ns}:{path}")
+        } else {
+            format!("{ns}:painting/{path}")
+        }
+    }
+
     /// Returns any embedded `BlockEntityData` carried by this static entity (e.g. a player skull or banner inside an item frame).
     pub fn embedded_block_entity(&self) -> Option<&BlockEntityData> {
         match &self.kind {
