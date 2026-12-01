@@ -147,6 +147,175 @@ pub(crate) fn item_frame_item_transform(
         * item_apply
 }
 
+fn item_apply_affine(transform: ModelTransform) -> Affine3A {
+    let rot = Quat::from_euler(
+        EulerRot::XYZ,
+        transform.rotation[0].to_radians(),
+        transform.rotation[1].to_radians(),
+        transform.rotation[2].to_radians(),
+    );
+    Affine3A::from_translation(Vec3::from(transform.translation))
+        * Affine3A::from_quat(rot)
+        * Affine3A::from_scale(Vec3::from(transform.scale))
+        * Affine3A::from_translation(Vec3::splat(-0.5))
+}
+
+/// Emits displayed item geometry for all `BlockEntityData::Shelf` blocks inside a section,
+/// matching vanilla `ShelfRenderer.submitItem` (1.21.9+ / 26.2).
+pub(crate) fn emit_section_shelf_items<'a, F>(
+    mesh: &mut MeshData,
+    collector: &mut FaceAttributesCollector,
+    padded: &PaddedVoxelArray,
+    get_model_source: &mut F,
+    config: &MesherConfig,
+) -> bool
+where
+    F: FnMut(&str) -> ModelSource<'a>,
+{
+    let mut emitted_any = false;
+    for (&local_idx, be) in &padded.block_entities {
+        let mtk_model::BlockEntityData::Shelf {
+            align_items_to_bottom,
+            items,
+        } = be
+        else {
+            continue;
+        };
+
+        let lx = ((local_idx >> 8) & 0xF) as i32;
+        let ly = ((local_idx >> 4) & 0xF) as i32;
+        let lz = (local_idx & 0xF) as i32;
+        let block_pos = IVec3::new(
+            padded.coord.x * 16 + lx,
+            padded.coord.y * 16 + ly,
+            padded.coord.z * 16 + lz,
+        );
+
+        let pal_idx =
+            padded.get_padded_idx((lx + 1) as usize, (ly + 1) as usize, (lz + 1) as usize) as usize;
+        let state_str = padded
+            .palette
+            .get(pal_idx)
+            .map(String::as_str)
+            .unwrap_or("");
+        let facing = extract_horizontal_facing(state_str);
+        let y_rot_rad = match facing {
+            Direction::South => 0.0f32,
+            Direction::West => -std::f32::consts::FRAC_PI_2,
+            Direction::North => std::f32::consts::PI,
+            Direction::East => std::f32::consts::FRAC_PI_2,
+            _ => std::f32::consts::PI,
+        };
+
+        for (slot, maybe_item) in items.iter().enumerate() {
+            let Some(framed) = maybe_item.as_ref() else {
+                continue;
+            };
+            let item_model_key = to_item_model_key(&framed.item_id);
+            let item_source = get_model_source(&item_model_key);
+            let fallback_block_source = if matches!(item_source, ModelSource::None) {
+                get_model_source(&framed.item_id)
+            } else {
+                ModelSource::None
+            };
+            let primary_source = if !matches!(item_source, ModelSource::None) {
+                &item_source
+            } else {
+                &fallback_block_source
+            };
+
+            let on_shelf_transform = extract_on_shelf_transform(primary_source);
+            let item_apply = item_apply_affine(on_shelf_transform);
+            let dyed_rgba = framed.dyed_color.map(rgb_u32_to_linear_rgba);
+
+            // Resolve meshing data (builtin block-entity override if skull/banner/pot, else item model).
+            let m_data = if let Some(ref inner_be) = framed.block_entity {
+                let bake_state = if matches!(inner_be, mtk_model::BlockEntityData::Skull { .. }) {
+                    format!("{}[rotation=8]", framed.item_id)
+                } else {
+                    framed.item_id.clone()
+                };
+                if let Some(baked_be) =
+                    mtk_model::BuiltinModelRegistry::bake_block_entity(&bake_state, inner_be)
+                {
+                    let be_source = ModelSource::Single(&baked_be);
+                    resolve_palette_meshing_data_for_state(&framed.item_id, &be_source, config)
+                } else if !matches!(primary_source, ModelSource::None) {
+                    resolve_palette_meshing_data_for_state(&framed.item_id, primary_source, config)
+                } else {
+                    continue;
+                }
+            } else if !matches!(primary_source, ModelSource::None) {
+                resolve_palette_meshing_data_for_state(&framed.item_id, primary_source, config)
+            } else {
+                continue;
+            };
+
+            let (min_y, max_y) = meshing_data_y_bounds(&m_data, item_apply);
+            let offset_y = if min_y <= max_y {
+                if *align_items_to_bottom {
+                    -min_y
+                } else {
+                    -(min_y + max_y) * 0.5
+                }
+            } else {
+                0.0
+            };
+
+            let slot_x = (slot as f32 - 1.0) * 0.3125;
+            let slot_y = if *align_items_to_bottom { -0.25 } else { 0.0 };
+            let shelf_pose = Affine3A::from_translation(block_pos.as_vec3() + Vec3::splat(0.5))
+                * Affine3A::from_rotation_y(y_rot_rad)
+                * Affine3A::from_translation(Vec3::new(slot_x, slot_y, -0.25))
+                * Affine3A::from_scale(Vec3::splat(0.25))
+                * Affine3A::from_translation(Vec3::new(0.0, offset_y, 0.0))
+                * item_apply;
+
+            emit_meshing_data_transformed(
+                mesh, collector, &m_data, shelf_pose, block_pos, padded, dyed_rgba, config,
+            );
+            emitted_any = true;
+        }
+    }
+    emitted_any
+}
+
+fn extract_horizontal_facing(state_str: &str) -> Direction {
+    if let Some(rest) = state_str.split("facing=").nth(1) {
+        let dir = rest.split([',', ']']).next().unwrap_or("");
+        match dir {
+            "south" => return Direction::South,
+            "west" => return Direction::West,
+            "east" => return Direction::East,
+            "north" => return Direction::North,
+            _ => {}
+        }
+    }
+    Direction::North
+}
+
+fn meshing_data_y_bounds(m_data: &PaletteMeshingData, item_apply: Affine3A) -> (f32, f32) {
+    let mut min_y = f32::INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    if let PaletteMeshingData::Model {
+        culled_faces,
+        unculled_faces,
+        ..
+    } = m_data
+    {
+        for face_list in culled_faces.iter().chain(std::iter::once(unculled_faces)) {
+            for mf in face_list {
+                for &v in &mf.face.vertices {
+                    let y = item_apply.transform_point3(v).y;
+                    min_y = min_y.min(y);
+                    max_y = max_y.max(y);
+                }
+            }
+        }
+    }
+    (min_y, max_y)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn emit_item_frame<'a, F>(
     mesh: &mut MeshData,
@@ -552,6 +721,19 @@ fn extract_fixed_transform(source: &ModelSource<'_>) -> ModelTransform {
     model.and_then(|m| m.transforms.fixed).unwrap_or_default()
 }
 
+fn extract_on_shelf_transform(source: &ModelSource<'_>) -> ModelTransform {
+    let model = match source {
+        ModelSource::Single(m) => Some(*m),
+        ModelSource::OwnedSingle(m) => Some(m.as_ref()),
+        ModelSource::Variant(g) => Some(g.select_primary()),
+        ModelSource::OwnedVariant(g) => Some(g.select_primary()),
+        ModelSource::None => None,
+    };
+    model
+        .and_then(|m| m.transforms.on_shelf)
+        .unwrap_or_default()
+}
+
 fn rgb_u32_to_linear_rgba(rgb: u32) -> [f32; 4] {
     mtk_material::hex_to_linear_rgba(&format!("#{:06x}", rgb & 0x00FF_FFFF))
 }
@@ -770,5 +952,86 @@ mod tests {
             mesh.face_count() >= 6,
             "framed player head must emit skull geometry via BuiltinModelRegistry"
         );
+    }
+
+    #[test]
+    fn shelf_block_entity_emits_three_aligned_items_through_voxel_pipeline() {
+        let mut padded_voxels = vec![0u16; PADDED_VOLUME];
+        // Place oak_shelf[facing=south] at local (1, 2, 3) -> padded (2, 3, 4)
+        // PaddedVoxelArray layout is X-major: px * 324 + py * 18 + pz
+        let pad_idx = 2 * 324 + 3 * 18 + 4;
+        padded_voxels[pad_idx] = 1;
+        // SectionStorage local_idx layout is (lx << 8) | (ly << 4) | lz
+        let local_idx = (1u16 << 8) | (2u16 << 4) | 3u16;
+
+        let shelf = mtk_model::BlockEntityData::Shelf {
+            align_items_to_bottom: true,
+            items: Box::new([
+                Some(FramedItemData {
+                    item_id: "minecraft:player_head".to_string(),
+                    block_entity: Some(mtk_model::BlockEntityData::new_skull(
+                        mtk_model::SkullKind::Player,
+                        None,
+                        None,
+                    )),
+                    dyed_color: None,
+                    map_id: None,
+                }),
+                None,
+                Some(FramedItemData {
+                    item_id: "minecraft:skeleton_skull".to_string(),
+                    block_entity: Some(mtk_model::BlockEntityData::new_skull(
+                        mtk_model::SkullKind::Skeleton,
+                        None,
+                        None,
+                    )),
+                    dyed_color: None,
+                    map_id: None,
+                }),
+            ]),
+        };
+
+        // Verify JSON roundtrip (used by .mtkscene, point clouds, and Live Sync 0x11/0x12).
+        let json = shelf.to_visual_json();
+        assert_eq!(
+            mtk_model::BlockEntityData::from_visual_json(&json).as_ref(),
+            Some(&shelf)
+        );
+
+        let mut block_entities = std::collections::HashMap::new();
+        block_entities.insert(local_idx, shelf);
+
+        let padded = PaddedVoxelArray {
+            coord: IVec3::ZERO,
+            palette: vec![
+                "minecraft:air".to_string(),
+                "minecraft:oak_shelf[facing=south,powered=false,side_chain=unconnected]"
+                    .to_string(),
+            ],
+            padded_voxels,
+            is_empty: false,
+            biome_data: None,
+            block_entities,
+            static_entities: Vec::new(),
+        };
+
+        let culler = FaceCuller::default();
+        let config = MesherConfig {
+            origin_centered: false,
+            ..Default::default()
+        };
+        let mesh = SectionMesher::mesh_section(&padded, &culler, |_| ModelSource::None, &config);
+        assert!(
+            mesh.face_count() >= 12,
+            "two skulls on shelf must emit >= 12 faces (got {})",
+            mesh.face_count()
+        );
+        // Verify all emitted item vertices sit strictly inside the shelf block [1..2, 2..3, 3..4]
+        for &[x, y, z] in &mesh.positions {
+            assert!(
+                (1.0..=2.0).contains(&x) && (2.0..=3.0).contains(&y) && (3.0..=4.0).contains(&z),
+                "shelf item vertex ({x}, {y}, {z}) escaped shelf block [1..2, 2..3, 3..4]"
+            );
+        }
     }
 }

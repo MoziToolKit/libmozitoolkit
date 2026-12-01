@@ -570,6 +570,18 @@ impl SectionMesher {
             );
         }
 
+        if !padded.block_entities.is_empty()
+            && super::static_entity::emit_section_shelf_items(
+                &mut mesh,
+                &mut collector,
+                padded,
+                &mut get_model_source,
+                config,
+            )
+        {
+            has_non_grid_geometry = true;
+        }
+
         collector.attach_to_mesh(&mut mesh);
         if let Some((mut tri_mesh, tri_collector)) = tri_ctx {
             tri_collector.attach_to_mesh(&mut tri_mesh);
@@ -595,6 +607,11 @@ fn pre_resolve_block_entities(
         HashMap::new();
 
     for (&local_idx, be) in &padded.block_entities {
+        // Shelf host blocks use their normal resource-pack blockstate model; their displayed
+        // items are emitted additively by `emit_section_shelf_items`.
+        if matches!(be, mtk_model::BlockEntityData::Shelf { .. }) {
+            continue;
+        }
         let lx = (local_idx >> 8) as usize;
         let ly = ((local_idx >> 4) & 15) as usize;
         let lz = (local_idx & 15) as usize;

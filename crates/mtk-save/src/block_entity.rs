@@ -28,8 +28,40 @@ pub(crate) fn decode_block_entity(
         "decorated_pot" => decode_decorated_pot(comp),
         "banner" => decode_banner(comp, invert_legacy_banner_colors),
         "skull" => decode_skull(comp, None),
+        "shelf" => decode_shelf(comp),
         _ => None,
     }
+}
+
+/// Decodes a vanilla 1.21.9+ / 26.2 `minecraft:shelf` block entity (`Items` with `Slot: 0..2`
+/// and `align_items_to_bottom`). Returns `None` when all 3 slots are empty.
+pub(crate) fn decode_shelf(comp: &NbtCompound) -> Option<BlockEntityData> {
+    let align_items_to_bottom = comp.byte("align_items_to_bottom").unwrap_or(0) != 0;
+    let mut items: [Option<mtk_model::FramedItemData>; 3] = [None, None, None];
+
+    if let Some(item_list) = comp.list("Items").and_then(|l| l.compounds()) {
+        for item_comp in &item_list {
+            let slot_opt = item_comp
+                .byte("Slot")
+                .map(|b| b as i32)
+                .or_else(|| item_comp.int("Slot"));
+            let Some(slot) = slot_opt.filter(|&s| (0..3).contains(&s)) else {
+                continue;
+            };
+            if let Some(framed) = crate::static_entity::decode_framed_item(item_comp) {
+                items[slot as usize] = Some(framed);
+            }
+        }
+    }
+
+    if items.iter().all(Option::is_none) {
+        return None;
+    }
+
+    Some(BlockEntityData::Shelf {
+        align_items_to_bottom,
+        items: Box::new(items),
+    })
 }
 
 /// Decodes Decorated Pot NBT data (pre-1.20.5 `sherds` list and 1.20.5+ `minecraft:pot_decorations` component).

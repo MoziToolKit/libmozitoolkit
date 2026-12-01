@@ -175,7 +175,12 @@ impl BlockEntityTextureProvider for BlockEntityTextures {
             let section_entities = section
                 .block_entities
                 .iter()
-                .map(|(&local_idx, entity)| (local_to_world(sec_coord, local_idx), entity))
+                .flat_map(|(&local_idx, entity)| {
+                    let pos = local_to_world(sec_coord, local_idx);
+                    flatten_block_entity(entity)
+                        .into_iter()
+                        .map(move |e| (pos, e))
+                })
                 .chain(section.static_entities.iter().filter_map(|se| {
                     se.embedded_block_entity()
                         .map(|entity| ((se.block_pos[0], se.block_pos[1], se.block_pos[2]), entity))
@@ -424,7 +429,12 @@ impl BlockEntityTextureProvider for BlockEntityTextures {
             let section_entities = section
                 .block_entities
                 .iter()
-                .map(|(&local_idx, entity)| (local_to_world(sec_coord, local_idx), entity))
+                .flat_map(|(&local_idx, entity)| {
+                    let pos = local_to_world(sec_coord, local_idx);
+                    flatten_block_entity(entity)
+                        .into_iter()
+                        .map(move |e| (pos, e))
+                })
                 .chain(section.static_entities.iter().filter_map(|se| {
                     se.embedded_block_entity()
                         .map(|entity| ((se.block_pos[0], se.block_pos[1], se.block_pos[2]), entity))
@@ -513,6 +523,7 @@ impl BlockEntityTextureProvider for BlockEntityTextures {
             let matches_section = section
                 .block_entities
                 .values()
+                .flat_map(|entity| flatten_block_entity(entity))
                 .chain(
                     section
                         .static_entities
@@ -551,5 +562,15 @@ impl BlockEntityTextureProvider for BlockEntityTextures {
 
     fn invalidate_atlas_registration(&mut self) {
         self.registered = false;
+    }
+}
+
+fn flatten_block_entity(entity: &BlockEntityData) -> Vec<&BlockEntityData> {
+    match entity {
+        BlockEntityData::Shelf { items, .. } => items
+            .iter()
+            .filter_map(|slot| slot.as_ref().and_then(|f| f.block_entity.as_ref()))
+            .collect(),
+        other => vec![other],
     }
 }

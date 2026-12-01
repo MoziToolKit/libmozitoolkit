@@ -765,6 +765,11 @@ fn test_handshake_entity_subscription_and_static_entity_sync_e2e() {
     let server = LiveSyncServer::start(config).expect("server must start");
     let ws_url = format!("ws://{}", server.local_addr().expect("ws addr"));
 
+    // Configure selection before client connects so Welcome negotiates FullSync (not EmptyNoSelection).
+    let min_pos = IVec3::new(0, 64, 0);
+    let size = IVec3::new(2, 2, 2);
+    server.set_selection(min_pos, size, "minecraft:overworld".to_string());
+
     // Before any client connects, subscribed entity list must be empty.
     assert!(server.subscribed_entities().is_empty());
 
@@ -772,13 +777,19 @@ fn test_handshake_entity_subscription_and_static_entity_sync_e2e() {
     client.start(&ws_url, false, 1).expect("client must start");
 
     let deadline = Instant::now() + Duration::from_secs(3);
+    let mut handshake_done = false;
     while Instant::now() < deadline {
-        let _ = client.poll_events();
-        if !server.subscribed_entities().is_empty() {
+        for ev in client.poll_events() {
+            if matches!(ev, SyncEvent::Handshake { .. }) {
+                handshake_done = true;
+            }
+        }
+        if handshake_done && !server.subscribed_entities().is_empty() {
             break;
         }
         std::thread::sleep(Duration::from_millis(15));
     }
+    assert!(handshake_done, "client handshake must complete");
 
     // Client automatically advertised `mtk_model::SUPPORTED_STATIC_ENTITY_IDS` during Hello!
     let subscribed = server.subscribed_entities();
@@ -787,9 +798,6 @@ fn test_handshake_entity_subscription_and_static_entity_sync_e2e() {
     assert!(subscribed.contains(&"minecraft:glow_item_frame".to_string()));
 
     // Publish minimal baseline (1 stone block) + baseline static painting
-    let min_pos = IVec3::new(0, 64, 0);
-    let size = IVec3::new(2, 2, 2);
-    server.set_selection(min_pos, size, "minecraft:overworld".to_string());
     let voxels = vec![1u32, 0, 0, 0, 0, 0, 0, 0];
     let palette = vec!["minecraft:air".to_string(), "minecraft:stone".to_string()];
     let biomes = vec![0u32];
@@ -812,7 +820,7 @@ fn test_handshake_entity_subscription_and_static_entity_sync_e2e() {
     let mut baseline_done = false;
     while Instant::now() < deadline {
         for ev in client.poll_events() {
-            if matches!(ev, SyncEvent::WorldMeshReady { .. }) {
+            if matches!(ev, SyncEvent::StreamFinished { .. }) {
                 baseline_done = true;
             }
         }

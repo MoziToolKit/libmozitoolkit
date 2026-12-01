@@ -214,7 +214,7 @@ fn decode_item_frame(comp: &NbtCompound, glowing: bool) -> Option<StaticEntityDa
     })
 }
 
-fn decode_framed_item(item_comp: &NbtCompound) -> Option<FramedItemData> {
+pub(crate) fn decode_framed_item(item_comp: &NbtCompound) -> Option<FramedItemData> {
     let raw_id_nbt = item_comp.string("id")?;
     let raw_id = raw_id_nbt.as_str();
     if raw_id.is_empty() || raw_id == "minecraft:air" || raw_id == "air" {

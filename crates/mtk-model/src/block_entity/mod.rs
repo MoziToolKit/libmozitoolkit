@@ -9,6 +9,8 @@ pub use skull::{PlayerProfileData, SkullKind};
 
 use serde::{Deserialize, Serialize};
 
+use crate::static_entity::FramedItemData;
+
 #[inline]
 fn default_banner_base_color() -> String {
     "white".to_string()
@@ -41,6 +43,15 @@ pub enum BlockEntityData {
         rotation: Option<u8>,
         #[serde(skip_serializing_if = "Option::is_none")]
         profile: Option<PlayerProfileData>,
+    },
+    /// Vanilla 1.21.9+ / 26.2 Shelf displaying up to 3 items.
+    #[serde(rename = "minecraft:shelf", alias = "shelf")]
+    Shelf {
+        /// When `true`, items align flush with the bottom of the shelf recess (`align_items_to_bottom`).
+        #[serde(default)]
+        align_items_to_bottom: bool,
+        /// The 3 display slots `[slot 0, slot 1, slot 2]` (`None` for empty slots).
+        items: Box<[Option<FramedItemData>; 3]>,
     },
     /// Generic or custom block entity with an explicit type ID and raw NBT payload.
     #[serde(rename = "generic")]

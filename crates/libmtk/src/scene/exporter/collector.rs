@@ -123,6 +123,35 @@ pub fn collect_needed_assets(
             }
         } else if let Some(be) = BlockEntityData::from_visual_json(entity_json) {
             collect_block_entity_textures(&be, &mut needed_textures);
+            if let BlockEntityData::Shelf { items, .. } = &be {
+                for framed in items.iter().flatten() {
+                    let (ns, path) = framed
+                        .item_id
+                        .split_once(':')
+                        .unwrap_or(("minecraft", &framed.item_id));
+                    let item_key = if path.starts_with("item/") {
+                        format!("{ns}:{path}")
+                    } else {
+                        format!("{ns}:item/{path}")
+                    };
+                    if source_models.get(&item_key).is_some()
+                        || source_models.get_variant_group(&item_key).is_some()
+                    {
+                        needed_blockstates.insert(item_key.clone());
+                        collect_model_textures(&item_key, source_models, &mut needed_textures);
+                    } else {
+                        needed_blockstates.insert(framed.item_id.clone());
+                        collect_model_textures(
+                            &framed.item_id,
+                            source_models,
+                            &mut needed_textures,
+                        );
+                    }
+                    if let Some(inner_be) = &framed.block_entity {
+                        collect_block_entity_textures(inner_be, &mut needed_textures);
+                    }
+                }
+            }
         }
     }
 
