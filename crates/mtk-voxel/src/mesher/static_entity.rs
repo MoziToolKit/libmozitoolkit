@@ -211,8 +211,13 @@ fn emit_item_frame<'a, F>(
     // If the framed item carries block-entity visuals (player head skin, banner patterns, decorated pot),
     // bake its geometry through `BuiltinModelRegistry` so dynamic entity textures work identically to blocks.
     if let Some(ref be) = framed.block_entity {
-        if let Some(baked_be) =
-            mtk_model::BuiltinModelRegistry::bake_block_entity(&framed.item_id, be)
+        let bake_state = if matches!(be, mtk_model::BlockEntityData::Skull { .. }) {
+            // Match vanilla `SkullSpecialRenderer` item orientation (+Z / 0° before `template_skull` fixed Y=180°).
+            format!("{}[rotation=8]", framed.item_id)
+        } else {
+            framed.item_id.clone()
+        };
+        if let Some(baked_be) = mtk_model::BuiltinModelRegistry::bake_block_entity(&bake_state, be)
         {
             let be_source = ModelSource::Single(&baked_be);
             let m_data =

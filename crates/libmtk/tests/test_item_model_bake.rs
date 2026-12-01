@@ -202,6 +202,9 @@ fn real_vanilla_item_models_keep_display_transforms() {
         "minecraft:item/decorated_pot",
         "minecraft:item/conduit",
         "minecraft:item/bow",
+        "minecraft:item/player_head",
+        "minecraft:item/white_banner",
+        "minecraft:item/copper_golem_statue",
     ] {
         let model = db
             .get_item(item)
@@ -212,6 +215,35 @@ fn real_vanilla_item_models_keep_display_transforms() {
             "{item} must keep item display transforms"
         );
     }
+
+    // Verify exact `fixed` display transforms inherited from 1.21.4+ `items/*.json` base templates.
+    let head_fixed = db
+        .get_item("minecraft:item/player_head")
+        .unwrap()
+        .transforms
+        .fixed
+        .expect("player_head must have fixed display transform");
+    assert_eq!(head_fixed.rotation, [0.0, 180.0, 0.0]);
+    assert_eq!(head_fixed.translation, [0.0, 0.25, 0.0]);
+    assert_eq!(head_fixed.scale, [1.0, 1.0, 1.0]);
+
+    let banner_fixed = db
+        .get_item("minecraft:item/white_banner")
+        .unwrap()
+        .transforms
+        .fixed
+        .expect("white_banner must have fixed display transform");
+    assert_eq!(banner_fixed.rotation, [0.0, 180.0, 0.0]);
+    assert_eq!(banner_fixed.scale, [0.5, 0.5, 0.5]);
+
+    let statue_fixed = db
+        .get_item("minecraft:item/copper_golem_statue")
+        .unwrap()
+        .transforms
+        .fixed
+        .expect("copper_golem_statue must have fixed display transform");
+    assert_eq!(statue_fixed.rotation, [0.0, 180.0, 0.0]);
+    assert_eq!(statue_fixed.scale, [0.5, 0.5, 0.5]);
 
     // Block-context entries must not be overwritten by item models.
     let chest_block = db

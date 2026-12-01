@@ -420,11 +420,11 @@ fn precompile_all_assets_inner(
     // 2. Full-Scale Model Baking & Postcard Packaging (Zstd compressed)
     if config.compile_models {
         let atlas_map = baked_atlas_opt.as_ref().map(|a| &a.address_map);
-        let mut preloaded = match preloaded_opt {
+        let preloaded = match preloaded_opt {
             Some(p) => p,
             None => preload_model_and_obj_assets(stack)?,
         };
-        let item_definitions = std::mem::take(&mut preloaded.item_definitions);
+        let item_definitions = preloaded.item_definitions.clone();
         let prebaked = profiler.measure("models", "bake", |_| {
             prebake_all_models_with_preloaded(stack, preloaded, atlas_map, progress_callback)
         })?;

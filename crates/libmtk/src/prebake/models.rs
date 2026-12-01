@@ -105,6 +105,7 @@ pub(crate) fn prebake_all_models_with_preloaded(
     // 1. Reuse preloaded model JSONs and OBJ/MTL asset store
     let model_cache = preloaded.model_cache;
     let mut item_model_locs = preloaded.item_model_locs;
+    let item_definitions = preloaded.item_definitions;
     let mut discovery_failures = preloaded.discovery_failures;
     let obj_assets = preloaded.obj_assets;
 
@@ -507,6 +508,79 @@ pub(crate) fn prebake_all_models_with_preloaded(
             db.insert(key, model.clone());
         }
     }
+
+    // 4b. Synthesize 1.21.4+ `assets/<ns>/items/*.json` entries (e.g. `player_head`, `*_banner`,
+    // `copper_golem_statue`) whose `models/item/<name>.json` no longer exists and whose display
+    // transforms live on a shared `base` template (`template_skull`, `template_banner`, etc.).
+    for (item_id, item_def) in &item_definitions {
+        let (ns, name) = item_id.split_once(':').unwrap_or(("minecraft", item_id));
+        let canon = format!("{ns}:item/{name}");
+        if db.get(&canon).is_some() {
+            continue;
+        }
+        let Some(raw_base) = extract_item_def_model_ref(item_def) else {
+            continue;
+        };
+        let base_canon = if raw_base.contains(':') {
+            raw_base.to_string()
+        } else {
+            format!("minecraft:{raw_base}")
+        };
+        let Some(base_resolved) = shared_resolved.get(&base_canon) else {
+            continue;
+        };
+
+        let bake_state = if base_canon.ends_with("template_skull") {
+            // Vanilla `SkullSpecialRenderer` renders item heads facing +Z (0°), whereas floor
+            // block `rotation=0` faces -Z (180°). `rotation=8` produces the exact 0° item facing.
+            format!("{item_id}[rotation=8]")
+        } else {
+            item_id.clone()
+        };
+        let mut baker = ModelBaker::new().with_obj_assets(std::sync::Arc::clone(&obj_assets));
+        let mut baked_opt = if base_resolved.has_geometry() {
+            Some(baker.bake_resolved_model(&canon, base_resolved))
+        } else {
+            baker
+                .bake_blockstate_with_entity(&bake_state, None, None, |id| get_model(id))
+                .ok()
+                .filter(|m| !m.elements.is_empty() || !m.obj_faces.is_empty())
+                .or_else(|| db.get(item_id).cloned())
+        };
+
+        let Some(ref mut baked) = baked_opt else {
+            continue;
+        };
+        let mut transforms = base_resolved.transforms.clone();
+        if base_canon.ends_with("template_copper_golem_statue") {
+            // Builtin copper golem statue geometry is already Y-Up, whereas vanilla's
+            // `template_copper_golem_statue.json` applies Z=180° to flip Mojang's Y-Down EntityModel.
+            strip_z_180_flip(&mut transforms);
+        }
+        if transforms != mtk_model::ItemTransforms::default() {
+            baked.transforms = transforms;
+        }
+        if base_resolved.gui_light.is_some() {
+            baked.gui_light = base_resolved.gui_light;
+        }
+        baked.block_state = canon.clone();
+        if let Some(atlas) = atlas_map {
+            baked.remap_to_atlas_with(|tex| {
+                if is_dynamic_entity_texture(tex) {
+                    return None;
+                }
+                MaterialResolver::resolve(tex, None, atlas)
+                    .map(|(_, sp)| (sp.frame_0_uv_bounds, sp.chunk_id, sp.texture_id))
+            });
+        }
+        baked.rebuild_face_buckets();
+        baked.deduplicate_faces();
+        db.insert(canon, baked.clone());
+        if ns == "minecraft" {
+            db.insert(format!("item/{name}"), baked.clone());
+        }
+    }
+
     for (key, reason) in discovery_failures.iter().chain(item_failures.iter()) {
         db.push_bake_failure(key.clone(), *reason);
     }
@@ -555,6 +629,58 @@ pub(crate) fn prebake_all_models_with_preloaded(
         database: db,
         extra_meta,
     })
+}
+
+/// Extracts the primary model or special-renderer `base` template reference from a 1.21.4+
+/// `assets/<ns>/items/*.json` definition.
+fn extract_item_def_model_ref(def: &serde_json::Value) -> Option<&str> {
+    fn from_model_node(node: &serde_json::Value) -> Option<&str> {
+        let obj = node.as_object()?;
+        if let Some(base) = obj.get("base").and_then(|v| v.as_str()) {
+            return Some(base);
+        }
+        if let Some(model) = obj.get("model").and_then(|v| v.as_str()) {
+            return Some(model);
+        }
+        if let Some(fallback) = obj.get("fallback") {
+            if let Some(found) = from_model_node(fallback) {
+                return Some(found);
+            }
+        }
+        if let Some(on_false) = obj.get("on_false") {
+            if let Some(found) = from_model_node(on_false) {
+                return Some(found);
+            }
+        }
+        if let Some(cases) = obj.get("cases").and_then(|v| v.as_array()) {
+            for case in cases {
+                if let Some(m) = case.get("model").and_then(from_model_node) {
+                    return Some(m);
+                }
+            }
+        }
+        None
+    }
+    def.get("model").and_then(from_model_node)
+}
+
+fn strip_z_180_flip(transforms: &mut mtk_model::ItemTransforms) {
+    let slots = [
+        &mut transforms.thirdperson_righthand,
+        &mut transforms.thirdperson_lefthand,
+        &mut transforms.firstperson_righthand,
+        &mut transforms.firstperson_lefthand,
+        &mut transforms.head,
+        &mut transforms.gui,
+        &mut transforms.ground,
+        &mut transforms.fixed,
+        &mut transforms.on_shelf,
+    ];
+    for slot in slots.into_iter().flatten() {
+        if (slot.rotation[2] - 180.0).abs() < 1e-3 || (slot.rotation[2] + 180.0).abs() < 1e-3 {
+            slot.rotation[2] = 0.0;
+        }
+    }
 }
 
 /// Prebakes all blockstates discovered across all active resource packs in the stack.
