@@ -44,10 +44,14 @@ impl PeerTransport {
         ws_config.max_message_size = Some(512 * 1024);
         ws_config.max_frame_size = Some(512 * 1024);
 
-        let _ = stream.set_read_timeout(Some(Duration::from_millis(15)));
+        let _ = stream.set_nodelay(true);
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(5000)));
         let _ = stream.set_write_timeout(Some(Duration::from_millis(5000)));
 
         let ws = tungstenite::accept_with_config(stream, Some(ws_config)).ok()?;
+        let _ = ws
+            .get_ref()
+            .set_read_timeout(Some(Duration::from_millis(15)));
         Some(Self::Ws { ws })
     }
 

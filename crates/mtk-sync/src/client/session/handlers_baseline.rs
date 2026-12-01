@@ -326,15 +326,14 @@ pub(crate) fn handle_baseline_end(
                 };
 
                 let gen = generation_atomic.fetch_add(1, Ordering::SeqCst) + 1;
-                let _ = event_sender.send(SyncEvent::WorldMeshReady {
-                    mesh: world_mesh,
-                    generation: gen,
-                    profile,
-                });
-                let _ = event_sender.send(SyncEvent::StreamFinished { built_sections });
-
                 if replay_gap {
                     state.awaiting_baseline();
+                    let _ = event_sender.send(SyncEvent::WorldMeshReady {
+                        mesh: world_mesh,
+                        generation: gen,
+                        profile,
+                    });
+                    let _ = event_sender.send(SyncEvent::StreamFinished { built_sections });
                     send_resync_request(
                         state,
                         cmd_sender,
@@ -366,6 +365,12 @@ pub(crate) fn handle_baseline_end(
                             );
                         }
                     }
+                    let _ = event_sender.send(SyncEvent::WorldMeshReady {
+                        mesh: world_mesh,
+                        generation: gen,
+                        profile,
+                    });
+                    let _ = event_sender.send(SyncEvent::StreamFinished { built_sections });
                 }
             }
             Err(resync_reason) => {

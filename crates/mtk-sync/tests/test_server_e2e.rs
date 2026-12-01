@@ -847,8 +847,9 @@ fn test_handshake_entity_subscription_and_static_entity_sync_e2e() {
 
     let deadline = Instant::now() + Duration::from_secs(3);
     let mut got_painting = false;
+    let mut baseline_events = Vec::new();
     while Instant::now() < deadline {
-        let _ = client.poll_events();
+        baseline_events.extend(client.poll_events());
         let w = client.world.read().expect("read world");
         if let Some(sec) = w.storage.sections.get(&IVec3::new(0, 4, 0)) {
             if sec.static_entities.len() == 1 && sec.static_entities[0] == painting {
@@ -858,7 +859,23 @@ fn test_handshake_entity_subscription_and_static_entity_sync_e2e() {
         }
         std::thread::sleep(Duration::from_millis(15));
     }
-    assert!(got_painting, "client must receive baseline painting");
+    if !got_painting {
+        let server_events = server.poll_events();
+        let w = client.world.read().expect("read world");
+        let sec_entities = w
+            .storage
+            .sections
+            .get(&IVec3::new(0, 4, 0))
+            .map(|s| s.static_entities.clone());
+        panic!(
+            "client must receive baseline painting (status={}, connected={}, client_events={:?}, server_events={:?}, sec_0_4_0={:?})",
+            client.status(),
+            client.is_connected(),
+            baseline_events,
+            server_events,
+            sec_entities,
+        );
+    }
 
     // 2. Push delta: remove painting and upsert a glow item frame
     let frame = mtk_model::StaticEntityData {
@@ -885,8 +902,9 @@ fn test_handshake_entity_subscription_and_static_entity_sync_e2e() {
 
     let deadline = Instant::now() + Duration::from_secs(3);
     let mut delta_applied = false;
+    let mut delta_events = Vec::new();
     while Instant::now() < deadline {
-        let _ = client.poll_events();
+        delta_events.extend(client.poll_events());
         let w = client.world.read().expect("read world");
         if let Some(sec) = w.storage.sections.get(&IVec3::new(0, 4, 0)) {
             if sec.static_entities.len() == 1 && sec.static_entities[0] == frame {
@@ -896,10 +914,23 @@ fn test_handshake_entity_subscription_and_static_entity_sync_e2e() {
         }
         std::thread::sleep(Duration::from_millis(15));
     }
-    assert!(
-        delta_applied,
-        "client must apply static entity delta upsert + removal"
-    );
+    if !delta_applied {
+        let server_events = server.poll_events();
+        let w = client.world.read().expect("read world");
+        let sec_entities = w
+            .storage
+            .sections
+            .get(&IVec3::new(0, 4, 0))
+            .map(|s| s.static_entities.clone());
+        panic!(
+            "client must apply static entity delta upsert + removal (status={}, connected={}, client_events={:?}, server_events={:?}, sec_0_4_0={:?})",
+            client.status(),
+            client.is_connected(),
+            delta_events,
+            server_events,
+            sec_entities,
+        );
+    }
 
     client.stop();
     server.stop();
