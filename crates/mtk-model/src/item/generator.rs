@@ -6,7 +6,8 @@
 //! 1. 2D Greedy Meshing to merge coplanar front (South) and back (North) quads;
 //! 2. 1D Greedy Span Merging to merge adjacent perimeter side quads (Up, Down, Left, Right);
 //! 3. Edge UV shrink protection to eliminate color bleeding across alpha boundaries;
-//! 4. Centered coordinate layout around `(0, 0, 0)` with canonical $1/16$ block thickness.
+//! 4. Canonical `[0, 1]` block-space coordinate layout centered around `(0.5, 0.5, 0.5)` with
+//!    standard $1/16$ block thickness (matching vanilla `ItemModelGenerator`).
 
 use std::collections::HashMap;
 
@@ -74,6 +75,8 @@ pub fn bake_item_generated_model(
     }
 
     let half_depth = options.depth * 0.5;
+    let z_front = 0.5 + half_depth;
+    let z_back = 0.5 - half_depth;
     let dx = 1.0 / (width as f32);
     let dy = 1.0 / (height as f32);
 
@@ -96,10 +99,10 @@ pub fn bake_item_generated_model(
     };
 
     for rect in front_back_rects {
-        let x0 = -0.5 + (rect.x as f32) * dx;
-        let x1 = -0.5 + ((rect.x + rect.w) as f32) * dx;
-        let y0 = 0.5 - ((rect.y + rect.h) as f32) * dy;
-        let y1 = 0.5 - (rect.y as f32) * dy;
+        let x0 = (rect.x as f32) * dx;
+        let x1 = ((rect.x + rect.w) as f32) * dx;
+        let y0 = 1.0 - ((rect.y + rect.h) as f32) * dy;
+        let y1 = 1.0 - (rect.y as f32) * dy;
 
         let u0 = (rect.x as f32) / (width as f32);
         let u1 = ((rect.x + rect.w) as f32) / (width as f32);
@@ -115,10 +118,10 @@ pub fn bake_item_generated_model(
             tint_index: -1,
             cullface: None,
             vertices: [
-                Vec3::new(x0, y1, half_depth), // Top-Left
-                Vec3::new(x0, y0, half_depth), // Bottom-Left
-                Vec3::new(x1, y0, half_depth), // Bottom-Right
-                Vec3::new(x1, y1, half_depth), // Top-Right
+                Vec3::new(x0, y1, z_front), // Top-Left
+                Vec3::new(x0, y0, z_front), // Bottom-Left
+                Vec3::new(x1, y0, z_front), // Bottom-Right
+                Vec3::new(x1, y1, z_front), // Top-Right
             ],
             uvs: [
                 Vec2::new(u0, v0),
@@ -135,8 +138,8 @@ pub fn bake_item_generated_model(
         let mut south_faces = HashMap::with_capacity(1);
         south_faces.insert(Direction::South, south_face);
         elements.push(BakedElement {
-            from_pos: [x0, y0, half_depth],
-            to_pos: [x1, y1, half_depth],
+            from_pos: [x0, y0, z_front],
+            to_pos: [x1, y1, z_front],
             faces: south_faces,
         });
 
@@ -149,10 +152,10 @@ pub fn bake_item_generated_model(
             tint_index: -1,
             cullface: None,
             vertices: [
-                Vec3::new(x1, y1, -half_depth), // Top-Left from back view
-                Vec3::new(x1, y0, -half_depth), // Bottom-Left from back view
-                Vec3::new(x0, y0, -half_depth), // Bottom-Right from back view
-                Vec3::new(x0, y1, -half_depth), // Top-Right from back view
+                Vec3::new(x1, y1, z_back), // Top-Left from back view
+                Vec3::new(x1, y0, z_back), // Bottom-Left from back view
+                Vec3::new(x0, y0, z_back), // Bottom-Right from back view
+                Vec3::new(x0, y1, z_back), // Top-Right from back view
             ],
             uvs: [
                 Vec2::new(u1, v0),
@@ -169,8 +172,8 @@ pub fn bake_item_generated_model(
         let mut north_faces = HashMap::with_capacity(1);
         north_faces.insert(Direction::North, north_face);
         elements.push(BakedElement {
-            from_pos: [x0, y0, -half_depth],
-            to_pos: [x1, y1, -half_depth],
+            from_pos: [x0, y0, z_back],
+            to_pos: [x1, y1, z_back],
             faces: north_faces,
         });
     }
@@ -200,13 +203,13 @@ pub fn bake_item_generated_model(
                 .collect()
         };
 
-        let y_top = 0.5 - (y as f32) * dy;
+        let y_top = 1.0 - (y as f32) * dy;
         let v_center0 = (y as f32) / (height as f32) + shrink_v;
         let v_center1 = ((y + 1) as f32) / (height as f32) - shrink_v;
 
         for (x_start, span_w) in spans {
-            let x0 = -0.5 + (x_start as f32) * dx;
-            let x1 = -0.5 + ((x_start + span_w) as f32) * dx;
+            let x0 = (x_start as f32) * dx;
+            let x1 = ((x_start + span_w) as f32) * dx;
             let u0 = (x_start as f32) / (width as f32) + shrink_u;
             let u1 = ((x_start + span_w) as f32) / (width as f32) - shrink_u;
 
@@ -218,10 +221,10 @@ pub fn bake_item_generated_model(
                 tint_index: -1,
                 cullface: None,
                 vertices: [
-                    Vec3::new(x0, y_top, -half_depth),
-                    Vec3::new(x0, y_top, half_depth),
-                    Vec3::new(x1, y_top, half_depth),
-                    Vec3::new(x1, y_top, -half_depth),
+                    Vec3::new(x0, y_top, z_back),
+                    Vec3::new(x0, y_top, z_front),
+                    Vec3::new(x1, y_top, z_front),
+                    Vec3::new(x1, y_top, z_back),
                 ],
                 uvs: [
                     Vec2::new(u0, v_center0),
@@ -238,8 +241,8 @@ pub fn bake_item_generated_model(
             let mut faces = HashMap::with_capacity(1);
             faces.insert(Direction::Up, face);
             elements.push(BakedElement {
-                from_pos: [x0, y_top, -half_depth],
-                to_pos: [x1, y_top, half_depth],
+                from_pos: [x0, y_top, z_back],
+                to_pos: [x1, y_top, z_front],
                 faces,
             });
         }
@@ -268,13 +271,13 @@ pub fn bake_item_generated_model(
                 .collect()
         };
 
-        let y_bottom = 0.5 - ((y + 1) as f32) * dy;
+        let y_bottom = 1.0 - ((y + 1) as f32) * dy;
         let v_center0 = (y as f32) / (height as f32) + shrink_v;
         let v_center1 = ((y + 1) as f32) / (height as f32) - shrink_v;
 
         for (x_start, span_w) in spans {
-            let x0 = -0.5 + (x_start as f32) * dx;
-            let x1 = -0.5 + ((x_start + span_w) as f32) * dx;
+            let x0 = (x_start as f32) * dx;
+            let x1 = ((x_start + span_w) as f32) * dx;
             let u0 = (x_start as f32) / (width as f32) + shrink_u;
             let u1 = ((x_start + span_w) as f32) / (width as f32) - shrink_u;
 
@@ -286,10 +289,10 @@ pub fn bake_item_generated_model(
                 tint_index: -1,
                 cullface: None,
                 vertices: [
-                    Vec3::new(x0, y_bottom, half_depth),
-                    Vec3::new(x0, y_bottom, -half_depth),
-                    Vec3::new(x1, y_bottom, -half_depth),
-                    Vec3::new(x1, y_bottom, half_depth),
+                    Vec3::new(x0, y_bottom, z_front),
+                    Vec3::new(x0, y_bottom, z_back),
+                    Vec3::new(x1, y_bottom, z_back),
+                    Vec3::new(x1, y_bottom, z_front),
                 ],
                 uvs: [
                     Vec2::new(u0, v_center1),
@@ -306,8 +309,8 @@ pub fn bake_item_generated_model(
             let mut faces = HashMap::with_capacity(1);
             faces.insert(Direction::Down, face);
             elements.push(BakedElement {
-                from_pos: [x0, y_bottom, -half_depth],
-                to_pos: [x1, y_bottom, half_depth],
+                from_pos: [x0, y_bottom, z_back],
+                to_pos: [x1, y_bottom, z_front],
                 faces,
             });
         }
@@ -334,13 +337,13 @@ pub fn bake_item_generated_model(
                 .collect()
         };
 
-        let x_left = -0.5 + (x as f32) * dx;
+        let x_left = (x as f32) * dx;
         let u_center0 = (x as f32) / (width as f32) + shrink_u;
         let u_center1 = ((x + 1) as f32) / (width as f32) - shrink_u;
 
         for (y_start, span_h) in spans {
-            let y_bot = 0.5 - ((y_start + span_h) as f32) * dy;
-            let y_top = 0.5 - (y_start as f32) * dy;
+            let y_bot = 1.0 - ((y_start + span_h) as f32) * dy;
+            let y_top = 1.0 - (y_start as f32) * dy;
             let v0 = (y_start as f32) / (height as f32) + shrink_v;
             let v1 = ((y_start + span_h) as f32) / (height as f32) - shrink_v;
 
@@ -352,10 +355,10 @@ pub fn bake_item_generated_model(
                 tint_index: -1,
                 cullface: None,
                 vertices: [
-                    Vec3::new(x_left, y_top, -half_depth),
-                    Vec3::new(x_left, y_bot, -half_depth),
-                    Vec3::new(x_left, y_bot, half_depth),
-                    Vec3::new(x_left, y_top, half_depth),
+                    Vec3::new(x_left, y_top, z_back),
+                    Vec3::new(x_left, y_bot, z_back),
+                    Vec3::new(x_left, y_bot, z_front),
+                    Vec3::new(x_left, y_top, z_front),
                 ],
                 uvs: [
                     Vec2::new(u_center0, v0),
@@ -372,8 +375,8 @@ pub fn bake_item_generated_model(
             let mut faces = HashMap::with_capacity(1);
             faces.insert(Direction::West, face);
             elements.push(BakedElement {
-                from_pos: [x_left, y_bot, -half_depth],
-                to_pos: [x_left, y_top, half_depth],
+                from_pos: [x_left, y_bot, z_back],
+                to_pos: [x_left, y_top, z_front],
                 faces,
             });
         }
@@ -402,13 +405,13 @@ pub fn bake_item_generated_model(
                 .collect()
         };
 
-        let x_right = -0.5 + ((x + 1) as f32) * dx;
+        let x_right = ((x + 1) as f32) * dx;
         let u_center0 = (x as f32) / (width as f32) + shrink_u;
         let u_center1 = ((x + 1) as f32) / (width as f32) - shrink_u;
 
         for (y_start, span_h) in spans {
-            let y_bot = 0.5 - ((y_start + span_h) as f32) * dy;
-            let y_top = 0.5 - (y_start as f32) * dy;
+            let y_bot = 1.0 - ((y_start + span_h) as f32) * dy;
+            let y_top = 1.0 - (y_start as f32) * dy;
             let v0 = (y_start as f32) / (height as f32) + shrink_v;
             let v1 = ((y_start + span_h) as f32) / (height as f32) - shrink_v;
 
@@ -420,10 +423,10 @@ pub fn bake_item_generated_model(
                 tint_index: -1,
                 cullface: None,
                 vertices: [
-                    Vec3::new(x_right, y_top, half_depth),
-                    Vec3::new(x_right, y_bot, half_depth),
-                    Vec3::new(x_right, y_bot, -half_depth),
-                    Vec3::new(x_right, y_top, -half_depth),
+                    Vec3::new(x_right, y_top, z_front),
+                    Vec3::new(x_right, y_bot, z_front),
+                    Vec3::new(x_right, y_bot, z_back),
+                    Vec3::new(x_right, y_top, z_back),
                 ],
                 uvs: [
                     Vec2::new(u_center1, v0),
@@ -440,8 +443,8 @@ pub fn bake_item_generated_model(
             let mut faces = HashMap::with_capacity(1);
             faces.insert(Direction::East, face);
             elements.push(BakedElement {
-                from_pos: [x_right, y_bot, -half_depth],
-                to_pos: [x_right, y_top, half_depth],
+                from_pos: [x_right, y_bot, z_back],
+                to_pos: [x_right, y_top, z_front],
                 faces,
             });
         }

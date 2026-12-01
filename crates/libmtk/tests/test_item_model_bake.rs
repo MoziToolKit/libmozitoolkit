@@ -205,6 +205,7 @@ fn real_vanilla_item_models_keep_display_transforms() {
         "minecraft:item/player_head",
         "minecraft:item/white_banner",
         "minecraft:item/copper_golem_statue",
+        "minecraft:item/white_bed",
     ] {
         let model = db
             .get_item(item)
@@ -245,6 +246,51 @@ fn real_vanilla_item_models_keep_display_transforms() {
     assert_eq!(statue_fixed.rotation, [0.0, 180.0, 0.0]);
     assert_eq!(statue_fixed.scale, [0.5, 0.5, 0.5]);
 
+    // Composite bed item must span both head (z=0..1) and foot (z=1..2) with template_bed fixed transform.
+    let bed = db
+        .get_item("minecraft:item/white_bed")
+        .expect("white_bed composite item must be baked");
+    let mut bed_min_z = f32::INFINITY;
+    let mut bed_max_z = f32::NEG_INFINITY;
+    for el in &bed.elements {
+        for face in el.faces.values() {
+            for v in &face.vertices {
+                bed_min_z = bed_min_z.min(v.z);
+                bed_max_z = bed_max_z.max(v.z);
+            }
+        }
+    }
+    assert!(
+        bed_min_z <= 0.01 && bed_max_z >= 1.99,
+        "white_bed composite must span 2 blocks in Z (got {bed_min_z}..{bed_max_z})"
+    );
+    let bed_fixed = bed
+        .transforms
+        .fixed
+        .expect("white_bed must inherit template_bed fixed display transform");
+    assert_eq!(bed_fixed.rotation, [270.0, 180.0, 0.0]);
+    assert_eq!(bed_fixed.scale, [0.5, 0.5, 0.5]);
+
+    // 2D flat extruded items must live in canonical [0, 1] block space (centered at 0.5),
+    // not [-0.5, 0.5], so ItemTransform.apply(-0.5) centers them accurately in item frames.
+    let sword = db
+        .get_item("minecraft:item/diamond_sword")
+        .expect("diamond_sword must be baked");
+    for el in &sword.elements {
+        for face in el.faces.values() {
+            for v in &face.vertices {
+                assert!(
+                    v.x >= -0.001 && v.x <= 1.001 && v.y >= -0.001 && v.y <= 1.001,
+                    "diamond_sword vertex out of [0, 1] block space: {v:?}"
+                );
+                assert!(
+                    v.z >= 0.45 && v.z <= 0.55,
+                    "diamond_sword Z not centered around 0.5: {v:?}"
+                );
+            }
+        }
+    }
+
     // Block-context entries must not be overwritten by item models.
     let chest_block = db
         .models
@@ -267,4 +313,89 @@ fn real_vanilla_item_models_keep_display_transforms() {
         "resolved items must not be reported as failures"
     );
     assert!(db.get_item("minecraft:item/shield").is_none());
+
+    // Full audit of every vanilla 26.2 `assets/minecraft/items/*.json` entry.
+    let items_dir = std::path::Path::new(&root).join("assets/minecraft/items");
+    if items_dir.is_dir() {
+        let mut total_items = 0usize;
+        let mut missing_items = Vec::new();
+        let mut empty_geom_items = Vec::new();
+        let mut abnormal_bounds_items = Vec::new();
+
+        let mut entries: Vec<_> = std::fs::read_dir(&items_dir)
+            .expect("read items dir")
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().is_some_and(|ext| ext == "json"))
+            .collect();
+        entries.sort_by_key(|e| e.file_name());
+
+        for entry in entries {
+            let stem = entry
+                .path()
+                .file_stem()
+                .unwrap()
+                .to_string_lossy()
+                .to_string();
+            total_items += 1;
+            let key = format!("minecraft:item/{stem}");
+            let Some(model) = db.get_item(&key) else {
+                missing_items.push(stem);
+                continue;
+            };
+            if model.elements.is_empty() && model.obj_faces.is_empty() {
+                if stem != "air" {
+                    empty_geom_items.push(stem);
+                }
+                continue;
+            }
+            let mut min_v = glam::Vec3::splat(f32::INFINITY);
+            let mut max_v = glam::Vec3::splat(f32::NEG_INFINITY);
+            for el in &model.elements {
+                for face in el.faces.values() {
+                    for v in &face.vertices {
+                        min_v = min_v.min(*v);
+                        max_v = max_v.max(*v);
+                    }
+                }
+            }
+            if min_v.x < -1.0
+                || min_v.y < -1.0
+                || min_v.z < -1.0
+                || max_v.x > 2.5
+                || max_v.y > 2.5
+                || max_v.z > 2.5
+            {
+                abnormal_bounds_items.push((stem, min_v, max_v));
+            }
+        }
+
+        println!(
+            "=== FULL VANILLA ITEM AUDIT: {total_items} total | {} missing | {} empty | {} abnormal bounds ===",
+            missing_items.len(),
+            empty_geom_items.len(),
+            abnormal_bounds_items.len()
+        );
+        if !missing_items.is_empty() {
+            println!("Missing items: {missing_items:?}");
+        }
+        if !empty_geom_items.is_empty() {
+            println!("Empty geometry items: {empty_geom_items:?}");
+        }
+        if !abnormal_bounds_items.is_empty() {
+            println!("Abnormal bounds items: {abnormal_bounds_items:?}");
+        }
+        assert_eq!(
+            missing_items,
+            vec!["shield".to_string()],
+            "only shield (no builtin entity mesh) should be missing across all 1537 vanilla items"
+        );
+        assert!(
+            empty_geom_items.is_empty(),
+            "no non-air item should have empty geometry: {empty_geom_items:?}"
+        );
+        assert!(
+            abnormal_bounds_items.is_empty(),
+            "no item should have abnormal bounds: {abnormal_bounds_items:?}"
+        );
+    }
 }

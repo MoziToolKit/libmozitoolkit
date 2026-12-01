@@ -56,11 +56,11 @@ fn test_item_generator_dimensions_and_manifold() {
     for el in &model.elements {
         assert_eq!(el.faces.len(), 1);
         let face = el.faces.values().next().unwrap();
-        // Thickness verification: -0.03125 to +0.03125 (total 0.0625 = 1/16)
+        // Canonical [0, 1] block space; thickness verification: 0.5 +/- 0.03125 (total 0.0625 = 1/16)
         for v in &face.vertices {
-            assert!(v.x >= -0.5001 && v.x <= 0.5001);
-            assert!(v.y >= -0.5001 && v.y <= 0.5001);
-            assert!(v.z >= -0.03126 && v.z <= 0.03126);
+            assert!(v.x >= -0.0001 && v.x <= 1.0001);
+            assert!(v.y >= -0.0001 && v.y <= 1.0001);
+            assert!(v.z >= 0.46874 && v.z <= 0.53126);
         }
         assert!(face.normal.length() > 0.99 && face.normal.length() < 1.01);
     }
