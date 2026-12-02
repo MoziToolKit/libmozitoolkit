@@ -626,7 +626,7 @@ fn pre_resolve_block_entities(
                 continue;
             }
 
-            let baked = mtk_model::BuiltinModelRegistry::bake_block_entity(state_str, be);
+            let baked = mtk_model::BuiltinModelRegistry::bake_block_entity(state_str, Some(be));
             if let Some(baked_model) = baked {
                 let source = ModelSource::Single(&baked_model);
                 let m_data = Arc::new(resolve_palette_meshing_data_for_state(

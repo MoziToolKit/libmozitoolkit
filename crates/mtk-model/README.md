@@ -191,7 +191,7 @@ pub struct BakedVariantGroup {
 | `BlockStateResolver::resolve_variants(def, state)` | 提取离散变体分支及其相对权重（用于 Alternate Blocks 预烘焙）。 |
 | `BuiltinModelRegistry::get_builtin_blockstate_def(name) -> Option<BlockStateDefinition>` | 获取内置原版 Java BER 实体方块 BlockState 定义（箱子、潜影盒、钟、头颅、饰纹陶罐、末地传送门等无 JSON 几何之方块）。 |
 | `BuiltinModelRegistry::get_builtin_model_by_id(model_id) -> Option<BlockModelJson>` | 获取内置原版标准 Blockbench 兼容模型 JSON（箱子各形态、潜影盒、钟各悬挂态、头颅/龙首/猪灵首、陶罐、传送门）。 |
-| `BuiltinModelRegistry::bake_block_entity(state_str, entity) -> Option<BakedModel>` | 依据方块状态与实体数据动态烘焙或合成内置实体模型。 |
+| `BuiltinModelRegistry::bake_block_entity(state_str, entity) -> Option<BakedModel>` | 依据方块状态与可选实体数据动态烘焙或合成内置实体模型（兼容世界方块实体与展示态有状态方块物品）。 |
 | `ModelBaker::new() -> Self` | 创建通用模型烘焙器。 |
 | `baker.bake_blockstate(state_str, def, model_loader) -> Result<BakedModel, ModelError>` | 端到端烘焙指定方块状态为 `BakedModel`。 |
 | `baker.bake_blockstate_variants(state_str, def, model_loader) -> Result<BakedVariantGroup, ModelError>` | 端到端烘焙离散变体分支组为 `BakedVariantGroup`。 |

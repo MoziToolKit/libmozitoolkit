@@ -451,6 +451,7 @@ fn test_point_cloud_and_sparse_payload_static_entity_roundtrip() {
             item_rotation: 3,
             item: Some(mtk_model::FramedItemData {
                 item_id: "minecraft:diamond_sword".to_string(),
+                block_state_properties: Default::default(),
                 block_entity: None,
                 dyed_color: None,
                 map_id: None,

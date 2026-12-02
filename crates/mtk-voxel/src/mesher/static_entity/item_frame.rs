@@ -200,6 +200,7 @@ mod tests {
                     item_rotation: 2,
                     item: Some(FramedItemData {
                         item_id: "minecraft:player_head".to_string(),
+                        block_state_properties: Default::default(),
                         block_entity: Some(mtk_model::BlockEntityData::new_skull(
                             mtk_model::SkullKind::Player,
                             None,
@@ -221,6 +222,76 @@ mod tests {
         assert!(
             mesh.face_count() >= 6,
             "framed player head must emit skull geometry via BuiltinModelRegistry"
+        );
+    }
+
+    #[test]
+    fn item_frame_copper_golem_statue_preserves_block_state_pose() {
+        let mesh_for_pose = |pose: Option<&str>| {
+            let mut props = std::collections::BTreeMap::new();
+            if let Some(p) = pose {
+                props.insert("copper_golem_pose".to_string(), p.to_string());
+            }
+            let padded = PaddedVoxelArray {
+                coord: IVec3::ZERO,
+                palette: vec!["minecraft:air".to_string()],
+                padded_voxels: vec![0u16; PADDED_VOLUME],
+                is_empty: false,
+                biome_data: None,
+                block_entities: Default::default(),
+                static_entities: vec![StaticEntityData {
+                    entity_uuid: None,
+                    pos: [1.5, 2.5, 3.96875],
+                    block_pos: [1, 2, 3],
+                    facing: Direction::North,
+                    kind: StaticEntityKind::ItemFrame {
+                        glowing: false,
+                        invisible: true,
+                        fixed: false,
+                        item_rotation: 0,
+                        item: Some(FramedItemData {
+                            item_id: "minecraft:weathered_copper_golem_statue".to_string(),
+                            block_state_properties: props,
+                            block_entity: None,
+                            dyed_color: None,
+                            map_id: None,
+                        }),
+                    },
+                }],
+            };
+            let culler = FaceCuller::default();
+            let config = MesherConfig {
+                origin_centered: false,
+                ..Default::default()
+            };
+            SectionMesher::mesh_section(&padded, &culler, |_| ModelSource::None, &config)
+        };
+
+        let standing = mesh_for_pose(Some("standing"));
+        let star = mesh_for_pose(Some("star"));
+        assert!(
+            standing.face_count() >= 24 && star.face_count() >= 24,
+            "both copper golem statue poses must emit full builtin geometry"
+        );
+        // Star pose raises/spreads the arms horizontally, producing a strictly wider X span than standing.
+        let x_span = |m: &MeshData| {
+            let min_x = m
+                .positions
+                .iter()
+                .map(|p| p[0])
+                .fold(f32::INFINITY, f32::min);
+            let max_x = m
+                .positions
+                .iter()
+                .map(|p| p[0])
+                .fold(f32::NEG_INFINITY, f32::max);
+            max_x - min_x
+        };
+        assert!(
+            x_span(&star) > x_span(&standing) + 0.05,
+            "star pose ({}) must be wider than standing pose ({})",
+            x_span(&star),
+            x_span(&standing)
         );
     }
 }

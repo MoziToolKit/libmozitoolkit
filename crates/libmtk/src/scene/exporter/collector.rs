@@ -155,6 +155,15 @@ fn collect_framed_item_assets(
         needed_blockstates.insert(framed.item_id.clone());
         collect_model_textures(&framed.item_id, source_models, needed_textures);
     }
+    if !framed.block_state_properties.is_empty() {
+        let display_state = framed.display_block_state();
+        if source_models.get(&display_state).is_some()
+            || source_models.get_variant_group(&display_state).is_some()
+        {
+            needed_blockstates.insert(display_state.clone());
+            collect_model_textures(&display_state, source_models, needed_textures);
+        }
+    }
     if let Some(inner_be) = &framed.block_entity {
         collect_block_entity_textures(inner_be, needed_textures);
     }
@@ -247,6 +256,31 @@ mod tests {
         sword_model.faces[0].texture = "minecraft:item/diamond_sword".to_string();
         db.insert("minecraft:item/diamond_sword".to_string(), sword_model);
 
+        let mut statue_item_model = BakedModel {
+            block_state: "minecraft:item/weathered_copper_golem_statue".to_string(),
+            ..Default::default()
+        };
+        statue_item_model.faces[0].texture =
+            "minecraft:entity/copper_golem/copper_golem_weathered".to_string();
+        db.insert(
+            "minecraft:item/weathered_copper_golem_statue".to_string(),
+            statue_item_model,
+        );
+
+        let mut statue_star_model = BakedModel {
+            block_state:
+                "minecraft:weathered_copper_golem_statue[copper_golem_pose=star,facing=south]"
+                    .to_string(),
+            ..Default::default()
+        };
+        statue_star_model.faces[0].texture =
+            "minecraft:entity/copper_golem/copper_golem_weathered".to_string();
+        db.insert(
+            "minecraft:weathered_copper_golem_statue[copper_golem_pose=star,facing=south]"
+                .to_string(),
+            statue_star_model,
+        );
+
         let painting = StaticEntityData {
             entity_uuid: None,
             pos: [0.5, 0.5, 0.96875],
@@ -268,6 +302,7 @@ mod tests {
                 item_rotation: 0,
                 item: Some(FramedItemData {
                     item_id: "minecraft:diamond_sword".to_string(),
+                    block_state_properties: Default::default(),
                     block_entity: None,
                     dyed_color: None,
                     map_id: None,
@@ -286,6 +321,7 @@ mod tests {
                 item_rotation: 0,
                 item: Some(FramedItemData {
                     item_id: "minecraft:player_head".to_string(),
+                    block_state_properties: Default::default(),
                     block_entity: Some(BlockEntityData::new_skull(
                         SkullKind::Player,
                         None,
@@ -301,9 +337,30 @@ mod tests {
                 }),
             },
         };
+        let mut statue_props = std::collections::BTreeMap::new();
+        statue_props.insert("copper_golem_pose".to_string(), "star".to_string());
+        let statue_frame = StaticEntityData {
+            entity_uuid: None,
+            pos: [3.5, 0.5, 0.96875],
+            block_pos: [3, 0, 0],
+            facing: Direction::North,
+            kind: StaticEntityKind::ItemFrame {
+                glowing: false,
+                invisible: false,
+                fixed: false,
+                item_rotation: 0,
+                item: Some(FramedItemData {
+                    item_id: "minecraft:weathered_copper_golem_statue".to_string(),
+                    block_state_properties: statue_props,
+                    block_entity: None,
+                    dyed_color: None,
+                    map_id: None,
+                }),
+            },
+        };
 
-        let mut voxels = SparseVoxelPayload::with_capacity(3);
-        for se in [&painting, &sword_frame, &skull_frame] {
+        let mut voxels = SparseVoxelPayload::with_capacity(4);
+        for se in [&painting, &sword_frame, &skull_frame, &statue_frame] {
             let json = se.to_visual_json();
             voxels.push_with_entity_json(
                 se.block_pos[0],
@@ -336,5 +393,11 @@ mod tests {
             "framed player head skin texture must be collected: {:?}",
             needed.needed_textures
         );
+        assert!(needed
+            .needed_blockstates
+            .contains("minecraft:item/weathered_copper_golem_statue"));
+        assert!(needed.needed_blockstates.contains(
+            "minecraft:weathered_copper_golem_statue[copper_golem_pose=star,facing=south]"
+        ));
     }
 }

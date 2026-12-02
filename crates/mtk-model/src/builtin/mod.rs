@@ -29,11 +29,16 @@ impl BuiltinModelRegistry {
         generators::get_baked_block_entity_model(blockstate, entity)
     }
 
-    /// Returns the blockstate string whose baked orientation matches vanilla's
+    /// Returns the canonical blockstate string whose baked orientation matches vanilla's
     /// `SpecialModelRenderer` item facing (+Z / South) for directional block-entity items
-    /// (skulls, chests, copper golem statues).
-    pub fn canonical_item_display_state(item_id: &str) -> String {
+    /// (skulls, chests, copper golem statues), merged with any explicit item `block_state`
+    /// properties (e.g. `copper_golem_pose=star`, `honey_level=5`).
+    pub fn canonical_item_display_state(
+        item_id: &str,
+        properties: &std::collections::BTreeMap<String, String>,
+    ) -> String {
         let short = item_id.rsplit(':').next().unwrap_or(item_id);
+        let mut props = properties.clone();
         if matches!(
             short,
             "player_head"
@@ -44,14 +49,27 @@ impl BuiltinModelRegistry {
                 | "skeleton_skull"
                 | "wither_skeleton_skull"
         ) {
-            format!("{item_id}[rotation=8]")
+            props
+                .entry("rotation".to_string())
+                .or_insert_with(|| "8".to_string());
         } else if short.ends_with("copper_golem_statue")
             || matches!(short, "chest" | "trapped_chest" | "ender_chest")
             || short.ends_with("copper_chest")
         {
-            format!("{item_id}[facing=south]")
-        } else {
+            props
+                .entry("facing".to_string())
+                .or_insert_with(|| "south".to_string());
+        }
+
+        if props.is_empty() {
             item_id.to_string()
+        } else {
+            let joined = props
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            format!("{item_id}[{joined}]")
         }
     }
 
@@ -88,23 +106,23 @@ impl BuiltinModelRegistry {
         }
     }
 
-    /// Bakes the geometry of a block entity's host block.
+    /// Bakes the geometry of a blockstate (optionally enriched with block entity data).
     ///
-    /// Used by the section mesher when a section contains block entity data: the mesh has to
-    /// reflect that data (sherd patterns, banner layers, skull profiles), which no static model in
-    /// the pack can express.
+    /// Used by the section mesher for world block entities and by the displayed-item pipeline
+    /// for stateful builtin block items (copper golem statues, skulls, banners, decorated pots).
     pub fn bake_block_entity(
         state_str: &str,
-        entity: &crate::block_entity::BlockEntityData,
+        entity: Option<&crate::block_entity::BlockEntityData>,
     ) -> Option<BakedModel> {
         let blockstate = BlockState::parse(state_str).ok()?;
-        if let Some(baked) = Self::get_baked_block_entity_model(&blockstate, Some(entity)) {
+        if let Some(baked) = Self::get_baked_block_entity_model(&blockstate, entity) {
             return Some(baked);
         }
         let mut baker = crate::baker::ModelBaker::new();
         baker
-            .bake_blockstate_with_entity(state_str, Some(entity), None, |_| None)
+            .bake_blockstate_with_entity(state_str, entity, None, |_| None)
             .ok()
+            .filter(|m| !m.elements.is_empty() || !m.obj_faces.is_empty())
     }
 
     /// Synthesized `BlockModelJson` for a blockstate (and block entity, when relevant).

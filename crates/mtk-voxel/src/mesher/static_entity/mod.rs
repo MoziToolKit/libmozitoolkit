@@ -137,9 +137,27 @@ pub(super) fn extract_display_transform(
         .unwrap_or_default()
 }
 
+/// Returns `true` when `m_data` contains at least one concrete face to emit.
+#[inline]
+fn has_meshing_faces(m_data: &PaletteMeshingData) -> bool {
+    match m_data {
+        PaletteMeshingData::Model {
+            culled_faces,
+            unculled_faces,
+            ..
+        } => !unculled_faces.is_empty() || culled_faces.iter().any(|bucket| !bucket.is_empty()),
+        PaletteMeshingData::VariantModel { variants, .. } => variants.first().is_some_and(|v| {
+            !v.unculled_faces.is_empty() || v.culled_faces.iter().any(|bucket| !bucket.is_empty())
+        }),
+        PaletteMeshingData::UnitCube { .. } | PaletteMeshingData::Empty => false,
+    }
+}
+
 /// Resolves a displayed `FramedItemData` (used by both `ItemFrame` and `Shelf`) into its
-/// `(ModelTransform, PaletteMeshingData)` pair, honoring embedded block-entity overrides
-/// (player head skins, banner patterns, decorated pot sherds) through `BuiltinModelRegistry`.
+/// `(ModelTransform, PaletteMeshingData)` pair, unifying embedded block-entity overrides
+/// (player head skins, banner patterns, decorated pot sherds) and `minecraft:block_state`
+/// item properties (e.g. `copper_golem_pose=star`, `honey_level=5`, `mode=log`) through the
+/// same prebaked blockstate database and `BuiltinModelRegistry` pipeline as placed world blocks.
 pub(super) fn resolve_framed_item_meshing_data<'a, F>(
     framed: &FramedItemData,
     get_model_source: &mut F,
@@ -164,13 +182,39 @@ where
 
     let display_transform = extract_display_transform(primary_source, select_transform);
 
-    if let Some(ref inner_be) = framed.block_entity {
-        let bake_state = BuiltinModelRegistry::canonical_item_display_state(&framed.item_id);
-        if let Some(baked_be) = BuiltinModelRegistry::bake_block_entity(&bake_state, inner_be) {
-            let be_source = ModelSource::Single(&baked_be);
-            let m_data =
-                resolve_palette_meshing_data_for_state(&framed.item_id, &be_source, config);
-            return Some((display_transform, m_data));
+    if framed.block_entity.is_some() || !framed.block_state_properties.is_empty() {
+        let display_state = framed.display_block_state();
+
+        if let Some(ref inner_be) = framed.block_entity {
+            if let Some(baked_be) =
+                BuiltinModelRegistry::bake_block_entity(&display_state, Some(inner_be))
+            {
+                let be_source = ModelSource::Single(&baked_be);
+                let m_data =
+                    resolve_palette_meshing_data_for_state(&display_state, &be_source, config);
+                return Some((display_transform, m_data));
+            }
+        } else {
+            // Pure block-state override: prefer prebaked atlas-remapped blockstate from the
+            // database (covers both vanilla/modded states like `bee_nest[honey_level=5]` and
+            // prebaked builtin states like `copper_golem_statue[copper_golem_pose=star,facing=south]`).
+            let state_source = get_model_source(&display_state);
+            if !matches!(state_source, ModelSource::None) {
+                let m_data =
+                    resolve_palette_meshing_data_for_state(&display_state, &state_source, config);
+                if has_meshing_faces(&m_data) {
+                    return Some((display_transform, m_data));
+                }
+            }
+            // Fallback to on-demand builtin baking when the database lacks that prebaked state.
+            if let Some(baked_builtin) =
+                BuiltinModelRegistry::bake_block_entity(&display_state, None)
+            {
+                let builtin_source = ModelSource::Single(&baked_builtin);
+                let m_data =
+                    resolve_palette_meshing_data_for_state(&display_state, &builtin_source, config);
+                return Some((display_transform, m_data));
+            }
         }
     }
 

@@ -409,6 +409,7 @@ pub(crate) fn prebake_all_models_with_preloaded(
                         let raw_state = format!("{}:{}", loc.namespace, block_name);
                         let state = mtk_model::BuiltinModelRegistry::canonical_item_display_state(
                             &raw_state,
+                            &std::collections::BTreeMap::new(),
                         );
                         let mut baker =
                             ModelBaker::new().with_obj_assets(std::sync::Arc::clone(&obj_assets));

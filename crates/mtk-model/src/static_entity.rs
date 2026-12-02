@@ -1,10 +1,13 @@
 //! Canonical data model for static world entities (paintings, item frames)
 //! that participate in the unified voxel storage and meshing pipeline.
 
+use std::collections::BTreeMap;
+
 use mtk_core::Direction;
 use serde::{Deserialize, Serialize};
 
 use crate::block_entity::BlockEntityData;
+use crate::builtin::BuiltinModelRegistry;
 
 /// Canonical SSOT list of Minecraft entity type IDs supported by `mtk-model` / `mtk-voxel`.
 ///
@@ -63,11 +66,16 @@ pub enum StaticEntityKind {
     },
 }
 
-/// Visual representation of an item stack displayed inside a static entity.
+/// Visual representation of an item stack displayed inside a static entity or shelf.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct FramedItemData {
     /// Canonical item ID (e.g. `"minecraft:diamond_sword"`, `"minecraft:grass_block"`).
     pub item_id: String,
+    /// Optional block-state properties attached to a block item
+    /// (`minecraft:block_state` component in 1.20.5+ or legacy `tag.BlockStateTag`),
+    /// e.g. `{"copper_golem_pose": "star"}` or `{"honey_level": "5"}`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub block_state_properties: BTreeMap<String, String>,
     /// Optional block-entity visual payload attached to the item (player head profile, banner patterns, decorated pot sherds).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub block_entity: Option<BlockEntityData>,
@@ -92,6 +100,17 @@ impl FramedItemData {
         } else {
             format!("{ns}:item/{path}")
         }
+    }
+
+    /// Returns the canonical blockstate string representing this item when displayed as a
+    /// stateful block or block-entity (combining vanilla item display orientation with any
+    /// explicit `block_state_properties`).
+    #[inline]
+    pub fn display_block_state(&self) -> String {
+        BuiltinModelRegistry::canonical_item_display_state(
+            &self.item_id,
+            &self.block_state_properties,
+        )
     }
 }
 

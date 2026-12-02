@@ -103,7 +103,8 @@ where
     let mut baked = if base_resolved.has_geometry() {
         Some(baker.bake_resolved_model(canon, base_resolved))
     } else {
-        let bake_state = BuiltinModelRegistry::canonical_item_display_state(item_id);
+        let bake_state =
+            BuiltinModelRegistry::canonical_item_display_state(item_id, &BTreeMap::new());
         baker
             .bake_blockstate_with_entity(&bake_state, None, None, |id| get_model(id))
             .ok()

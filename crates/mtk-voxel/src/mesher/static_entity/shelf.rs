@@ -118,21 +118,35 @@ fn extract_horizontal_facing(state_str: &str) -> Direction {
 fn meshing_data_y_bounds(m_data: &PaletteMeshingData, item_apply: Affine3A) -> (f32, f32) {
     let mut min_y = f32::INFINITY;
     let mut max_y = f32::NEG_INFINITY;
-    if let PaletteMeshingData::Model {
-        culled_faces,
-        unculled_faces,
-        ..
-    } = m_data
-    {
-        for face_list in culled_faces.iter().chain(std::iter::once(unculled_faces)) {
-            for mf in face_list {
-                for &v in &mf.face.vertices {
-                    let y = item_apply.transform_point3(v).y;
-                    min_y = min_y.min(y);
-                    max_y = max_y.max(y);
+    let mut visit_buckets =
+        |culled: &[Vec<crate::mesher::shading::PreResolvedModelFace>; 6],
+         unculled: &[crate::mesher::shading::PreResolvedModelFace]| {
+            for face_list in culled
+                .iter()
+                .map(Vec::as_slice)
+                .chain(std::iter::once(unculled))
+            {
+                for mf in face_list {
+                    for &v in &mf.face.vertices {
+                        let y = item_apply.transform_point3(v).y;
+                        min_y = min_y.min(y);
+                        max_y = max_y.max(y);
+                    }
                 }
             }
+        };
+    match m_data {
+        PaletteMeshingData::Model {
+            culled_faces,
+            unculled_faces,
+            ..
+        } => visit_buckets(culled_faces, unculled_faces),
+        PaletteMeshingData::VariantModel { variants, .. } => {
+            if let Some(first) = variants.first() {
+                visit_buckets(&first.culled_faces, &first.unculled_faces);
+            }
         }
+        PaletteMeshingData::UnitCube { .. } | PaletteMeshingData::Empty => {}
     }
     (min_y, max_y)
 }
@@ -157,6 +171,7 @@ mod tests {
             items: Box::new([
                 Some(FramedItemData {
                     item_id: "minecraft:player_head".to_string(),
+                    block_state_properties: Default::default(),
                     block_entity: Some(mtk_model::BlockEntityData::new_skull(
                         mtk_model::SkullKind::Player,
                         None,
@@ -168,6 +183,7 @@ mod tests {
                 None,
                 Some(FramedItemData {
                     item_id: "minecraft:skeleton_skull".to_string(),
+                    block_state_properties: Default::default(),
                     block_entity: Some(mtk_model::BlockEntityData::new_skull(
                         mtk_model::SkullKind::Skeleton,
                         None,

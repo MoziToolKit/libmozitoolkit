@@ -892,6 +892,7 @@ fn test_handshake_entity_subscription_and_static_entity_sync_e2e() {
             item_rotation: 2,
             item: Some(mtk_model::FramedItemData {
                 item_id: "minecraft:diamond_sword".to_string(),
+                block_state_properties: Default::default(),
                 block_entity: None,
                 dyed_color: None,
                 map_id: None,

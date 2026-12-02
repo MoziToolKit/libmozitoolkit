@@ -4,6 +4,7 @@
 //! and pre-1.17 `region/r.X.Z.mca` chunks (`Level.Entities`), reusing `block_entity` decoders
 //! for skulls, banners, and decorated pots carried inside item frames.
 
+use std::collections::BTreeMap;
 use std::io::Cursor;
 
 use mtk_core::Direction;
@@ -11,7 +12,7 @@ use mtk_model::{BlockEntityData, FramedItemData, StaticEntityData, StaticEntityK
 
 use crate::block_entity::{decode_banner, decode_decorated_pot, decode_skull};
 use crate::error::SaveError;
-use crate::nbt::{self, Nbt, NbtCompound};
+use crate::nbt::{self, Nbt, NbtCompound, NbtTag};
 
 /// Decodes a single raw NBT compound payload (as written by Minecraft's `entity.saveWithoutId` +
 /// `NbtIo.write`) into a [`StaticEntityData`] when it represents a supported static entity.
@@ -257,20 +258,54 @@ pub(crate) fn decode_framed_item(item_comp: &NbtCompound) -> Option<FramedItemDa
         None
     };
 
-    // 2. Dyed / potion color (`minecraft:dyed_color`, `minecraft:potion_contents.custom_color`, or legacy `tag.display.color`)
+    // 2. Block-state properties (`components["minecraft:block_state"]` in 1.20.5+ or legacy `tag.BlockStateTag`)
+    let block_state_properties = extract_block_state_properties(components, legacy_tag);
+
+    // 3. Dyed / potion color (`minecraft:dyed_color`, `minecraft:potion_contents.custom_color`, or legacy `tag.display.color`)
     let dyed_color = extract_dyed_color(components, legacy_tag);
 
-    // 3. Filled map ID (`minecraft:map_id` or legacy `tag.map`)
+    // 4. Filled map ID (`minecraft:map_id` or legacy `tag.map`)
     let map_id = components
         .and_then(|c| c.int("minecraft:map_id").or_else(|| c.int("map_id")))
         .or_else(|| legacy_tag.and_then(|t| t.int("map")));
 
     Some(FramedItemData {
         item_id,
+        block_state_properties,
         block_entity,
         dyed_color,
         map_id,
     })
+}
+
+fn extract_block_state_properties(
+    components: Option<&NbtCompound>,
+    legacy_tag: Option<&NbtCompound>,
+) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let state_comp = components
+        .and_then(|c| {
+            c.compound("minecraft:block_state")
+                .or_else(|| c.compound("block_state"))
+        })
+        .or_else(|| legacy_tag.and_then(|t| t.compound("BlockStateTag")));
+
+    if let Some(comp) = state_comp {
+        for (k, v) in &comp.entries {
+            let val_str = match v {
+                NbtTag::String(s) => Some(s.as_str().to_string()),
+                NbtTag::Byte(b) => Some(b.to_string()),
+                NbtTag::Short(s) => Some(s.to_string()),
+                NbtTag::Int(i) => Some(i.to_string()),
+                NbtTag::Long(l) => Some(l.to_string()),
+                _ => None,
+            };
+            if let Some(val) = val_str {
+                out.insert(k.as_str().to_string(), val);
+            }
+        }
+    }
+    out
 }
 
 fn is_skull_item(clean_name: &str) -> bool {
@@ -416,6 +451,7 @@ mod tests {
                 assert!(invisible);
                 assert_eq!(item_rotation, 3);
                 assert_eq!(framed.item_id, "minecraft:player_head");
+                assert!(framed.block_state_properties.is_empty());
                 match framed.block_entity {
                     Some(BlockEntityData::Skull {
                         kind: SkullKind::Player,
@@ -427,5 +463,59 @@ mod tests {
             }
             other => panic!("expected ItemFrame, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn decodes_framed_item_block_state_component_and_legacy_tag() {
+        let mut bs = NbtCompound::new();
+        put(&mut bs, "copper_golem_pose", str_tag("star"));
+        let mut comps = NbtCompound::new();
+        put(&mut comps, "minecraft:block_state", NbtTag::Compound(bs));
+        let mut statue_item = NbtCompound::new();
+        put(
+            &mut statue_item,
+            "id",
+            str_tag("minecraft:weathered_copper_golem_statue"),
+        );
+        put(&mut statue_item, "components", NbtTag::Compound(comps));
+
+        let decoded = decode_framed_item(&statue_item).expect("must decode copper golem statue");
+        assert_eq!(decoded.item_id, "minecraft:weathered_copper_golem_statue");
+        assert_eq!(
+            decoded
+                .block_state_properties
+                .get("copper_golem_pose")
+                .map(String::as_str),
+            Some("star")
+        );
+        assert_eq!(
+            decoded.display_block_state(),
+            "minecraft:weathered_copper_golem_statue[copper_golem_pose=star,facing=south]"
+        );
+
+        let mut legacy_bs = NbtCompound::new();
+        put(&mut legacy_bs, "honey_level", NbtTag::Int(5));
+        let mut legacy_tag = NbtCompound::new();
+        put(
+            &mut legacy_tag,
+            "BlockStateTag",
+            NbtTag::Compound(legacy_bs),
+        );
+        let mut hive_item = NbtCompound::new();
+        put(&mut hive_item, "id", str_tag("minecraft:bee_nest"));
+        put(&mut hive_item, "tag", NbtTag::Compound(legacy_tag));
+
+        let decoded_hive = decode_framed_item(&hive_item).expect("must decode legacy bee_nest");
+        assert_eq!(
+            decoded_hive
+                .block_state_properties
+                .get("honey_level")
+                .map(String::as_str),
+            Some("5")
+        );
+        assert_eq!(
+            decoded_hive.display_block_state(),
+            "minecraft:bee_nest[honey_level=5]"
+        );
     }
 }
