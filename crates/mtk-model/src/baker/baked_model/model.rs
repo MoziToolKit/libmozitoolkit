@@ -47,6 +47,8 @@ pub struct BakedModel {
     pub transforms: ItemTransforms,
     #[serde(default)]
     pub gui_light: Option<GuiLight>,
+    #[serde(default)]
+    pub item_selector: Option<crate::item::ItemModelSelector>,
     #[serde(skip)]
     pub culled_faces: [Vec<BakedFace>; 6],
     #[serde(skip)]
@@ -74,6 +76,8 @@ impl<'de> Deserialize<'de> for BakedModel {
             transforms: ItemTransforms,
             #[serde(default)]
             gui_light: Option<GuiLight>,
+            #[serde(default)]
+            item_selector: Option<crate::item::ItemModelSelector>,
         }
 
         let helper = BakedModelHelper::deserialize(deserializer)?;
@@ -88,6 +92,7 @@ impl<'de> Deserialize<'de> for BakedModel {
             cull_meta: helper.cull_meta,
             transforms: helper.transforms,
             gui_light: helper.gui_light,
+            item_selector: helper.item_selector,
             culled_faces: Default::default(),
             unculled_faces: Default::default(),
         };

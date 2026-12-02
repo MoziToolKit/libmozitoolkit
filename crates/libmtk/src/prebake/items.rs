@@ -3,20 +3,21 @@
 //! Handles items whose `models/item/<name>.json` no longer exists and whose geometry or display
 //! transforms are defined via `minecraft:composite`, `minecraft:special`, or `minecraft:model`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use mtk_material::MaterialResolver;
 use mtk_model::{
-    BakedModel, BakedModelDatabase, BlockModelJson, BuiltinModelRegistry, ItemTransforms,
-    ModelBaker, ObjAssetStore, ResolvedBlockModel,
+    BakedModel, BakedModelDatabase, BlockModelJson, BuiltinModelRegistry, ItemModelSelector,
+    ItemTransforms, ModelBaker, ObjAssetStore, ResolvedBlockModel,
 };
 use mtk_texture::AtlasAddressMap;
 
 use super::models::is_dynamic_entity_texture;
 
 /// Synthesizes missing `ns:item/<name>` entries in `db` from 1.21.4+ `assets/<ns>/items/*.json`
-/// definitions (`minecraft:composite`, `minecraft:special`, `minecraft:model`, etc.).
+/// definitions (`minecraft:composite`, `minecraft:special`, `minecraft:model`, etc.) and compiles
+/// non-trivial `select` / `condition` / `range_dispatch` trees into `BakedModel::item_selector`.
 pub(crate) fn synthesize_item_definitions<F>(
     item_definitions: &BTreeMap<String, serde_json::Value>,
     db: &mut BakedModelDatabase,
@@ -30,45 +31,88 @@ pub(crate) fn synthesize_item_definitions<F>(
     for (item_id, item_def) in item_definitions {
         let (ns, name) = item_id.split_once(':').unwrap_or(("minecraft", item_id));
         let canon = format!("{ns}:item/{name}");
-        if db.get(&canon).is_some() {
-            continue;
-        }
 
-        let mut baked_opt: Option<BakedModel> =
-            if let Some(composite_parts) = extract_composite_item_parts(item_def) {
-                bake_composite_item_parts(&canon, &composite_parts, shared_resolved, obj_assets)
-            } else if let Some(raw_base) = extract_item_def_model_ref(item_def) {
-                bake_referenced_item_def(
+        let selector = ItemModelSelector::from_item_def_json(item_def);
+        if let Some(ref sel) = selector {
+            let mut leaf_keys = BTreeSet::new();
+            sel.collect_model_keys(&mut leaf_keys);
+            for leaf_key in leaf_keys {
+                if db.models.contains_key(&leaf_key) {
+                    continue;
+                }
+                if let Some(mut leaf_baked) = bake_referenced_item_def(
                     item_id,
-                    &canon,
-                    raw_base,
+                    &leaf_key,
+                    &leaf_key,
                     db,
                     shared_resolved,
                     obj_assets,
                     get_model,
-                )
-            } else {
-                None
-            };
-
-        let Some(ref mut baked) = baked_opt else {
-            continue;
-        };
-        baked.block_state = canon.clone();
-        if let Some(atlas) = atlas_map {
-            baked.remap_to_atlas_with(|tex| {
-                if is_dynamic_entity_texture(tex) {
-                    return None;
+                ) {
+                    finalize_baked_item(&mut leaf_baked, &leaf_key, atlas_map);
+                    db.insert(leaf_key, leaf_baked);
                 }
-                MaterialResolver::resolve(tex, None, atlas)
-                    .map(|(_, sp)| (sp.frame_0_uv_bounds, sp.chunk_id, sp.texture_id))
-            });
+            }
         }
-        baked.rebuild_face_buckets();
-        baked.deduplicate_faces();
-        db.insert(canon, baked.clone());
-        if ns == "minecraft" {
-            db.insert(format!("item/{name}"), baked.clone());
+
+        if db.get(&canon).is_none() {
+            let mut baked_opt: Option<BakedModel> =
+                if let Some(composite_parts) = extract_composite_item_parts(item_def) {
+                    bake_composite_item_parts(&canon, &composite_parts, shared_resolved, obj_assets)
+                } else if let Some(raw_base) = extract_item_def_model_ref(item_def) {
+                    bake_referenced_item_def(
+                        item_id,
+                        &canon,
+                        raw_base,
+                        db,
+                        shared_resolved,
+                        obj_assets,
+                        get_model,
+                    )
+                } else {
+                    None
+                };
+
+            if let Some(ref mut baked) = baked_opt {
+                finalize_baked_item(baked, &canon, atlas_map);
+                db.insert(canon.clone(), baked.clone());
+                if ns == "minecraft" {
+                    db.insert(format!("item/{name}"), baked.clone());
+                }
+            }
+        }
+
+        if let Some(sel) = selector {
+            attach_selector(db, &canon, &sel);
+            if ns == "minecraft" {
+                attach_selector(db, &format!("item/{name}"), &sel);
+            }
+        }
+    }
+}
+
+fn finalize_baked_item(baked: &mut BakedModel, canon: &str, atlas_map: Option<&AtlasAddressMap>) {
+    baked.block_state = canon.to_string();
+    if let Some(atlas) = atlas_map {
+        baked.remap_to_atlas_with(|tex| {
+            if is_dynamic_entity_texture(tex) {
+                return None;
+            }
+            MaterialResolver::resolve(tex, None, atlas)
+                .map(|(_, sp)| (sp.frame_0_uv_bounds, sp.chunk_id, sp.texture_id))
+        });
+    }
+    baked.rebuild_face_buckets();
+    baked.deduplicate_faces();
+}
+
+fn attach_selector(db: &mut BakedModelDatabase, key: &str, selector: &ItemModelSelector) {
+    if let Some(model) = db.models.get_mut(key) {
+        model.item_selector = Some(selector.clone());
+    }
+    if let Some(group) = db.variant_groups.get_mut(key) {
+        for model in &mut group.models {
+            model.item_selector = Some(selector.clone());
         }
     }
 }

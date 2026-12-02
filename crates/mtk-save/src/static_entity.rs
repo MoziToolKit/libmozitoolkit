@@ -4,15 +4,18 @@
 //! and pre-1.17 `region/r.X.Z.mca` chunks (`Level.Entities`), reusing `block_entity` decoders
 //! for skulls, banners, and decorated pots carried inside item frames.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
 
 use mtk_core::Direction;
-use mtk_model::{BlockEntityData, FramedItemData, StaticEntityData, StaticEntityKind};
+use mtk_model::{
+    BlockEntityData, CustomModelData, FramedItemData, OrderedF32, StaticEntityData,
+    StaticEntityKind,
+};
 
 use crate::block_entity::{decode_banner, decode_decorated_pot, decode_skull};
 use crate::error::SaveError;
-use crate::nbt::{self, Nbt, NbtCompound, NbtTag};
+use crate::nbt::{self, Nbt, NbtCompound, NbtList, NbtTag};
 
 /// Decodes a single raw NBT compound payload (as written by Minecraft's `entity.saveWithoutId` +
 /// `NbtIo.write`) into a [`StaticEntityData`] when it represents a supported static entity.
@@ -258,24 +261,143 @@ pub(crate) fn decode_framed_item(item_comp: &NbtCompound) -> Option<FramedItemDa
         None
     };
 
-    // 2. Block-state properties (`components["minecraft:block_state"]` in 1.20.5+ or legacy `tag.BlockStateTag`)
+    // 2. Explicit 1.21.2+ `minecraft:item_model` component override
+    let item_model = components
+        .and_then(|c| {
+            c.string("minecraft:item_model")
+                .or_else(|| c.string("item_model"))
+        })
+        .map(|s| normalize_namespaced_id(s.as_str()))
+        .filter(|m| !m.is_empty() && m != &item_id);
+
+    // 3. Block-state properties (`components["minecraft:block_state"]` in 1.20.5+ or legacy `tag.BlockStateTag`)
     let block_state_properties = extract_block_state_properties(components, legacy_tag);
 
-    // 3. Dyed / potion color (`minecraft:dyed_color`, `minecraft:potion_contents.custom_color`, or legacy `tag.display.color`)
+    // 4. Armor trim material (`components["minecraft:trim"].material` or legacy `tag.Trim.material`)
+    let trim_material = extract_trim_material(components, legacy_tag);
+
+    // 5. Custom model data (`components["minecraft:custom_model_data"]` or legacy `tag.CustomModelData`)
+    let custom_model_data = extract_custom_model_data(components, legacy_tag);
+
+    // 6. Explicitly present component IDs (for `minecraft:has_component` selectors)
+    let present_components = extract_present_components(components);
+
+    // 7. Dyed / potion color (`minecraft:dyed_color`, `minecraft:potion_contents.custom_color`, or legacy `tag.display.color`)
     let dyed_color = extract_dyed_color(components, legacy_tag);
 
-    // 4. Filled map ID (`minecraft:map_id` or legacy `tag.map`)
+    // 8. Filled map ID (`minecraft:map_id` or legacy `tag.map`)
     let map_id = components
         .and_then(|c| c.int("minecraft:map_id").or_else(|| c.int("map_id")))
         .or_else(|| legacy_tag.and_then(|t| t.int("map")));
 
     Some(FramedItemData {
         item_id,
+        item_model,
         block_state_properties,
+        trim_material,
+        custom_model_data,
+        present_components,
         block_entity,
         dyed_color,
         map_id,
     })
+}
+
+fn normalize_namespaced_id(raw: &str) -> String {
+    if raw.is_empty() || raw.contains(':') {
+        raw.to_string()
+    } else {
+        format!("minecraft:{raw}")
+    }
+}
+
+fn extract_trim_material(
+    components: Option<&NbtCompound>,
+    legacy_tag: Option<&NbtCompound>,
+) -> Option<String> {
+    let trim = components
+        .and_then(|c| c.compound("minecraft:trim").or_else(|| c.compound("trim")))
+        .or_else(|| legacy_tag.and_then(|t| t.compound("Trim")))?;
+    let mat = trim.string("material")?;
+    let s = mat.as_str();
+    if s.is_empty() {
+        None
+    } else {
+        Some(normalize_namespaced_id(s))
+    }
+}
+
+fn extract_custom_model_data(
+    components: Option<&NbtCompound>,
+    legacy_tag: Option<&NbtCompound>,
+) -> Option<CustomModelData> {
+    if let Some(comps) = components {
+        if let Some(tag) = comps
+            .get("minecraft:custom_model_data")
+            .or_else(|| comps.get("custom_model_data"))
+        {
+            match tag {
+                NbtTag::Int(i) => {
+                    return Some(CustomModelData {
+                        floats: vec![OrderedF32::new(*i as f32)],
+                        ..Default::default()
+                    });
+                }
+                NbtTag::Compound(cmd) => {
+                    let mut out = CustomModelData::default();
+                    if let Some(list) = cmd.list("floats") {
+                        match list {
+                            NbtList::Float(v) => {
+                                out.floats.extend(v.iter().map(|&f| OrderedF32::new(f)));
+                            }
+                            NbtList::Double(v) => {
+                                out.floats
+                                    .extend(v.iter().map(|&d| OrderedF32::new(d as f32)));
+                            }
+                            NbtList::Int(v) => {
+                                out.floats
+                                    .extend(v.iter().map(|&i| OrderedF32::new(i as f32)));
+                            }
+                            _ => {}
+                        }
+                    }
+                    if let Some(NbtList::Byte(v)) = cmd.list("flags") {
+                        out.flags.extend(v.iter().map(|&b| b != 0));
+                    }
+                    if let Some(strings) = cmd.list("strings").and_then(|l| l.strings()) {
+                        out.strings
+                            .extend(strings.iter().map(|s| s.as_str().to_string()));
+                    }
+                    if !out.is_empty() {
+                        return Some(out);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if let Some(tag) = legacy_tag {
+        if let Some(i) = tag.int("CustomModelData") {
+            return Some(CustomModelData {
+                floats: vec![OrderedF32::new(i as f32)],
+                ..Default::default()
+            });
+        }
+    }
+    None
+}
+
+fn extract_present_components(components: Option<&NbtCompound>) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    if let Some(comps) = components {
+        for (k, _) in &comps.entries {
+            let key = k.as_str();
+            if !key.is_empty() && !key.starts_with('!') {
+                out.insert(normalize_namespaced_id(key));
+            }
+        }
+    }
+    out
 }
 
 fn extract_block_state_properties(
@@ -517,5 +639,44 @@ mod tests {
             decoded_hive.display_block_state(),
             "minecraft:bee_nest[honey_level=5]"
         );
+    }
+
+    #[test]
+    fn decodes_item_model_override_trim_and_custom_model_data() {
+        let mut trim = NbtCompound::new();
+        put(&mut trim, "material", str_tag("quartz"));
+        let mut cmd = NbtCompound::new();
+        put(
+            &mut cmd,
+            "floats",
+            NbtTag::List(NbtList::Float(vec![150.0])),
+        );
+        put(&mut cmd, "flags", NbtTag::List(NbtList::Byte(vec![1])));
+        put(
+            &mut cmd,
+            "strings",
+            NbtTag::List(NbtList::String(vec![NbtStr::from_borrowed("tier2")])),
+        );
+        let mut comps = NbtCompound::new();
+        put(&mut comps, "minecraft:item_model", str_tag("mymod:wand"));
+        put(&mut comps, "minecraft:trim", NbtTag::Compound(trim));
+        put(
+            &mut comps,
+            "minecraft:custom_model_data",
+            NbtTag::Compound(cmd),
+        );
+        let mut item = NbtCompound::new();
+        put(&mut item, "id", str_tag("minecraft:stick"));
+        put(&mut item, "components", NbtTag::Compound(comps));
+
+        let decoded = decode_framed_item(&item).expect("must decode custom item");
+        assert_eq!(decoded.item_model.as_deref(), Some("mymod:wand"));
+        assert_eq!(decoded.item_model_key(), "mymod:item/wand");
+        assert_eq!(decoded.trim_material.as_deref(), Some("minecraft:quartz"));
+        let c = decoded.custom_model_data.expect("must have cmd");
+        assert_eq!(c.floats, vec![OrderedF32::new(150.0)]);
+        assert_eq!(c.flags, vec![true]);
+        assert_eq!(c.strings, vec!["tier2".to_string()]);
+        assert!(decoded.present_components.contains("minecraft:item_model"));
     }
 }

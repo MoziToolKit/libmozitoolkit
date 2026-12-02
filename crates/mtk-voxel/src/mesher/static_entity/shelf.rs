@@ -65,9 +65,12 @@ where
             let Some(framed) = maybe_item.as_ref() else {
                 continue;
             };
-            let Some((on_shelf_transform, m_data)) =
-                resolve_framed_item_meshing_data(framed, get_model_source, |t| t.on_shelf, config)
-            else {
+            let Some((on_shelf_transform, m_data)) = resolve_framed_item_meshing_data(
+                framed,
+                get_model_source,
+                mtk_model::ItemDisplayContext::OnShelf,
+                config,
+            ) else {
                 continue;
             };
 
@@ -171,26 +174,22 @@ mod tests {
             items: Box::new([
                 Some(FramedItemData {
                     item_id: "minecraft:player_head".to_string(),
-                    block_state_properties: Default::default(),
                     block_entity: Some(mtk_model::BlockEntityData::new_skull(
                         mtk_model::SkullKind::Player,
                         None,
                         None,
                     )),
-                    dyed_color: None,
-                    map_id: None,
+                    ..Default::default()
                 }),
                 None,
                 Some(FramedItemData {
                     item_id: "minecraft:skeleton_skull".to_string(),
-                    block_state_properties: Default::default(),
                     block_entity: Some(mtk_model::BlockEntityData::new_skull(
                         mtk_model::SkullKind::Skeleton,
                         None,
                         None,
                     )),
-                    dyed_color: None,
-                    map_id: None,
+                    ..Default::default()
                 }),
             ]),
         };

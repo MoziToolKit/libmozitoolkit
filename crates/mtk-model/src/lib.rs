@@ -18,7 +18,9 @@ pub use block_entity::{
 };
 pub use builtin::BuiltinModelRegistry;
 pub use error::ModelError;
-pub use item::{bake_item_from_png_bytes, bake_item_generated_model, ItemMeshOptions};
+pub use item::{
+    bake_item_from_png_bytes, bake_item_generated_model, ItemMeshOptions, ItemModelSelector,
+};
 pub use parser::{
     mesh_to_obj_string, normalize_canonical_blockstate, BakedObjFace, BlockModelJson, BlockState,
     BlockStateDefinition, BlockStateResolver, GuiLight, ItemDisplayContext, ItemTransforms,
@@ -26,5 +28,6 @@ pub use parser::{
     ResolvedBlockModel, RotationJson, RotationValue, TextureValue, VariantModel,
 };
 pub use static_entity::{
-    FramedItemData, StaticEntityData, StaticEntityKind, SUPPORTED_STATIC_ENTITY_IDS,
+    CustomModelData, FramedItemData, OrderedF32, StaticEntityData, StaticEntityKind,
+    SUPPORTED_STATIC_ENTITY_IDS,
 };

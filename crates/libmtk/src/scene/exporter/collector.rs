@@ -89,6 +89,7 @@ pub fn collect_needed_assets(
                     if let Some(framed) = item {
                         collect_framed_item_assets(
                             framed,
+                            mtk_model::ItemDisplayContext::Fixed,
                             source_models,
                             &mut needed_blockstates,
                             &mut needed_textures,
@@ -102,6 +103,7 @@ pub fn collect_needed_assets(
                 for framed in items.iter().flatten() {
                     collect_framed_item_assets(
                         framed,
+                        mtk_model::ItemDisplayContext::OnShelf,
                         source_models,
                         &mut needed_blockstates,
                         &mut needed_textures,
@@ -141,6 +143,7 @@ pub fn collect_needed_assets(
 
 fn collect_framed_item_assets(
     framed: &mtk_model::FramedItemData,
+    context: mtk_model::ItemDisplayContext,
     source_models: &BakedModelDatabase,
     needed_blockstates: &mut BTreeSet<String>,
     needed_textures: &mut BTreeSet<String>,
@@ -154,6 +157,19 @@ fn collect_framed_item_assets(
     } else {
         needed_blockstates.insert(framed.item_id.clone());
         collect_model_textures(&framed.item_id, source_models, needed_textures);
+    }
+    if let Some(selector) = source_models
+        .get(&item_key)
+        .and_then(|m| m.item_selector.as_ref())
+    {
+        if let Some(selected_key) = selector.evaluate(framed, context) {
+            if source_models.get(selected_key).is_some()
+                || source_models.get_variant_group(selected_key).is_some()
+            {
+                needed_blockstates.insert(selected_key.to_string());
+                collect_model_textures(selected_key, source_models, needed_textures);
+            }
+        }
     }
     if !framed.block_state_properties.is_empty() {
         let display_state = framed.display_block_state();
@@ -302,10 +318,7 @@ mod tests {
                 item_rotation: 0,
                 item: Some(FramedItemData {
                     item_id: "minecraft:diamond_sword".to_string(),
-                    block_state_properties: Default::default(),
-                    block_entity: None,
-                    dyed_color: None,
-                    map_id: None,
+                    ..Default::default()
                 }),
             },
         };
@@ -321,7 +334,6 @@ mod tests {
                 item_rotation: 0,
                 item: Some(FramedItemData {
                     item_id: "minecraft:player_head".to_string(),
-                    block_state_properties: Default::default(),
                     block_entity: Some(BlockEntityData::new_skull(
                         SkullKind::Player,
                         None,
@@ -332,8 +344,7 @@ mod tests {
                             skin_base64: None,
                         }),
                     )),
-                    dyed_color: None,
-                    map_id: None,
+                    ..Default::default()
                 }),
             },
         };
@@ -352,9 +363,7 @@ mod tests {
                 item: Some(FramedItemData {
                     item_id: "minecraft:weathered_copper_golem_statue".to_string(),
                     block_state_properties: statue_props,
-                    block_entity: None,
-                    dyed_color: None,
-                    map_id: None,
+                    ..Default::default()
                 }),
             },
         };

@@ -296,6 +296,7 @@ impl ModelBaker {
             cull_meta: Some(cull_meta),
             transforms: primary_transforms,
             gui_light: primary_gui_light,
+            item_selector: None,
             culled_faces: Default::default(),
             unculled_faces: Default::default(),
         };

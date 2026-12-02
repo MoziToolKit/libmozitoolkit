@@ -1,7 +1,8 @@
 //! Canonical data model for static world entities (paintings, item frames)
 //! that participate in the unified voxel storage and meshing pipeline.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{Hash, Hasher};
 
 use mtk_core::Direction;
 use serde::{Deserialize, Serialize};
@@ -66,16 +67,90 @@ pub enum StaticEntityKind {
     },
 }
 
+/// `f32` wrapper that implements `Eq` and `Hash` (normalizing `-0.0` to `+0.0` and NaN to a
+/// canonical payload) while serializing transparently as a standard JSON/binary `f32`.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct OrderedF32(f32);
+
+impl OrderedF32 {
+    #[inline]
+    pub fn new(value: f32) -> Self {
+        Self(if value == 0.0 { 0.0 } else { value })
+    }
+
+    #[inline]
+    pub fn as_f32(self) -> f32 {
+        self.0
+    }
+
+    #[inline]
+    fn canonical_bits(self) -> u32 {
+        if self.0.is_nan() {
+            0x7fc0_0000
+        } else if self.0 == 0.0 {
+            0
+        } else {
+            self.0.to_bits()
+        }
+    }
+}
+
+impl PartialEq for OrderedF32 {
+    fn eq(&self, other: &Self) -> bool {
+        self.canonical_bits() == other.canonical_bits()
+    }
+}
+
+impl Eq for OrderedF32 {}
+
+impl Hash for OrderedF32 {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.canonical_bits().hash(state);
+    }
+}
+
+/// 1.21.4+ `minecraft:custom_model_data` payload (also populated from legacy `tag.CustomModelData`
+/// integer into `floats[0]`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub struct CustomModelData {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub floats: Vec<OrderedF32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flags: Vec<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub strings: Vec<String>,
+}
+
+impl CustomModelData {
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.floats.is_empty() && self.flags.is_empty() && self.strings.is_empty()
+    }
+}
+
 /// Visual representation of an item stack displayed inside a static entity or shelf.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct FramedItemData {
     /// Canonical item ID (e.g. `"minecraft:diamond_sword"`, `"minecraft:grass_block"`).
     pub item_id: String,
+    /// Optional 1.21.2+ `minecraft:item_model` component override (e.g. `"mymod:magic_wand"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_model: Option<String>,
     /// Optional block-state properties attached to a block item
     /// (`minecraft:block_state` component in 1.20.5+ or legacy `tag.BlockStateTag`),
     /// e.g. `{"copper_golem_pose": "star"}` or `{"honey_level": "5"}`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub block_state_properties: BTreeMap<String, String>,
+    /// Optional armor trim material identifier (`components["minecraft:trim"].material`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trim_material: Option<String>,
+    /// Optional `minecraft:custom_model_data` component (or legacy `tag.CustomModelData`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_model_data: Option<CustomModelData>,
+    /// Canonical component IDs explicitly present on the item stack (for `minecraft:has_component`).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub present_components: BTreeSet<String>,
     /// Optional block-entity visual payload attached to the item (player head profile, banner patterns, decorated pot sherds).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub block_entity: Option<BlockEntityData>,
@@ -88,14 +163,13 @@ pub struct FramedItemData {
 }
 
 impl FramedItemData {
-    /// Returns the canonical baked item-model lookup key (`"<ns>:item/<path>"`) for this item.
+    /// Returns the canonical baked item-model lookup key (`"<ns>:item/<path>"`) for this item,
+    /// honoring an explicit 1.21.2+ `minecraft:item_model` override when present.
     #[inline]
     pub fn item_model_key(&self) -> String {
-        let (ns, path) = self
-            .item_id
-            .split_once(':')
-            .unwrap_or(("minecraft", &self.item_id));
-        if path.starts_with("item/") {
+        let raw = self.item_model.as_deref().unwrap_or(&self.item_id);
+        let (ns, path) = raw.split_once(':').unwrap_or(("minecraft", raw));
+        if path.starts_with("item/") || path.starts_with("block/") {
             format!("{ns}:{path}")
         } else {
             format!("{ns}:item/{path}")

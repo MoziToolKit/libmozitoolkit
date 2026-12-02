@@ -91,9 +91,12 @@ pub(super) fn emit_item_frame<'a, F>(
     let Some(framed) = item else {
         return;
     };
-    let Some((fixed_transform, m_data)) =
-        resolve_framed_item_meshing_data(framed, get_model_source, |t| t.fixed, config)
-    else {
+    let Some((fixed_transform, m_data)) = resolve_framed_item_meshing_data(
+        framed,
+        get_model_source,
+        mtk_model::ItemDisplayContext::Fixed,
+        config,
+    ) else {
         return;
     };
 
@@ -200,14 +203,12 @@ mod tests {
                     item_rotation: 2,
                     item: Some(FramedItemData {
                         item_id: "minecraft:player_head".to_string(),
-                        block_state_properties: Default::default(),
                         block_entity: Some(mtk_model::BlockEntityData::new_skull(
                             mtk_model::SkullKind::Player,
                             None,
                             None,
                         )),
-                        dyed_color: None,
-                        map_id: None,
+                        ..Default::default()
                     }),
                 },
             }],
@@ -252,9 +253,7 @@ mod tests {
                         item: Some(FramedItemData {
                             item_id: "minecraft:weathered_copper_golem_statue".to_string(),
                             block_state_properties: props,
-                            block_entity: None,
-                            dyed_color: None,
-                            map_id: None,
+                            ..Default::default()
                         }),
                     },
                 }],

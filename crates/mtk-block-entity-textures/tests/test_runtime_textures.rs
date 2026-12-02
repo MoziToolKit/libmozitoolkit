@@ -454,7 +454,6 @@ fn test_mixed_profile_item_frame_and_placed_skull_share_slot_and_dirty_all_secti
                 item_rotation: 0,
                 item: Some(mtk_model::FramedItemData {
                     item_id: "minecraft:player_head".to_string(),
-                    block_state_properties: Default::default(),
                     block_entity: Some(mtk_model::BlockEntityData::new_skull(
                         mtk_model::skull::SkullKind::Player,
                         None,
@@ -465,8 +464,7 @@ fn test_mixed_profile_item_frame_and_placed_skull_share_slot_and_dirty_all_secti
                             None,
                         )),
                     )),
-                    dyed_color: None,
-                    map_id: None,
+                    ..Default::default()
                 }),
             },
         });

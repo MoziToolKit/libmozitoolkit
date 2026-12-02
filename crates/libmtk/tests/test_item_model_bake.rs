@@ -246,6 +246,51 @@ fn real_vanilla_item_models_keep_display_transforms() {
     assert_eq!(statue_fixed.rotation, [0.0, 180.0, 0.0]);
     assert_eq!(statue_fixed.scale, [0.5, 0.5, 0.5]);
 
+    // Verify 1.21.4+ declarative ItemModelSelector trees are compiled and their leaf models baked.
+    let bee_nest = db
+        .get_item("minecraft:item/bee_nest")
+        .expect("bee_nest must be baked");
+    let bee_sel = bee_nest
+        .item_selector
+        .as_ref()
+        .expect("bee_nest must carry a compiled block_state ItemModelSelector");
+    let mut honey_props = std::collections::BTreeMap::new();
+    honey_props.insert("honey_level".to_string(), "5".to_string());
+    let honey_item = mtk_model::FramedItemData {
+        item_id: "minecraft:bee_nest".to_string(),
+        block_state_properties: honey_props,
+        ..Default::default()
+    };
+    let honey_key = bee_sel
+        .evaluate(&honey_item, mtk_model::ItemDisplayContext::Fixed)
+        .expect("honey_level=5 must resolve");
+    assert_eq!(honey_key, "minecraft:block/bee_nest_honey");
+    assert!(
+        db.get(honey_key).is_some(),
+        "selector leaf model {honey_key} must be baked into BakedModelDatabase"
+    );
+
+    let chestplate = db
+        .get_item("minecraft:item/diamond_chestplate")
+        .expect("diamond_chestplate must be baked");
+    let trim_sel = chestplate
+        .item_selector
+        .as_ref()
+        .expect("diamond_chestplate must carry a compiled trim_material ItemModelSelector");
+    let trimmed_armor = mtk_model::FramedItemData {
+        item_id: "minecraft:diamond_chestplate".to_string(),
+        trim_material: Some("minecraft:quartz".to_string()),
+        ..Default::default()
+    };
+    let trim_key = trim_sel
+        .evaluate(&trimmed_armor, mtk_model::ItemDisplayContext::Fixed)
+        .expect("quartz trim must resolve");
+    assert_eq!(trim_key, "minecraft:item/diamond_chestplate_quartz_trim");
+    assert!(
+        db.get(trim_key).is_some(),
+        "selector leaf model {trim_key} must be baked into BakedModelDatabase"
+    );
+
     // Composite bed item must span both head (z=0..1) and foot (z=1..2) with template_bed fixed transform.
     let bed = db
         .get_item("minecraft:item/white_bed")

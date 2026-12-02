@@ -15,7 +15,8 @@ use std::borrow::Cow;
 use glam::{Affine3A, EulerRot, IVec3, Quat, Vec3};
 use mtk_core::{Direction, MeshData};
 use mtk_model::{
-    BuiltinModelRegistry, FramedItemData, ItemTransforms, ModelTransform, StaticEntityKind,
+    BuiltinModelRegistry, FramedItemData, ItemDisplayContext, ItemTransforms, ModelTransform,
+    StaticEntityKind,
 };
 
 use crate::mesher::collector::FaceAttributesCollector;
@@ -124,7 +125,7 @@ pub(super) fn item_apply_affine(transform: ModelTransform) -> Affine3A {
 pub(super) fn extract_display_transform(
     source: &ModelSource<'_>,
     select: impl FnOnce(&ItemTransforms) -> Option<ModelTransform>,
-) -> ModelTransform {
+) -> Option<ModelTransform> {
     let model = match source {
         ModelSource::Single(m) => Some(*m),
         ModelSource::OwnedSingle(m) => Some(m.as_ref()),
@@ -132,9 +133,21 @@ pub(super) fn extract_display_transform(
         ModelSource::OwnedVariant(g) => Some(g.select_primary()),
         ModelSource::None => None,
     };
-    model
-        .and_then(|m| select(&m.transforms))
-        .unwrap_or_default()
+    model.and_then(|m| select(&m.transforms))
+}
+
+#[inline]
+fn extract_item_selector<'a>(
+    source: &'a ModelSource<'a>,
+) -> Option<&'a mtk_model::ItemModelSelector> {
+    let model = match source {
+        ModelSource::Single(m) => Some(*m),
+        ModelSource::OwnedSingle(m) => Some(m.as_ref()),
+        ModelSource::Variant(g) => Some(g.select_primary()),
+        ModelSource::OwnedVariant(g) => Some(g.select_primary()),
+        ModelSource::None => None,
+    };
+    model.and_then(|m| m.item_selector.as_ref())
 }
 
 /// Returns `true` when `m_data` contains at least one concrete face to emit.
@@ -154,14 +167,17 @@ fn has_meshing_faces(m_data: &PaletteMeshingData) -> bool {
 }
 
 /// Resolves a displayed `FramedItemData` (used by both `ItemFrame` and `Shelf`) into its
-/// `(ModelTransform, PaletteMeshingData)` pair, unifying embedded block-entity overrides
-/// (player head skins, banner patterns, decorated pot sherds) and `minecraft:block_state`
-/// item properties (e.g. `copper_golem_pose=star`, `honey_level=5`, `mode=log`) through the
-/// same prebaked blockstate database and `BuiltinModelRegistry` pipeline as placed world blocks.
+/// `(ModelTransform, PaletteMeshingData)` pair, honoring:
+/// 1. Explicit `minecraft:item_model` overrides (`framed.item_model_key()`);
+/// 2. Data-driven 1.21.4+ `ItemModelSelector` trees (`block_state`, `display_context`,
+///    `trim_material`, `custom_model_data`, `has_component`);
+/// 3. Embedded block-entity overrides (player head skins, banner patterns, decorated pot sherds)
+///    and stateful block overrides (`copper_golem_pose`, etc.) through `BakedModelDatabase` and
+///    `BuiltinModelRegistry`.
 pub(super) fn resolve_framed_item_meshing_data<'a, F>(
     framed: &FramedItemData,
     get_model_source: &mut F,
-    select_transform: impl FnOnce(&ItemTransforms) -> Option<ModelTransform>,
+    context: ItemDisplayContext,
     config: &MesherConfig,
 ) -> Option<(ModelTransform, PaletteMeshingData)>
 where
@@ -180,8 +196,31 @@ where
         &fallback_block_source
     };
 
-    let display_transform = extract_display_transform(primary_source, select_transform);
+    let base_transform = extract_display_transform(primary_source, |t| t.get(context));
+    let display_transform = base_transform.unwrap_or_default();
 
+    // 1. Declarative 1.21.4+ `items/*.json` selector evaluation (handles `light[level=0..15]`,
+    //    `bee_nest[honey_level=5]`, armor trims, `display_context`, `custom_model_data`, etc.).
+    if let Some(selector) = extract_item_selector(primary_source) {
+        if let Some(target_key) = selector.evaluate(framed, context) {
+            if target_key != item_model_key {
+                let target_source = get_model_source(target_key);
+                if !matches!(target_source, ModelSource::None) {
+                    let target_tf = extract_display_transform(&target_source, |t| t.get(context))
+                        .or(base_transform)
+                        .unwrap_or_default();
+                    let m_data =
+                        resolve_palette_meshing_data_for_state(target_key, &target_source, config);
+                    if has_meshing_faces(&m_data) {
+                        return Some((target_tf, m_data));
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Unified block-entity / block-state override path (skulls, banners, decorated pots,
+    //    copper golem statues, and stateful vanilla/modded blocks without an item selector).
     if framed.block_entity.is_some() || !framed.block_state_properties.is_empty() {
         let display_state = framed.display_block_state();
 
@@ -195,9 +234,6 @@ where
                 return Some((display_transform, m_data));
             }
         } else {
-            // Pure block-state override: prefer prebaked atlas-remapped blockstate from the
-            // database (covers both vanilla/modded states like `bee_nest[honey_level=5]` and
-            // prebaked builtin states like `copper_golem_statue[copper_golem_pose=star,facing=south]`).
             let state_source = get_model_source(&display_state);
             if !matches!(state_source, ModelSource::None) {
                 let m_data =
@@ -206,7 +242,6 @@ where
                     return Some((display_transform, m_data));
                 }
             }
-            // Fallback to on-demand builtin baking when the database lacks that prebaked state.
             if let Some(baked_builtin) =
                 BuiltinModelRegistry::bake_block_entity(&display_state, None)
             {
