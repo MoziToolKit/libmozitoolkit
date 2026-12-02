@@ -423,3 +423,120 @@ fn test_dynamic_atlas_survives_set_config_and_hot_reload_assets() {
         "Dynamic entity chunks must survive hot_reload_assets"
     );
 }
+
+#[test]
+fn test_mixed_profile_item_frame_and_placed_skull_share_slot_and_dirty_all_sections() {
+    let img = image::RgbaImage::from_pixel(64, 64, image::Rgba([40, 180, 220, 255]));
+    let mut png_buf = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut png_buf, image::ImageFormat::Png)
+        .expect("PNG encoding should succeed");
+    let png = png_buf.into_inner();
+    let mut textures = BlockEntityTextures::default();
+    textures.set_allow_network(false);
+    // Simulate a live-sync download triggered by the item frame's name-only profile (`player_mozi1924`).
+    textures.register_memory_skin("player_mozi1924", png);
+
+    let mut world = VoxelWorld::new(Some(MesherConfig::default()), None, None);
+    world.set_block_entity_textures(Some(Box::new(textures)));
+
+    // Section (0, 0, 0): Item frame holding a name-only player head (`{"name": "mozi1924"}`).
+    world
+        .storage
+        .add_static_entity(mtk_model::StaticEntityData {
+            entity_uuid: Some("frame-mozi".to_string()),
+            pos: [2.5, 2.5, 2.96875],
+            block_pos: [2, 2, 2],
+            facing: mtk_core::Direction::North,
+            kind: mtk_model::StaticEntityKind::ItemFrame {
+                glowing: false,
+                invisible: true,
+                fixed: false,
+                item_rotation: 0,
+                item: Some(mtk_model::FramedItemData {
+                    item_id: "minecraft:player_head".to_string(),
+                    block_state_properties: Default::default(),
+                    block_entity: Some(mtk_model::BlockEntityData::new_skull(
+                        mtk_model::skull::SkullKind::Player,
+                        None,
+                        Some(mtk_model::skull::PlayerProfileData::new(
+                            Some("mozi1924".to_string()),
+                            None,
+                            None,
+                            None,
+                        )),
+                    )),
+                    dyed_color: None,
+                    map_id: None,
+                }),
+            },
+        });
+
+    // Section (1, 0, 0): Placed player head block with both `name` and `id` (UUID).
+    // Its canonical texture key is `minecraft:skin/uuid_57f9521d328b352d92d9bf04e54322df`,
+    // whereas the item frame's key is `minecraft:skin/player_mozi1924`.
+    let uuid = "57f9521d-328b-352d-92d9-bf04e54322df";
+    world.set_block(18, 2, 2, "minecraft:player_head[rotation=3]", None);
+    let sec_b = IVec3::new(1, 0, 0);
+    world
+        .storage
+        .sections
+        .get_mut(&sec_b)
+        .unwrap()
+        .set_block_entity(
+            block_index(2, 2, 2) as u16,
+            Some(mtk_model::BlockEntityData::new_skull(
+                mtk_model::skull::SkullKind::Player,
+                Some(3),
+                Some(mtk_model::skull::PlayerProfileData::new(
+                    Some("mozi1924".to_string()),
+                    Some(uuid.to_string()),
+                    None,
+                    None,
+                )),
+            )),
+        );
+
+    // Clear dirty set to verify `ensure_dynamic_entities_resolved()` marks BOTH sections dirty.
+    world.storage.dirty_sections.clear();
+    let added = world.ensure_dynamic_entities_resolved();
+    assert!(
+        added,
+        "resolving mixed-profile skulls must report added=true"
+    );
+
+    let slots = world.dynamic_entity_slots();
+    let frame_slot = slots
+        .get("player_mozi1924")
+        .expect("item frame key player_mozi1924 must be allocated");
+    let block_slot = slots
+        .get("uuid_57f9521d328b352d92d9bf04e54322df")
+        .expect("placed block key uuid_57f9521d... must be aliased to the same slot");
+    assert_eq!(
+        frame_slot, block_slot,
+        "both profiles must share one dynamic slot"
+    );
+
+    let atlas = world
+        .config
+        .atlas_address_map
+        .as_ref()
+        .expect("atlas_address_map must be published");
+    assert!(
+        atlas
+            .resolve_texture_key("minecraft:skin/player_mozi1924")
+            .is_some(),
+        "atlas must resolve item frame skin key"
+    );
+    assert!(
+        atlas
+            .resolve_texture_key("minecraft:skin/uuid_57f9521d328b352d92d9bf04e54322df")
+            .is_some(),
+        "atlas must resolve placed block UUID skin key"
+    );
+    assert!(
+        world.storage.dirty_sections.contains(&IVec3::new(0, 0, 0))
+            && world.storage.dirty_sections.contains(&sec_b),
+        "both sections containing the shared skin must be marked dirty: {:?}",
+        world.storage.dirty_sections
+    );
+}

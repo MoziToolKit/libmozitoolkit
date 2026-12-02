@@ -165,6 +165,7 @@ impl BlockEntityTextureProvider for BlockEntityTextures {
         };
 
         let mut newly_added = false;
+        let mut newly_added_slots: HashSet<(u16, u16)> = HashSet::new();
         let mut dirty_coords: Vec<IVec3> = Vec::new();
         let mut uncached: HashMap<String, UnresolvedSkull> = HashMap::new();
 
@@ -210,14 +211,42 @@ impl BlockEntityTextureProvider for BlockEntityTextures {
                         if is_in_static_atlas(atlas, &primary) || is_in_static_atlas(atlas, &key) {
                             continue;
                         }
-                        if self.manager.contains_key(&primary) || self.manager.contains_key(&key) {
+
+                        let aliases = collect_skull_aliases(&key, name, uuid);
+                        let existing_target = if self.manager.contains_key(&primary) {
+                            Some(primary.as_str())
+                        } else {
+                            aliases
+                                .iter()
+                                .map(String::as_str)
+                                .find(|a| !a.is_empty() && self.manager.contains_key(a))
+                        };
+
+                        if let Some(target) = existing_target {
+                            let target_owned = target.to_string();
+                            let mut alias_added = false;
+                            for alias in &aliases {
+                                if !alias.is_empty() && !self.manager.contains_key(alias) {
+                                    self.manager.add_alias(alias, &target_owned);
+                                    alias_added = true;
+                                }
+                            }
+                            if alias_added {
+                                newly_added = true;
+                                dirty_coords.push(sec_coord);
+                            } else if self
+                                .manager
+                                .get_location(&target_owned)
+                                .is_some_and(|loc| newly_added_slots.contains(&loc))
+                            {
+                                dirty_coords.push(sec_coord);
+                            }
                             continue;
                         }
 
                         if let Some(png) =
                             self.skin_resolver.try_resolve_cached(skin_url, uuid, name)
                         {
-                            let aliases = collect_skull_aliases(&key, name, uuid);
                             let alias_refs: Vec<&str> =
                                 aliases.iter().map(String::as_str).collect();
                             if self
@@ -226,6 +255,9 @@ impl BlockEntityTextureProvider for BlockEntityTextures {
                                 .is_ok()
                             {
                                 newly_added = true;
+                                if let Some(loc) = self.manager.get_location(&primary) {
+                                    newly_added_slots.insert(loc);
+                                }
                                 dirty_coords.push(sec_coord);
                             }
 
@@ -247,14 +279,21 @@ impl BlockEntityTextureProvider for BlockEntityTextures {
                             let entry = uncached.entry(primary.clone()).or_insert_with(|| {
                                 UnresolvedSkull {
                                     primary,
-                                    aliases: collect_skull_aliases(&key, name, uuid),
+                                    aliases: Vec::new(),
                                     skin_url: skin_url.map(str::to_string),
                                     uuid: uuid.map(str::to_string),
                                     name: name.map(str::to_string),
                                     sec_coords: Vec::new(),
                                 }
                             });
-                            entry.sec_coords.push(sec_coord);
+                            for alias in aliases {
+                                if !entry.aliases.contains(&alias) {
+                                    entry.aliases.push(alias);
+                                }
+                            }
+                            if !entry.sec_coords.contains(&sec_coord) {
+                                entry.sec_coords.push(sec_coord);
+                            }
                         }
                     }
                     BlockEntityData::Banner {
@@ -291,6 +330,31 @@ impl BlockEntityTextureProvider for BlockEntityTextures {
                 }
             }
         }
+
+        // Reconcile any entries queued in `uncached` before a later section in the same pass
+        // allocated a matching slot (section iteration order is arbitrary).
+        uncached.retain(|_, item| {
+            let target = if self.manager.contains_key(&item.primary) {
+                Some(item.primary.clone())
+            } else {
+                item.aliases
+                    .iter()
+                    .find(|a| !a.is_empty() && self.manager.contains_key(a))
+                    .cloned()
+            };
+            if let Some(target_key) = target {
+                for alias in &item.aliases {
+                    if !alias.is_empty() && !self.manager.contains_key(alias) {
+                        self.manager.add_alias(alias, &target_key);
+                        newly_added = true;
+                    }
+                }
+                dirty_coords.extend(item.sec_coords.iter().copied());
+                false
+            } else {
+                true
+            }
+        });
 
         if !uncached.is_empty() {
             match mode {

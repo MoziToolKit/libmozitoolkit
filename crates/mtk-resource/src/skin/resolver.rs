@@ -202,7 +202,7 @@ impl SkinResolver {
         let key = derive_skin_key(skin_url, uuid, name);
         let hash_opt = self.resolve_skin_hash(skin_url, uuid, name);
 
-        // 1. Check in-memory cache by hash or derived key
+        // 1. Check in-memory cache by hash, derived key, or player-name key fallback
         if let Ok(mem) = self.memory_cache.read() {
             if let Some(ref h) = hash_opt {
                 if let Some(bytes) = mem.get(h) {
@@ -211,6 +211,14 @@ impl SkinResolver {
             }
             if let Some(bytes) = mem.get(&key) {
                 return Some(bytes.clone());
+            }
+            if let Some(n) = name {
+                let name_key = derive_skin_key(None, None, Some(n));
+                if name_key != key {
+                    if let Some(bytes) = mem.get(&name_key) {
+                        return Some(bytes.clone());
+                    }
+                }
             }
         }
 
@@ -290,12 +298,12 @@ impl SkinResolver {
                 let hash = compute_sha256_hex(&bytes);
                 let now = current_unix_timestamp();
 
-                // Save to disk cache under canonical <hash>.png
-                if let Some(ref dir) = self.cache_dir {
-                    let target_path = dir.join(format!("{}.png", hash));
-                    let _ = fs::write(target_path, &bytes);
-                    if let Ok(mut idx) = self.index.write() {
-                        idx.record_mapping(&hash, remote_url.as_deref(), uuid, name, now);
+                // Record mapping in in-memory index (and persist to disk if cache_dir is set)
+                if let Ok(mut idx) = self.index.write() {
+                    idx.record_mapping(&hash, remote_url.as_deref(), uuid, name, now);
+                    if let Some(ref dir) = self.cache_dir {
+                        let target_path = dir.join(format!("{}.png", hash));
+                        let _ = fs::write(target_path, &bytes);
                         let _ = idx.save_to_disk(dir);
                     }
                 }
