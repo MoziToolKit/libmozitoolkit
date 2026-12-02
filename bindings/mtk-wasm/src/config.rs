@@ -289,6 +289,7 @@ impl WasmMesherConfig {
             enable_animated_textures: self.enable_animated_textures,
             unknown_block_strategy: self.unknown_block_strategy,
             smooth_biome_blend: self.smooth_biome_blend,
+            enable_greedy_meshing: false,
         }
     }
 

@@ -34,7 +34,7 @@ impl Default for PyMesherConfig {
 #[pymethods]
 impl PyMesherConfig {
     #[new]
-    #[pyo3(signature = (enable_ao=true, mesh_fluids=true, z_up_coordinates=true, origin_centered=true, weld_mode="manifold", num_threads=None, atlas=None, biome_resolver=None, custom_aliases=None, enable_alternate_blocks=true, enable_random_offsets=true, ctm_solver=None, enable_animated_textures=true, colormaps=None, unknown_block_strategy=None, smooth_biome_blend=true, coordinate_system=None, allow_network=true))]
+    #[pyo3(signature = (enable_ao=true, mesh_fluids=true, z_up_coordinates=true, origin_centered=true, weld_mode="manifold", num_threads=None, atlas=None, biome_resolver=None, custom_aliases=None, enable_alternate_blocks=true, enable_random_offsets=true, ctm_solver=None, enable_animated_textures=true, colormaps=None, unknown_block_strategy=None, smooth_biome_blend=true, coordinate_system=None, allow_network=true, enable_greedy_meshing=false))]
     pub fn new(
         enable_ao: bool,
         mesh_fluids: bool,
@@ -54,6 +54,7 @@ impl PyMesherConfig {
         smooth_biome_blend: bool,
         coordinate_system: Option<&str>,
         allow_network: bool,
+        enable_greedy_meshing: bool,
     ) -> PyResult<Self> {
         let parsed_weld_mode = mtk_core::WeldMode::from_str_name(weld_mode).ok_or_else(|| {
             pyo3::exceptions::PyValueError::new_err(format!(
@@ -101,6 +102,7 @@ impl PyMesherConfig {
             colormaps: colormaps.map(|c| c.inner.clone()),
             unknown_block_strategy: strategy,
             smooth_biome_blend,
+            enable_greedy_meshing,
             ..Default::default()
         };
         Ok(Self {
@@ -202,6 +204,16 @@ impl PyMesherConfig {
     }
 
     #[getter]
+    pub fn enable_greedy_meshing(&self) -> bool {
+        self.inner.enable_greedy_meshing
+    }
+
+    #[setter]
+    pub fn set_enable_greedy_meshing(&mut self, enabled: bool) {
+        self.inner.enable_greedy_meshing = enabled;
+    }
+
+    #[getter]
     pub fn allow_network(&self) -> bool {
         self.allow_network
     }
@@ -232,11 +244,12 @@ impl PyMesherConfig {
 
     fn __repr__(&self) -> String {
         format!(
-            "<MesherConfig ao={} fluids={} centered={} weld_mode={} ctm={} coord={:?} threads={:?}>",
+            "<MesherConfig ao={} fluids={} centered={} weld_mode={} greedy={} ctm={} coord={:?} threads={:?}>",
             self.inner.enable_ao,
             self.inner.mesh_fluids,
             self.inner.origin_centered,
             self.inner.weld_mode.as_str(),
+            self.inner.enable_greedy_meshing,
             self.inner.ctm_solver.is_some(),
             self.inner.coordinate_system,
             self.num_threads

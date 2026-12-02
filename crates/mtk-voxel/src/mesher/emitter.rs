@@ -16,7 +16,7 @@ use crate::mesher::shading::{PreResolvedObjFace, ResolvedFaceShading};
 use crate::types::MesherConfig;
 
 #[inline]
-fn push_corner_colors(
+pub(crate) fn push_corner_colors(
     mesh: &mut MeshData,
     average_color: [f32; 4],
     final_tint_data: [f32; 4],

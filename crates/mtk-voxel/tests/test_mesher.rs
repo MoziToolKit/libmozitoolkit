@@ -8,5 +8,7 @@ mod ao_and_tint;
 mod basic;
 #[path = "mesher/biome_and_fluid.rs"]
 mod biome_and_fluid;
+#[path = "mesher/greedy.rs"]
+mod greedy;
 #[path = "mesher/modded_and_obj.rs"]
 mod modded_and_obj;

@@ -105,7 +105,7 @@ impl FaceAttributesCollector {
     }
 
     #[inline]
-    fn intern_texture(&mut self, source_texture_key: &str) -> i32 {
+    pub(crate) fn intern_texture(&mut self, source_texture_key: &str) -> i32 {
         let idx = if let Some(&existing) = self.source_texture_map.get(source_texture_key) {
             existing
         } else {
@@ -117,6 +117,34 @@ impl FaceAttributesCollector {
         };
         self.last_texture_idx = Some(idx);
         idx
+    }
+
+    #[inline]
+    pub(crate) fn push_face_interned(
+        &mut self,
+        texture_idx: i32,
+        atlas_chunk_id: i32,
+        uv_transform: [f32; 4],
+        uv_rotation: f32,
+        tint_data: [f32; 4],
+        corner_tint_colors: [[f32; 4]; 4],
+        block_pos: IVec3,
+        anim_timing: [f32; 3],
+        anim_frame_size: [f32; 3],
+    ) {
+        self.last_texture_idx = Some(texture_idx);
+        self.source_texture_indices.push(texture_idx);
+        self.atlas_chunk_ids.push(atlas_chunk_id);
+        self.uv_transforms.push(uv_transform);
+        self.uv_rotations.push(uv_rotation);
+        self.biome_tint_data.push(tint_data);
+        self.biome_tint_colors
+            .extend_from_slice(&corner_tint_colors);
+        self.block_xs.push(block_pos.x);
+        self.block_ys.push(block_pos.y);
+        self.block_zs.push(block_pos.z);
+        self.anim_timings.push(anim_timing);
+        self.anim_frame_sizes.push(anim_frame_size);
     }
 
     #[inline]

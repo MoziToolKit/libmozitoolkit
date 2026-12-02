@@ -87,6 +87,11 @@ impl SectionMesher {
         } else {
             None
         };
+        let mut greedy_acc = if config.enable_greedy_meshing {
+            Some(super::greedy::GreedyPlaneAccumulator::new())
+        } else {
+            None
+        };
         let mut has_non_grid_geometry = false;
 
         let is_solid_opaque_fn = |px: usize, py: usize, pz: usize| -> bool {
@@ -241,72 +246,98 @@ impl SectionMesher {
                             }
                         };
 
-                        let mut emit_model_face = |mf: &PreResolvedModelFace| {
-                            let face = &mf.face;
-                            let face_dir = face.direction;
+                        let mut emit_model_face =
+                            |mf: &PreResolvedModelFace, greedy_dir: Option<Direction>| {
+                                let face = &mf.face;
+                                let face_dir = face.direction;
 
-                            // Calculate 4-corner AO for face.direction (matching Minecraft BlockModelLighter)
-                            let face_cubic =
-                                is_face_cubic(face_dir, &face.vertices, meta.is_full_cube);
-                            let ao_brightness = if config.enable_ao && !is_emissive {
-                                calculate_face_ao_float(face_dir, face_cubic, |dx, dy, dz| {
-                                    let sx = px as i32 + dx;
-                                    let sy = py as i32 + dy;
-                                    let sz = pz as i32 + dz;
-                                    if (0..18).contains(&sx)
-                                        && (0..18).contains(&sy)
-                                        && (0..18).contains(&sz)
-                                    {
-                                        is_solid_opaque_fn(sx as usize, sy as usize, sz as usize)
-                                    } else {
-                                        false
-                                    }
-                                })
-                            } else {
-                                [1.0, 1.0, 1.0, 1.0]
-                            };
+                                // Calculate 4-corner AO for face.direction (matching Minecraft BlockModelLighter)
+                                let face_cubic =
+                                    is_face_cubic(face_dir, &face.vertices, meta.is_full_cube);
+                                let ao_brightness = if config.enable_ao && !is_emissive {
+                                    calculate_face_ao_float(face_dir, face_cubic, |dx, dy, dz| {
+                                        let sx = px as i32 + dx;
+                                        let sy = py as i32 + dy;
+                                        let sz = pz as i32 + dz;
+                                        if (0..18).contains(&sx)
+                                            && (0..18).contains(&sy)
+                                            && (0..18).contains(&sz)
+                                        {
+                                            is_solid_opaque_fn(
+                                                sx as usize,
+                                                sy as usize,
+                                                sz as usize,
+                                            )
+                                        } else {
+                                            false
+                                        }
+                                    })
+                                } else {
+                                    [1.0, 1.0, 1.0, 1.0]
+                                };
 
-                            let shading = resolve_model_face_shading(
-                                mf,
-                                state_str,
-                                block_pos,
-                                config,
-                                entry.ctm_active,
-                                get_padded_neighbor_state,
-                            );
-
-                            let corner_offsets = quad_corner_offsets(&face.vertices);
-
-                            let (final_tint_data, corner_tint_colors) =
-                                sample_quad_corner_biome_tints(
-                                    padded.biome_data.as_deref(),
-                                    lx,
-                                    ly,
-                                    lz,
-                                    &corner_offsets,
-                                    shading.tint_data,
-                                    shading.tint_color,
-                                    config.colormaps.as_deref(),
-                                    config.smooth_biome_blend,
+                                let shading = resolve_model_face_shading(
+                                    mf,
+                                    state_str,
+                                    block_pos,
+                                    config,
+                                    entry.ctm_active,
+                                    get_padded_neighbor_state,
                                 );
 
-                            emit_baked_face(
-                                &mut mesh,
-                                face,
-                                wx + plant_offset.x,
-                                wy + plant_offset.y,
-                                wz + plant_offset.z,
-                                ao_brightness,
-                                config,
-                                &mut collector,
-                                &shading,
-                                final_tint_data,
-                                corner_tint_colors,
-                                block_pos,
-                            );
-                        };
+                                let corner_offsets = quad_corner_offsets(&face.vertices);
+
+                                let (final_tint_data, corner_tint_colors) =
+                                    sample_quad_corner_biome_tints(
+                                        padded.biome_data.as_deref(),
+                                        lx,
+                                        ly,
+                                        lz,
+                                        &corner_offsets,
+                                        shading.tint_data,
+                                        shading.tint_color,
+                                        config.colormaps.as_deref(),
+                                        config.smooth_biome_blend,
+                                    );
+
+                                if let (Some(g_dir), Some(acc)) = (greedy_dir, greedy_acc.as_mut())
+                                {
+                                    if acc.try_insert_baked(
+                                        g_dir,
+                                        lx,
+                                        ly,
+                                        lz,
+                                        block_pos,
+                                        face,
+                                        ao_brightness,
+                                        &shading,
+                                        final_tint_data,
+                                        corner_tint_colors,
+                                        &mut collector,
+                                    ) {
+                                        return;
+                                    }
+                                }
+
+                                emit_baked_face(
+                                    &mut mesh,
+                                    face,
+                                    wx + plant_offset.x,
+                                    wy + plant_offset.y,
+                                    wz + plant_offset.z,
+                                    ao_brightness,
+                                    config,
+                                    &mut collector,
+                                    &shading,
+                                    final_tint_data,
+                                    corner_tint_colors,
+                                    block_pos,
+                                );
+                            };
 
                         // 1. Process 6 cull directions (Directional Fast-Path)
+                        let can_greedy_block =
+                            entity_data.is_none() && plant_offset == glam::Vec3::ZERO;
                         for dir in Direction::ALL {
                             let faces = &culled_faces[dir.to_index()];
                             if faces.is_empty() {
@@ -338,14 +369,15 @@ impl SectionMesher {
                                 continue;
                             }
 
+                            let greedy_dir = (can_greedy_block && faces.len() == 1).then_some(dir);
                             for mf in faces {
-                                emit_model_face(mf);
+                                emit_model_face(mf, greedy_dir);
                             }
                         }
 
                         // 2. Process unculled / internal faces (zero neighbor lookup!)
                         for mf in unculled_faces {
-                            emit_model_face(mf);
+                            emit_model_face(mf, None);
                         }
 
                         // 3. Process declarative Wavefront OBJ faces (quads -> quad buffer, tris/N-gons -> triangle buffer)
@@ -534,6 +566,25 @@ impl SectionMesher {
                                     config.smooth_biome_blend,
                                 );
 
+                            if let Some(acc) = greedy_acc.as_mut() {
+                                if plant_offset == glam::Vec3::ZERO
+                                    && acc.try_insert_unit_cube(
+                                        dir,
+                                        lx,
+                                        ly,
+                                        lz,
+                                        block_pos,
+                                        ao_brightness,
+                                        &shading,
+                                        final_tint_data,
+                                        corner_tint_colors,
+                                        &mut collector,
+                                    )
+                                {
+                                    continue;
+                                }
+                            }
+
                             let grid_ctx = grid_pool
                                 .as_mut()
                                 .map(|pool| (pool, [lx, ly, lz], world_origin));
@@ -557,6 +608,16 @@ impl SectionMesher {
                     }
                 }
             }
+        }
+
+        if let Some(acc) = greedy_acc {
+            acc.flush(
+                &mut mesh,
+                &mut collector,
+                config,
+                world_origin,
+                &mut grid_pool,
+            );
         }
 
         if !padded.static_entities.is_empty() {
