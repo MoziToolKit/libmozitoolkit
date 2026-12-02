@@ -6,6 +6,8 @@ use mtk_model::{BakedElement, BakedFace, BakedModel};
 
 mod basic;
 mod e2e;
+mod mock_source;
+mod roundtrip;
 
 pub(crate) fn create_sample_cube(state: &str, tex: &str) -> BakedModel {
     let mut model = BakedModel {
