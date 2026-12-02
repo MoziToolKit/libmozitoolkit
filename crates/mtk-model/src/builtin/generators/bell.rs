@@ -114,7 +114,7 @@ fn add_bell_body(model: &mut BlockModelJson) {
 
     let elements = model.elements.get_or_insert_with(Vec::new);
 
-    // The bell body itself (the frame above is synthesized from the blockstate).
+    // The bell body itself (`BellModel.createBodyLayer`, rendered without Y-flip).
     let bell_elem_1 = ElementJson {
         from: [5.0, 6.0, 5.0],
         to: [11.0, 13.0, 11.0],
@@ -127,7 +127,7 @@ fn add_bell_body(model: &mut BlockModelJson) {
             f.insert(
                 "north".to_string(),
                 FaceJson {
-                    uv: Some([3.0, 3.0, 6.0, 6.5]),
+                    uv: Some([6.0, 6.5, 3.0, 3.0]),
                     texture: "#bell_body".to_string(),
                     cullface: None,
                     rotation: None,
@@ -137,7 +137,7 @@ fn add_bell_body(model: &mut BlockModelJson) {
             f.insert(
                 "east".to_string(),
                 FaceJson {
-                    uv: Some([6.0, 3.0, 9.0, 6.5]),
+                    uv: Some([9.0, 6.5, 6.0, 3.0]),
                     texture: "#bell_body".to_string(),
                     cullface: None,
                     rotation: None,
@@ -147,7 +147,7 @@ fn add_bell_body(model: &mut BlockModelJson) {
             f.insert(
                 "south".to_string(),
                 FaceJson {
-                    uv: Some([9.0, 3.0, 12.0, 6.5]),
+                    uv: Some([12.0, 6.5, 9.0, 3.0]),
                     texture: "#bell_body".to_string(),
                     cullface: None,
                     rotation: None,
@@ -157,7 +157,7 @@ fn add_bell_body(model: &mut BlockModelJson) {
             f.insert(
                 "west".to_string(),
                 FaceJson {
-                    uv: Some([0.0, 3.0, 3.0, 6.5]),
+                    uv: Some([3.0, 6.5, 0.0, 3.0]),
                     texture: "#bell_body".to_string(),
                     cullface: None,
                     rotation: None,
@@ -167,7 +167,7 @@ fn add_bell_body(model: &mut BlockModelJson) {
             f.insert(
                 "up".to_string(),
                 FaceJson {
-                    uv: Some([3.0, 0.0, 6.0, 3.0]),
+                    uv: Some([6.0, 3.0, 9.0, 0.0]),
                     texture: "#bell_body".to_string(),
                     cullface: None,
                     rotation: None,
@@ -177,7 +177,7 @@ fn add_bell_body(model: &mut BlockModelJson) {
             f.insert(
                 "down".to_string(),
                 FaceJson {
-                    uv: Some([6.0, 0.0, 9.0, 3.0]),
+                    uv: Some([3.0, 0.0, 6.0, 3.0]),
                     texture: "#bell_body".to_string(),
                     cullface: None,
                     rotation: None,
@@ -200,7 +200,7 @@ fn add_bell_body(model: &mut BlockModelJson) {
             f.insert(
                 "north".to_string(),
                 FaceJson {
-                    uv: Some([4.0, 10.5, 8.0, 11.5]),
+                    uv: Some([8.0, 11.5, 4.0, 10.5]),
                     texture: "#bell_body".to_string(),
                     cullface: None,
                     rotation: None,
@@ -210,7 +210,7 @@ fn add_bell_body(model: &mut BlockModelJson) {
             f.insert(
                 "east".to_string(),
                 FaceJson {
-                    uv: Some([8.0, 10.5, 12.0, 11.5]),
+                    uv: Some([12.0, 11.5, 8.0, 10.5]),
                     texture: "#bell_body".to_string(),
                     cullface: None,
                     rotation: None,
@@ -220,7 +220,7 @@ fn add_bell_body(model: &mut BlockModelJson) {
             f.insert(
                 "south".to_string(),
                 FaceJson {
-                    uv: Some([12.0, 10.5, 16.0, 11.5]),
+                    uv: Some([16.0, 11.5, 12.0, 10.5]),
                     texture: "#bell_body".to_string(),
                     cullface: None,
                     rotation: None,
@@ -230,7 +230,7 @@ fn add_bell_body(model: &mut BlockModelJson) {
             f.insert(
                 "west".to_string(),
                 FaceJson {
-                    uv: Some([0.0, 10.5, 4.0, 11.5]),
+                    uv: Some([4.0, 11.5, 0.0, 10.5]),
                     texture: "#bell_body".to_string(),
                     cullface: None,
                     rotation: None,
@@ -240,7 +240,7 @@ fn add_bell_body(model: &mut BlockModelJson) {
             f.insert(
                 "up".to_string(),
                 FaceJson {
-                    uv: Some([4.0, 6.5, 8.0, 10.5]),
+                    uv: Some([8.0, 10.5, 12.0, 6.5]),
                     texture: "#bell_body".to_string(),
                     cullface: None,
                     rotation: None,
@@ -250,7 +250,7 @@ fn add_bell_body(model: &mut BlockModelJson) {
             f.insert(
                 "down".to_string(),
                 FaceJson {
-                    uv: Some([8.0, 6.5, 12.0, 10.5]),
+                    uv: Some([4.0, 6.5, 8.0, 10.5]),
                     texture: "#bell_body".to_string(),
                     cullface: None,
                     rotation: None,
