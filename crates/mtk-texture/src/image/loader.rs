@@ -61,16 +61,9 @@ fn unwrap_grid_strip(buf: RgbaBuffer, frame_w: u32, frame_h: u32) -> RgbaBuffer 
 }
 
 /// Computes single-frame dimensions matching `AnimationMetadataSection.calculateFrameSize`.
+#[inline]
 fn calculate_frame_size(meta: &AnimationMetadata, img_w: u32, img_h: u32) -> (u32, u32) {
-    match (meta.width, meta.height) {
-        (Some(w), Some(h)) => (w.max(1), h.max(1)),
-        (Some(w), None) => (w.max(1), img_h.max(1)),
-        (None, Some(h)) => (img_w.max(1), h.max(1)),
-        (None, None) => {
-            let min_dim = img_w.min(img_h).max(1);
-            (min_dim, min_dim)
-        }
-    }
+    meta.calculate_frame_size(img_w, img_h)
 }
 
 impl DecodedSprite {

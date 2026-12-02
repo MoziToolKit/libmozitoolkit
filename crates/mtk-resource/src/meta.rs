@@ -51,6 +51,38 @@ pub struct AnimationMetadata {
     pub frames: Option<Vec<AnimationFrame>>,
 }
 
+impl AnimationMetadata {
+    /// Parses a `.png.mcmeta` JSON string and returns its `"animation"` section, if present.
+    pub fn parse_mcmeta_json(json_str: &str) -> Option<Self> {
+        TextureMetadata::parse_json(json_str).ok()?.animation
+    }
+
+    /// Computes single-frame dimensions `(frame_width, frame_height)` matching vanilla
+    /// `AnimationMetadataSection.calculateFrameSize`.
+    pub fn calculate_frame_size(&self, img_w: u32, img_h: u32) -> (u32, u32) {
+        match (self.width, self.height) {
+            (Some(w), Some(h)) => (w.max(1), h.max(1)),
+            (Some(w), None) => (w.max(1), img_h.max(1)),
+            (None, Some(h)) => (img_w.max(1), h.max(1)),
+            (None, None) => {
+                let min_dim = img_w.min(img_h).max(1);
+                (min_dim, min_dim)
+            }
+        }
+    }
+
+    /// Returns the source frame index corresponding to playback frame 0 (matching atlas
+    /// `frame_0_uv_bounds` after `frames` reordering).
+    pub fn first_frame_index(&self, total_frames: u32) -> u32 {
+        self.frames
+            .as_ref()
+            .and_then(|f| f.first())
+            .map(AnimationFrame::index)
+            .filter(|&idx| idx < total_frames)
+            .unwrap_or(0)
+    }
+}
+
 impl Default for AnimationMetadata {
     fn default() -> Self {
         Self {

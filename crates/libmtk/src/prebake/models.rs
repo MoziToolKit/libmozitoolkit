@@ -36,23 +36,33 @@ fn block_model_id_for_item(loc: &ResourceLocation) -> Option<String> {
 }
 
 #[inline]
-fn open_item_texture_png(
+fn open_item_texture_with_meta(
     stack: &ResourcePackStack,
     tex: &str,
-) -> Result<Option<Vec<u8>>, mtk_resource::ResourceError> {
+) -> Result<Option<(Vec<u8>, Option<mtk_resource::AnimationMetadata>)>, mtk_resource::ResourceError>
+{
     let loc = ResourceLocation::parse(tex).unwrap_or_else(|_| ResourceLocation::vanilla(tex));
-    let path = loc.to_asset_path("textures", "png");
-    if let Some(bytes) = stack.open_asset_raw(&path)? {
-        return Ok(Some(bytes));
-    }
+    let mut candidates = Vec::with_capacity(3);
+    candidates.push(loc.to_asset_path("textures", "png"));
     if !loc.path.contains('/') {
-        let item_path = format!("assets/{}/textures/item/{}.png", loc.namespace, loc.path);
-        if let Some(bytes) = stack.open_asset_raw(&item_path)? {
-            return Ok(Some(bytes));
-        }
-        let block_path = format!("assets/{}/textures/block/{}.png", loc.namespace, loc.path);
-        if let Some(bytes) = stack.open_asset_raw(&block_path)? {
-            return Ok(Some(bytes));
+        candidates.push(format!(
+            "assets/{}/textures/item/{}.png",
+            loc.namespace, loc.path
+        ));
+        candidates.push(format!(
+            "assets/{}/textures/block/{}.png",
+            loc.namespace, loc.path
+        ));
+    }
+    for candidate in candidates {
+        if let Some(bytes) = stack.open_asset_raw(&candidate)? {
+            let mcmeta_path = format!("{candidate}.mcmeta");
+            let animation = stack.open_asset_raw(&mcmeta_path)?.and_then(|raw| {
+                std::str::from_utf8(&raw)
+                    .ok()
+                    .and_then(mtk_resource::AnimationMetadata::parse_mcmeta_json)
+            });
+            return Ok(Some((bytes, animation)));
         }
     }
     Ok(None)
@@ -384,12 +394,15 @@ pub(crate) fn prebake_all_models_with_preloaded(
                 for layer_idx in 0..8 {
                     let layer_key = format!("layer{}", layer_idx);
                     if let Some(tex) = resolved.textures.get(&layer_key) {
-                        if let Some(png_bytes) =
-                            open_item_texture_png(stack, tex).map_err(ItemBakeError::Read)?
+                        if let Some((png_bytes, animation)) =
+                            open_item_texture_with_meta(stack, tex).map_err(ItemBakeError::Read)?
                         {
-                            if let Ok(layer_model) =
-                                bake_item_from_png_bytes(&png_bytes, tex, &item_mesh_opts)
-                            {
+                            if let Ok(layer_model) = bake_item_from_png_bytes(
+                                &png_bytes,
+                                tex,
+                                animation.as_ref(),
+                                &item_mesh_opts,
+                            ) {
                                 if let Some(ref mut base) = combined_model {
                                     base.elements.extend(layer_model.elements);
                                 } else {

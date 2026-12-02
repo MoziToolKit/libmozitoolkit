@@ -511,15 +511,45 @@ pub fn default_item_generated_transforms() -> crate::parser::model_json::ItemTra
 }
 
 /// Decodes a PNG byte slice and bakes an extruded item model.
+///
+/// When `animation` metadata (`.png.mcmeta`) is present, only playback frame 0 is extracted
+/// (honoring explicit `width`/`height` and `frames` ordering, matching atlas `frame_0_uv_bounds`)
+/// so animated sprite strips such as SPBR's `16×128` `soul_campfire.png` are never squashed
+/// vertically across multiple frames.
 pub fn bake_item_from_png_bytes(
     png_bytes: &[u8],
     texture: &str,
+    animation: Option<&mtk_resource::AnimationMetadata>,
     options: &ItemMeshOptions,
 ) -> Result<BakedModel, ModelError> {
     let img = image::load_from_memory_with_format(png_bytes, image::ImageFormat::Png)
         .map_err(|e| ModelError::ItemBakeError(format!("Failed to decode PNG bytes: {}", e)))?;
     let rgba = img.to_rgba8();
     let (width, height) = rgba.dimensions();
+
+    if let Some(meta) = animation {
+        let (fw, fh) = meta.calculate_frame_size(width, height);
+        if fw > 0 && fh > 0 && (fw != width || fh != height) && width % fw == 0 && height % fh == 0
+        {
+            let cols = (width / fw).max(1);
+            let rows = (height / fh).max(1);
+            let total_frames = (cols * rows).max(1);
+            let frame_idx = meta.first_frame_index(total_frames);
+            let src_x = (frame_idx % cols) * fw;
+            let src_y = (frame_idx / cols) * fh;
+
+            let raw = rgba.as_raw();
+            let row_stride = (width as usize) * 4;
+            let frame_row_bytes = (fw as usize) * 4;
+            let mut frame_pixels = Vec::with_capacity(frame_row_bytes * (fh as usize));
+            for y in 0..fh as usize {
+                let start = ((src_y as usize + y) * row_stride) + (src_x as usize) * 4;
+                frame_pixels.extend_from_slice(&raw[start..start + frame_row_bytes]);
+            }
+            return bake_item_generated_model(&frame_pixels, fw, fh, texture, options);
+        }
+    }
+
     bake_item_generated_model(&rgba, width, height, texture, options)
 }
 
@@ -606,5 +636,109 @@ mod tests {
         assert_eq!(model_no_greedy.elements.len(), 48);
 
         // Reduction ratio: 6 / 48 = 87.5% reduction!
+    }
+
+    #[test]
+    fn test_animated_sprite_strip_crops_to_first_playback_frame() {
+        // Construct a 4x16 vertical strip (4 frames of 4x4):
+        // Frame 0: single pixel at (0, 0)
+        // Frame 2: single pixel at (3, 3)
+        // Frames 1 & 3: fully solid (would produce completely different geometry if not cropped)
+        let mut img = image::RgbaImage::new(4, 16);
+        // Frame 0 (y=0..4): 1 pixel at (0, 0)
+        img.put_pixel(0, 0, image::Rgba([255, 0, 0, 255]));
+        // Frame 1 (y=4..8): solid
+        for y in 4..8 {
+            for x in 0..4 {
+                img.put_pixel(x, y, image::Rgba([0, 255, 0, 255]));
+            }
+        }
+        // Frame 2 (y=8..12): 1 pixel at (3, 3)
+        img.put_pixel(3, 11, image::Rgba([0, 0, 255, 255]));
+        // Frame 3 (y=12..16): solid
+        for y in 12..16 {
+            for x in 0..4 {
+                img.put_pixel(x, y, image::Rgba([255, 255, 0, 255]));
+            }
+        }
+
+        let mut png_bytes = Vec::new();
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(
+                &mut std::io::Cursor::new(&mut png_bytes),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+
+        // Default mcmeta (frametime: 2) -> extracts frame 0 (pixel at x=0, y_top=1.0, height=0.25)
+        let meta_default =
+            mtk_resource::AnimationMetadata::parse_mcmeta_json(r#"{"animation":{"frametime":2}}"#)
+                .unwrap();
+        let baked_f0 = bake_item_from_png_bytes(
+            &png_bytes,
+            "minecraft:item/soul_campfire",
+            Some(&meta_default),
+            &ItemMeshOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            baked_f0.elements.len(),
+            6,
+            "frame 0 has 1 pixel => 6 faces (must not include frames 1..3)"
+        );
+        let south_f0 = baked_f0
+            .elements
+            .iter()
+            .find_map(|el| el.faces.get(&Direction::South))
+            .expect("must have South face");
+        let min_y_f0 = south_f0
+            .vertices
+            .iter()
+            .map(|v| v.y)
+            .fold(f32::INFINITY, f32::min);
+        let max_y_f0 = south_f0
+            .vertices
+            .iter()
+            .map(|v| v.y)
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            (max_y_f0 - min_y_f0 - 0.25).abs() < 1e-5,
+            "single pixel in 4x4 frame must span 0.25 in Y, got {}",
+            max_y_f0 - min_y_f0
+        );
+        assert!((max_y_f0 - 1.0).abs() < 1e-5);
+
+        // Explicit frames: [2, 1, 0] -> extracts frame 2 (pixel at x=3, y_bot=0.0..0.25)
+        let meta_reordered = mtk_resource::AnimationMetadata::parse_mcmeta_json(
+            r#"{"animation":{"frametime":2,"frames":[2,1,0]}}"#,
+        )
+        .unwrap();
+        let baked_f2 = bake_item_from_png_bytes(
+            &png_bytes,
+            "minecraft:item/soul_campfire",
+            Some(&meta_reordered),
+            &ItemMeshOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(baked_f2.elements.len(), 6);
+        let south_f2 = baked_f2
+            .elements
+            .iter()
+            .find_map(|el| el.faces.get(&Direction::South))
+            .expect("must have South face");
+        let min_y_f2 = south_f2
+            .vertices
+            .iter()
+            .map(|v| v.y)
+            .fold(f32::INFINITY, f32::min);
+        let max_y_f2 = south_f2
+            .vertices
+            .iter()
+            .map(|v| v.y)
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            min_y_f2.abs() < 1e-5 && (max_y_f2 - 0.25).abs() < 1e-5,
+            "reordered frame 2 pixel must sit at bottom [0.0..0.25], got [{min_y_f2}..{max_y_f2}]"
+        );
     }
 }

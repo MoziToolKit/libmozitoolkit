@@ -399,3 +399,43 @@ fn real_vanilla_item_models_keep_display_transforms() {
         );
     }
 }
+
+#[test]
+fn spbr_animated_item_texture_bakes_single_frame_0() {
+    let Some(spbr_zip) = mtk_testkit::resource_pack_zip() else {
+        mtk_testkit::skip("no SPBR resource pack zip");
+        return;
+    };
+    let Some(vanilla_root) = mtk_testkit::real_assets_root() else {
+        mtk_testkit::skip("no vanilla real assets root");
+        return;
+    };
+
+    let mut stack = ResourcePackStack::new();
+    stack.push_pack(Box::new(DirectoryPack::new("Vanilla", &vanilla_root)));
+    stack.push_pack(Box::new(
+        mtk_resource::ZipPack::from_file("SPBR", &spbr_zip).expect("open SPBR zip"),
+    ));
+
+    let db = libmtk::prebake_all_models(&stack, None).expect("prebake vanilla + SPBR");
+    for item in ["minecraft:item/soul_campfire", "minecraft:item/campfire"] {
+        let model = db
+            .get_item(item)
+            .unwrap_or_else(|| panic!("{item} must be baked with SPBR"));
+        assert!(!model.elements.is_empty(), "{item} must have geometry");
+        for el in &model.elements {
+            for face in el.faces.values() {
+                for v in &face.vertices {
+                    // Frame 0 is 16x16, so every vertex Y coordinate must align to the 1/16 pixel
+                    // grid (never squashed to 1/128 slices from the 16x128 animation strip).
+                    let scaled_y = v.y * 16.0;
+                    assert!(
+                        (scaled_y - scaled_y.round()).abs() < 1e-4,
+                        "{item} vertex Y={} is not on 1/16 grid (scaled={scaled_y}): animated strip was not cropped to frame 0",
+                        v.y
+                    );
+                }
+            }
+        }
+    }
+}

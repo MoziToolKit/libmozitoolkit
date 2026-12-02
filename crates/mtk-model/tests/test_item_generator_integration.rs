@@ -105,14 +105,15 @@ fn test_item_generator_bulk_vanilla_items_from_resource_pack() {
         let texture_id = format!("minecraft:item/{}", file_stem);
         let png_bytes = fs::read(path).expect("read png");
 
-        let baked_greedy = match bake_item_from_png_bytes(&png_bytes, &texture_id, &options_greedy)
-        {
-            Ok(m) => m,
-            Err(e) => panic!("Failed to bake item {}: {:?}", texture_id, e),
-        };
+        let baked_greedy =
+            match bake_item_from_png_bytes(&png_bytes, &texture_id, None, &options_greedy) {
+                Ok(m) => m,
+                Err(e) => panic!("Failed to bake item {}: {:?}", texture_id, e),
+            };
 
-        let baked_unmerged = bake_item_from_png_bytes(&png_bytes, &texture_id, &options_unmerged)
-            .expect("bake unmerged");
+        let baked_unmerged =
+            bake_item_from_png_bytes(&png_bytes, &texture_id, None, &options_unmerged)
+                .expect("bake unmerged");
 
         let greedy_count = baked_greedy.elements.len();
         let unmerged_count = baked_unmerged.elements.len();
