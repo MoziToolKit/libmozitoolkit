@@ -211,3 +211,91 @@ fn test_placeholder_with_custom_model_is_meshed_when_provided() {
         "Barrier with custom model from resource pack must be meshed"
     );
 }
+
+#[test]
+fn test_scan_unknown_blocks_skips_transformed_host_and_static_entities_and_checks_layers() {
+    use mtk_core::Direction;
+    use mtk_model::{BlockEntityData, StaticEntityData, StaticEntityKind, TransformedBlockLayer};
+
+    let mut model_db = BakedModelDatabase::default();
+    model_db
+        .models
+        .insert("minecraft:stone".to_string(), BakedModel::default());
+
+    let address_map = AtlasAddressMap::default();
+
+    // 1. Storage with yuushya:showblock host + known child layer (stone) + static entity (painting)
+    let mut storage = VoxelStorage::new();
+    storage.set_block(0, 0, 0, "yuushya:showblock[facing=north]", None);
+    storage.set_block_entity(
+        0,
+        0,
+        0,
+        Some(BlockEntityData::TransformedBlocks {
+            layers: vec![TransformedBlockLayer::new(
+                "minecraft:stone".to_string(),
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0],
+                [1.0, 1.0, 1.0],
+            )],
+        }),
+    );
+    storage.add_static_entity(StaticEntityData {
+        entity_uuid: None,
+        pos: [1.5, 0.5, 0.96875],
+        block_pos: [1, 0, 0],
+        facing: Direction::North,
+        kind: StaticEntityKind::Painting {
+            variant: "minecraft:kebab".to_string(),
+        },
+    });
+
+    assert!(
+        storage
+            .scan_unknown_blocks(Some(&model_db), Some(&address_map), None)
+            .is_empty(),
+        "TransformedBlocks host block must not be flagged as unknown when its child layers are known"
+    );
+
+    let cloud = VoxelPointCloud::extract_from_storage(&storage, &MesherConfig::default());
+    assert!(
+        cloud
+            .scan_unknown_blocks(Some(&model_db), Some(&address_map), None)
+            .is_empty(),
+        "PointCloud scan must skip TransformedBlocks host and StaticEntity placeholder states"
+    );
+
+    // 2. Adding a truly unknown child layer inside TransformedBlocks must still be reported
+    storage.set_block_entity(
+        0,
+        0,
+        0,
+        Some(BlockEntityData::TransformedBlocks {
+            layers: vec![
+                TransformedBlockLayer::new(
+                    "minecraft:stone".to_string(),
+                    [0.0, 0.0, 0.0],
+                    [0.0, 0.0, 0.0],
+                    [1.0, 1.0, 1.0],
+                ),
+                TransformedBlockLayer::new(
+                    "missing_mod:mystery_plank[axis=y]".to_string(),
+                    [0.0, 0.5, 0.0],
+                    [0.0, 0.0, 0.0],
+                    [1.0, 1.0, 1.0],
+                ),
+            ],
+        }),
+    );
+
+    let expected = vec!["missing_mod:mystery_plank".to_string()];
+    assert_eq!(
+        storage.scan_unknown_blocks(Some(&model_db), Some(&address_map), None),
+        expected
+    );
+    let cloud2 = VoxelPointCloud::extract_from_storage(&storage, &MesherConfig::default());
+    assert_eq!(
+        cloud2.scan_unknown_blocks(Some(&model_db), Some(&address_map), None),
+        expected
+    );
+}

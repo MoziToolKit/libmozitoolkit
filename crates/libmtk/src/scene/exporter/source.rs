@@ -52,10 +52,18 @@ pub trait CtmAssetSource {
     fn get_ctm_rules_json(&mut self) -> Result<Option<String>, MtkError>;
 }
 
-/// Source providing procedural entity baking assets (e.g. banner base and patterns).
+/// Source providing procedural entity baking assets (e.g. banner base and patterns)
+/// and entity metadata (e.g. painting variant definitions).
 pub trait EntityAssetSource {
     /// Loads a pre-populated `BannerBaker` containing cached base cloth and pattern sprites.
     fn get_banner_baker(&mut self) -> Result<Option<BannerBaker>, MtkError>;
+
+    /// Loads raw painting variant definitions (`variant_id -> JSON`) if present in the source.
+    fn get_painting_variants(
+        &mut self,
+    ) -> Result<Option<std::collections::BTreeMap<String, serde_json::Value>>, MtkError> {
+        Ok(None)
+    }
 }
 
 /// Capabilities exposed by a `SceneAtlasSource`.
@@ -185,6 +193,12 @@ impl CtmAssetSource for crate::prebake::AssetCacheReader {
 impl EntityAssetSource for crate::prebake::AssetCacheReader {
     fn get_banner_baker(&mut self) -> Result<Option<BannerBaker>, MtkError> {
         self.load_banner_baker().map(Some)
+    }
+
+    fn get_painting_variants(
+        &mut self,
+    ) -> Result<Option<std::collections::BTreeMap<String, serde_json::Value>>, MtkError> {
+        self.contents().painting_variants()
     }
 }
 

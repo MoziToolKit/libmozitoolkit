@@ -26,6 +26,7 @@ pub struct SceneBundle {
     pub colormaps: Option<Arc<mtk_material::VanillaColormaps>>,
     pub dynamic_entity_slots: Option<HashMap<String, (u16, u16)>>,
     pub ctm_solver: Option<mtk_resource::CtmSolver>,
+    pub painting_variants: Option<HashMap<String, (u8, u8, String)>>,
 }
 
 /// High-level reader for `.mtkscene` packages.
@@ -62,6 +63,7 @@ impl ScenePackageReader {
         let colormaps = self.read_colormaps()?;
         let dynamic_entity_slots = self.read_dynamic_entity_slots()?;
         let ctm_solver = self.read_ctm_solver()?;
+        let painting_variants = self.read_painting_variants()?;
 
         Ok(SceneBundle {
             metadata,
@@ -74,6 +76,7 @@ impl ScenePackageReader {
             colormaps,
             dynamic_entity_slots,
             ctm_solver,
+            painting_variants,
         })
     }
 
@@ -244,6 +247,13 @@ impl ScenePackageReader {
         self.contents().entity_slots()
     }
 
+    /// Reads parsed painting variant dimensions `(width, height, asset_id)` from this package if present.
+    pub fn read_painting_variants(
+        &self,
+    ) -> Result<Option<HashMap<String, (u8, u8, String)>>, MtkError> {
+        self.contents().parsed_painting_variants()
+    }
+
     /// Returns the effective capabilities of this scene package.
     pub fn effective_capabilities(&self) -> crate::package::SceneCapabilities {
         let mut caps = self.metadata.capabilities;
@@ -280,6 +290,7 @@ impl ScenePackageReader {
                     || map.sprites.keys().any(|k| {
                         k.path.starts_with("skin/")
                             || k.path.starts_with("banner/")
+                            || k.path.starts_with("dynamic/")
                             || k.namespace == "skin"
                             || k.namespace == "banner"
                     });

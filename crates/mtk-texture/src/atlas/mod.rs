@@ -12,9 +12,9 @@ pub use builder::{
     AtlasBuilder, AtlasBuilderConfig, BakedAtlas, BakedAtlasChunk, SkippedAnimatedSprite,
 };
 pub use dynamic::{
-    dynamic_chunk_texture_id, parse_dynamic_chunk_texture_id, DynamicAtlasChunk,
-    DynamicAtlasManager, DynamicSlotInfo, DEFAULT_DYNAMIC_ENTITIES_CHUNK_ID, DYNAMIC_ATLAS_HEIGHT,
-    DYNAMIC_ATLAS_WIDTH, DYNAMIC_CHUNK_START,
+    dynamic_chunk_texture_id, dynamic_slot_pixel_rect, parse_dynamic_chunk_texture_id,
+    DynamicAtlasChunk, DynamicAtlasManager, DynamicSlotInfo, DEFAULT_DYNAMIC_ENTITIES_CHUNK_ID,
+    DYNAMIC_ATLAS_HEIGHT, DYNAMIC_ATLAS_WIDTH, DYNAMIC_CHUNK_START,
 };
 pub(crate) use fallback::create_fallback_sprite;
 pub use fallback::FALLBACK_TEXTURE_KEY;

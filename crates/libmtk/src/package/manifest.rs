@@ -33,6 +33,10 @@ pub const ASSET_CACHE_FORMAT_VERSION: u32 = 19;
 
 /// Payload revision of a scene interchange package.
 ///
+/// v11: bundles tree-shaken `entities/painting_variants`, crops 128×128 dynamic filled-map sprites
+///      (`0xFFE0..=0xFFEF`) into the mini-atlas via the unified dynamic slot layout, and collects
+///      `TransformedBlocks` builtin block-entity layer textures and `unculled_faces`.
+/// v10: unified `entity_palette` static entity and item display support.
 /// v9: `uniqueFrames` animated strips and MaxRects mini-atlas packing matching asset-cache v16.
 /// v8: `SparseVoxelColumns` widens `state_indices` and `biome_indices` from `u16` to `u32`
 ///     (supports >65,536 distinct blockstates such as modded debug worlds).
@@ -42,7 +46,7 @@ pub const ASSET_CACHE_FORMAT_VERSION: u32 = 19;
 /// v4: every atlas sprite is padded (replicated edges), matching asset-cache v12.
 /// v3: unified manifest; the continuous visual entity payload is gone.
 /// v2: removed the continuous visual entity payload.
-pub const SCENE_PACKAGE_FORMAT_VERSION: u32 = 10;
+pub const SCENE_PACKAGE_FORMAT_VERSION: u32 = 11;
 
 /// Capability flags a package may advertise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

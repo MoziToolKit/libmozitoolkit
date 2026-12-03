@@ -6,6 +6,7 @@ use mtk_model::{BakedElement, BakedFace, BakedModel};
 
 mod basic;
 mod e2e;
+mod entities_and_maps;
 mod mock_source;
 mod roundtrip;
 

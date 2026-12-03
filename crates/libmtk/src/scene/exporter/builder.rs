@@ -3,7 +3,7 @@
 //! Stitches cropped sprites into self-contained Scene Mini-Atlas sheets via `AtlasBuilder`,
 //! decodes PBR channels, remaps model UVs, and tree-shakes the model database.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use mtk_model::BakedModelDatabase;
 use mtk_resource::ResourceLocation;
@@ -44,6 +44,7 @@ pub struct SceneExportResult {
     pub colormaps: Vec<(String, Vec<u8>)>,
     pub biome_resolver_json: Option<String>,
     pub ctm_rules: Vec<mtk_resource::CtmRule>,
+    pub painting_variants: BTreeMap<String, serde_json::Value>,
     pub warnings: Vec<String>,
 }
 
@@ -90,6 +91,7 @@ pub fn build_scene_atlas_and_models(
     colormaps: Vec<(String, Vec<u8>)>,
     biome_resolver_json: Option<String>,
     ctm_rules: Vec<mtk_resource::CtmRule>,
+    painting_variants: BTreeMap<String, serde_json::Value>,
 ) -> Result<SceneExportResult, MtkError> {
     let sprite_count = crops.len();
 
@@ -235,6 +237,8 @@ pub fn build_scene_atlas_and_models(
             || c.key.starts_with("banner:")
             || c.key.starts_with("banner/")
             || c.key.starts_with("minecraft:banner/")
+            || c.key.starts_with("dynamic/")
+            || c.key.starts_with("minecraft:dynamic/")
     });
 
     metadata.capabilities = crate::package::SceneCapabilities {
@@ -278,6 +282,7 @@ pub fn build_scene_atlas_and_models(
         colormaps,
         biome_resolver_json,
         ctm_rules,
+        painting_variants,
         warnings,
     })
 }

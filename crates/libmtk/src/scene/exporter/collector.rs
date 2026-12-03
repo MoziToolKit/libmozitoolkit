@@ -3,9 +3,11 @@
 //! Gathers all blockstates, referenced textures, fluid textures (via `FluidType`),
 //! and block entity visuals (skulls, decorated pots, banners) needed by a scene.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use mtk_model::{BakedModelDatabase, BlockEntityData, StaticEntityData, StaticEntityKind};
+use mtk_model::{
+    BakedModelDatabase, BlockEntityData, BuiltinModelRegistry, StaticEntityData, StaticEntityKind,
+};
 use mtk_voxel::{FluidType, SparseVoxelPayload};
 
 /// Collected asset identifiers needed by the scene.
@@ -17,56 +19,44 @@ pub struct NeededSceneAssets {
     pub needed_blockstates: BTreeSet<String>,
     /// Relevant tree-shaken CTM rules for this scene.
     pub shaken_ctm_rules: Vec<mtk_resource::CtmRule>,
+    /// Relevant tree-shaken painting variant definitions referenced by paintings in this scene.
+    pub shaken_painting_variants: BTreeMap<String, serde_json::Value>,
 }
 
-/// Collects all unique blockstate strings and texture paths required to render the voxels.
+/// Collects all unique blockstate strings, textures, CTM rules, and painting variants
+/// required to render the scene.
 pub fn collect_needed_assets(
     voxels: &SparseVoxelPayload,
     source_models: &BakedModelDatabase,
     source_ctm_rules: Option<&[mtk_resource::CtmRule]>,
+    source_painting_variants: Option<&BTreeMap<String, serde_json::Value>>,
 ) -> NeededSceneAssets {
     let mut needed_textures = BTreeSet::new();
     let mut needed_blockstates = BTreeSet::new();
+    let mut shaken_painting_variants = BTreeMap::new();
 
-    // 1. Inspect blockstates and their model elements / faces
+    // 1. Inspect top-level blockstates (models, builtins, fluids, banners)
     for state in &voxels.state_palette {
-        needed_blockstates.insert(state.clone());
-        collect_model_textures(state, source_models, &mut needed_textures);
+        collect_blockstate_assets(
+            state,
+            source_models,
+            &mut needed_blockstates,
+            &mut needed_textures,
+        );
     }
 
-    // 2. Canonical fluid resolution via FluidType
-    for state in &voxels.state_palette {
-        let fluid_type = FluidType::from_name(state).or_else(|| {
-            if state.contains("waterlogged=true")
-                || state.contains("seagrass")
-                || state.contains("kelp")
-            {
-                Some(FluidType::Water)
-            } else {
-                None
-            }
-        });
-
-        if let Some(fluid) = fluid_type {
-            match fluid {
-                FluidType::Water => {
-                    needed_textures.insert("minecraft:block/water_still".to_string());
-                    needed_textures.insert("minecraft:block/water_flow".to_string());
-                }
-                FluidType::Lava => {
-                    needed_textures.insert("minecraft:block/lava_still".to_string());
-                    needed_textures.insert("minecraft:block/lava_flow".to_string());
-                }
-            }
-        }
-    }
-
-    // 3. Inspect block entity & static entity visual NBTs for models and custom texture identifiers
+    // 2. Inspect block entity & static entity visual NBTs for models, textures, and variants
     for entity_json in &voxels.entity_palette {
         if let Some(se) = StaticEntityData::from_visual_json(entity_json) {
             match &se.kind {
                 StaticEntityKind::Painting { variant } => {
-                    needed_textures.insert(StaticEntityData::painting_texture_key(variant));
+                    let resolved_asset_id = resolve_and_collect_painting_variant(
+                        variant,
+                        source_painting_variants,
+                        &mut shaken_painting_variants,
+                    );
+                    needed_textures
+                        .insert(StaticEntityData::painting_texture_key(&resolved_asset_id));
                     needed_textures.insert("minecraft:painting/back".to_string());
                 }
                 StaticEntityKind::ItemFrame {
@@ -75,7 +65,16 @@ pub fn collect_needed_assets(
                     item,
                     ..
                 } => {
-                    let has_map = item.as_ref().and_then(|i| i.map_id).is_some();
+                    let map_id = item.as_ref().and_then(|i| i.map_id);
+                    let has_map = map_id.is_some();
+                    if let Some(id) = map_id {
+                        needed_textures
+                            .insert(mtk_core::constants::atlas::dynamic_map_texture_key(id));
+                        if !invisible {
+                            // `emit_framed_map` uses birch planks for the watertight backing/rim.
+                            needed_textures.insert("minecraft:block/birch_planks".to_string());
+                        }
+                    }
                     if !invisible {
                         let frame_state = match (*glowing, has_map) {
                             (false, false) => "minecraft:item_frame[map=false]",
@@ -111,22 +110,18 @@ pub fn collect_needed_assets(
                 }
             } else if let BlockEntityData::TransformedBlocks { layers } = &be {
                 for layer in layers {
-                    needed_blockstates.insert(layer.block_state.clone());
-                    collect_model_textures(&layer.block_state, source_models, &mut needed_textures);
+                    collect_blockstate_assets(
+                        &layer.block_state,
+                        source_models,
+                        &mut needed_blockstates,
+                        &mut needed_textures,
+                    );
                 }
             }
         }
     }
 
-    // 4. Banner states without explicit entity visual JSON
-    for state in &voxels.state_palette {
-        if let Some(color) = mtk_model::banner::extract_banner_color_from_state(state) {
-            needed_textures.insert("minecraft:entity/banner/banner_base".to_string());
-            needed_textures.insert(mtk_model::banner::banner_texture_identifier(color, &[]));
-        }
-    }
-
-    // 5. CTM Tree-shaking: collect rules matching needed blockstates or base textures
+    // 3. CTM Tree-shaking: collect rules matching needed blockstates or base textures
     let mut shaken_ctm_rules = Vec::new();
     if let Some(rules) = source_ctm_rules {
         for rule in rules {
@@ -143,6 +138,89 @@ pub fn collect_needed_assets(
         needed_textures,
         needed_blockstates,
         shaken_ctm_rules,
+        shaken_painting_variants,
+    }
+}
+
+/// Resolves a painting variant against `source_painting_variants`, tree-shaking the matching
+/// entry into `shaken` and returning the `asset_id` used to locate the painting texture.
+fn resolve_and_collect_painting_variant(
+    variant: &str,
+    source_painting_variants: Option<&BTreeMap<String, serde_json::Value>>,
+    shaken: &mut BTreeMap<String, serde_json::Value>,
+) -> String {
+    let Some(map) = source_painting_variants else {
+        return variant.to_string();
+    };
+    let canonical = if variant.contains(':') {
+        variant.to_string()
+    } else {
+        format!("minecraft:{variant}")
+    };
+    let stripped = canonical.strip_prefix("minecraft:").unwrap_or(&canonical);
+
+    let found = map
+        .get_key_value(&canonical)
+        .or_else(|| map.get_key_value(variant))
+        .or_else(|| map.get_key_value(stripped));
+
+    if let Some((k, val)) = found {
+        shaken.insert(k.clone(), val.clone());
+        return val
+            .get("asset_id")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .unwrap_or_else(|| k.clone());
+    }
+
+    variant.to_string()
+}
+
+/// Unified blockstate asset collector shared by top-level voxels and `TransformedBlocks` layers.
+///
+/// Covers `source_models`, `variant_groups`, `BuiltinModelRegistry::bake_block_entity` fallbacks,
+/// canonical fluid textures, and default banner textures.
+fn collect_blockstate_assets(
+    state: &str,
+    source_models: &BakedModelDatabase,
+    needed_blockstates: &mut BTreeSet<String>,
+    needed_textures: &mut BTreeSet<String>,
+) {
+    needed_blockstates.insert(state.to_string());
+    let has_model =
+        source_models.get(state).is_some() || source_models.get_variant_group(state).is_some();
+    if has_model {
+        collect_model_textures(state, source_models, needed_textures);
+    } else if let Some(builtin) = BuiltinModelRegistry::bake_block_entity(state, None) {
+        collect_baked_model_textures(&builtin, needed_textures);
+    }
+
+    let fluid_type = FluidType::from_name(state).or_else(|| {
+        if state.contains("waterlogged=true")
+            || state.contains("seagrass")
+            || state.contains("kelp")
+        {
+            Some(FluidType::Water)
+        } else {
+            None
+        }
+    });
+    if let Some(fluid) = fluid_type {
+        match fluid {
+            FluidType::Water => {
+                needed_textures.insert("minecraft:block/water_still".to_string());
+                needed_textures.insert("minecraft:block/water_flow".to_string());
+            }
+            FluidType::Lava => {
+                needed_textures.insert("minecraft:block/lava_still".to_string());
+                needed_textures.insert("minecraft:block/lava_flow".to_string());
+            }
+        }
+    }
+
+    if let Some(color) = mtk_model::banner::extract_banner_color_from_state(state) {
+        needed_textures.insert("minecraft:entity/banner/banner_base".to_string());
+        needed_textures.insert(mtk_model::banner::banner_texture_identifier(color, &[]));
     }
 }
 
@@ -217,6 +295,11 @@ fn collect_baked_model_textures(
         }
     }
     for face in &model.faces {
+        if !face.texture.is_empty() {
+            needed_textures.insert(face.texture.clone());
+        }
+    }
+    for face in &model.unculled_faces {
         if !face.texture.is_empty() {
             needed_textures.insert(face.texture.clone());
         }
@@ -387,7 +470,7 @@ mod tests {
             );
         }
 
-        let needed = collect_needed_assets(&voxels, &db, None);
+        let needed = collect_needed_assets(&voxels, &db, None, None);
         assert!(needed.needed_textures.contains("minecraft:painting/alban"));
         assert!(needed.needed_textures.contains("minecraft:painting/back"));
         assert!(needed

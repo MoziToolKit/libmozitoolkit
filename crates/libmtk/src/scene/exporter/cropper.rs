@@ -7,8 +7,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use mtk_resource::ResourceLocation;
 use mtk_texture::{
-    AtlasAddressMap, DecodedSprite, RgbaBuffer, DYNAMIC_ATLAS_HEIGHT, DYNAMIC_ATLAS_WIDTH,
-    DYNAMIC_CHUNK_START,
+    dynamic_slot_pixel_rect, AtlasAddressMap, DecodedSprite, RgbaBuffer, DYNAMIC_ATLAS_HEIGHT,
+    DYNAMIC_ATLAS_WIDTH, DYNAMIC_CHUNK_START,
 };
 
 use crate::MtkError;
@@ -60,6 +60,92 @@ fn crop_optional_overlay_layer(
 ) -> Option<RgbaBuffer> {
     crop_optional_layer(layer_map, chunk_id, x, y, w, h)
         .filter(|c| c.pixels.as_chunks::<4>().0.iter().any(|p| p[3] > 0))
+}
+
+fn resolve_dynamic_slot(
+    tex_key: &str,
+    is_skin: bool,
+    maybe_loc: Option<&mtk_texture::AtlasSpriteLocation>,
+    source_atlas_map: &AtlasAddressMap,
+    dynamic_entity_slots: Option<&HashMap<String, (u16, u16)>>,
+    matched_slot_key: &mut Option<String>,
+) -> Option<(u16, u16)> {
+    let stripped_ns = tex_key.strip_prefix("minecraft:").unwrap_or(tex_key);
+    let skin_stripped = tex_key
+        .strip_prefix("minecraft:skin/")
+        .or_else(|| tex_key.strip_prefix("skin/"))
+        .unwrap_or(tex_key);
+    let skin_base = skin_stripped
+        .strip_prefix("uuid_")
+        .or_else(|| skin_stripped.strip_prefix("player_"))
+        .unwrap_or(skin_stripped);
+
+    let loc_opt = maybe_loc.or_else(|| {
+        if is_skin {
+            source_atlas_map
+                .lookup_str(&format!("minecraft:skin/{skin_base}"))
+                .or_else(|| source_atlas_map.lookup_str(&format!("skin/{skin_base}")))
+                .or_else(|| source_atlas_map.lookup_str(skin_base))
+        } else {
+            source_atlas_map.lookup_str(stripped_ns)
+        }
+    });
+
+    loc_opt
+        .and_then(|loc| {
+            if loc.chunk_id >= mtk_core::constants::atlas::DEFAULT_DYNAMIC_MAPS_CHUNK_ID {
+                if let Some(s) = loc.slot_index {
+                    Some((loc.chunk_id, s))
+                } else {
+                    let slot_size = loc.pixel_rect[2].max(1);
+                    let per_row = (DYNAMIC_ATLAS_WIDTH / slot_size).max(1);
+                    let col = loc.pixel_rect[0] / slot_size;
+                    let row = loc.pixel_rect[1] / slot_size;
+                    Some((loc.chunk_id, (row * per_row + col) as u16))
+                }
+            } else {
+                None
+            }
+        })
+        .or_else(|| {
+            dynamic_entity_slots.and_then(|slots| {
+                let mut found = slots
+                    .get_key_value(tex_key)
+                    .or_else(|| slots.get_key_value(stripped_ns))
+                    .or_else(|| slots.get_key_value(&format!("minecraft:{stripped_ns}")));
+                if found.is_none() && is_skin {
+                    found = slots
+                        .get_key_value(skin_stripped)
+                        .or_else(|| slots.get_key_value(skin_base))
+                        .or_else(|| slots.get_key_value(&format!("minecraft:skin/{skin_stripped}")))
+                        .or_else(|| slots.get_key_value(&format!("minecraft:skin/{skin_base}")))
+                        .or_else(|| {
+                            slots.iter().find(|(k, _)| {
+                                k.eq_ignore_ascii_case(tex_key)
+                                    || k.eq_ignore_ascii_case(skin_stripped)
+                                    || k.eq_ignore_ascii_case(skin_base)
+                            })
+                        });
+                }
+                found.map(|(k, v)| {
+                    *matched_slot_key = Some(k.clone());
+                    *v
+                })
+            })
+        })
+        .or_else(|| {
+            if is_skin {
+                skin_stripped
+                    .strip_prefix("slot_")
+                    .and_then(|s| s.parse::<u16>().ok())
+                    .map(|slot_idx| {
+                        let chunk_offset = slot_idx / 256;
+                        (DYNAMIC_CHUNK_START + chunk_offset, slot_idx % 256)
+                    })
+            } else {
+                None
+            }
+        })
 }
 
 /// Crops referenced sprites from atlas source, dynamic entity buffers, or banner synthesis.
@@ -179,141 +265,103 @@ pub fn crop_needed_sprites(
             }
         }
 
-        // 2. Player Skin Dynamic Crop
+        // 2. Generic Runtime Dynamic Atlas Crop (64×64 entities in 0xFFF0..=0xFFFF,
+        //    128×128 filled maps in 0xFFE0..=0xFFEF, or any future dynamic slot layout).
         let is_skin = tex_key.starts_with("minecraft:skin/") || tex_key.starts_with("skin/");
-        if is_skin {
-            if let Some(dyn_map) = dynamic_entity_atlases {
-                let stripped = tex_key
-                    .strip_prefix("minecraft:skin/")
-                    .or_else(|| tex_key.strip_prefix("skin/"))
-                    .unwrap_or(tex_key);
+        let is_dynamic_map =
+            tex_key.starts_with("minecraft:dynamic/map_") || tex_key.starts_with("dynamic/map_");
 
-                let base_name = stripped
-                    .strip_prefix("uuid_")
-                    .or_else(|| stripped.strip_prefix("player_"))
-                    .unwrap_or(stripped);
+        let mut matched_slot_key: Option<String> = None;
+        let resolved_slot = resolve_dynamic_slot(
+            tex_key,
+            is_skin,
+            maybe_loc,
+            source_atlas_map,
+            dynamic_entity_slots,
+            &mut matched_slot_key,
+        );
 
-                let loc_opt = maybe_loc.or_else(|| {
-                    source_atlas_map
-                        .lookup_str(&format!("minecraft:skin/{base_name}"))
-                        .or_else(|| source_atlas_map.lookup_str(&format!("skin/{base_name}")))
-                        .or_else(|| source_atlas_map.lookup_str(base_name))
-                });
-
-                let mut matched_slot_key: Option<String> = None;
-                let resolved_slot: Option<(u16, u16)> = loc_opt
-                    .and_then(|loc| {
-                        if loc.chunk_id >= DYNAMIC_CHUNK_START {
-                            if let Some(s) = loc.slot_index {
-                                Some((loc.chunk_id, s))
-                            } else {
-                                let col = loc.pixel_rect[0] / 64;
-                                let row = loc.pixel_rect[1] / 64;
-                                Some((loc.chunk_id, (row * 16 + col) as u16))
-                            }
-                        } else {
-                            None
-                        }
-                    })
-                    .or_else(|| {
-                        dynamic_entity_slots.and_then(|slots| {
-                            let match_found = slots
-                                .get_key_value(tex_key)
-                                .or_else(|| slots.get_key_value(stripped))
-                                .or_else(|| slots.get_key_value(base_name))
-                                .or_else(|| {
-                                    slots.get_key_value(&format!("minecraft:skin/{stripped}"))
-                                })
-                                .or_else(|| {
-                                    slots.get_key_value(&format!("minecraft:skin/{base_name}"))
-                                })
-                                .or_else(|| {
-                                    slots.iter().find(|(k, _)| {
-                                        k.eq_ignore_ascii_case(tex_key)
-                                            || k.eq_ignore_ascii_case(stripped)
-                                            || k.eq_ignore_ascii_case(base_name)
-                                    })
-                                });
-                            if let Some((k, v)) = match_found {
-                                matched_slot_key = Some(k.clone());
-                                Some(*v)
-                            } else {
-                                None
-                            }
-                        })
-                    })
-                    .or_else(|| {
-                        stripped
-                            .strip_prefix("slot_")
-                            .and_then(|s| s.parse::<u16>().ok())
-                            .map(|slot_idx| {
-                                let chunk_offset = slot_idx / 256;
-                                (DYNAMIC_CHUNK_START + chunk_offset, slot_idx % 256)
-                            })
-                    });
-
-                if let Some((target_chunk_id, in_chunk_slot)) = resolved_slot {
-                    if let Some(slot_name) = matched_slot_key {
-                        if !aliases.contains(&slot_name) {
-                            aliases.push(slot_name);
-                        }
-                    }
-                    let col = (in_chunk_slot as u32) % 16;
-                    let row = (in_chunk_slot as u32) / 16;
-                    let px = col * 64;
-                    let py = row * 64;
-
-                    if let Some(target_bytes) = dyn_map.get(&target_chunk_id) {
-                        if target_bytes.len()
-                            >= (DYNAMIC_ATLAS_WIDTH * DYNAMIC_ATLAS_HEIGHT * 4) as usize
-                            && px + 64 <= DYNAMIC_ATLAS_WIDTH
-                            && py + 64 <= DYNAMIC_ATLAS_HEIGHT
-                        {
-                            let full = RgbaBuffer {
-                                width: DYNAMIC_ATLAS_WIDTH,
-                                height: DYNAMIC_ATLAS_HEIGHT,
-                                pixels: target_bytes.clone(),
-                            };
-                            let albedo = full.crop(px, py, 64, 64);
-                            crops.push(CroppedSprite {
-                                key: tex_key.clone(),
-                                aliases: aliases.clone(),
-                                sprite: DecodedSprite::simple(sprite_id.clone(), albedo, 64, 64),
-                                is_dynamic: true,
-                            });
-                            continue;
-                        } else {
-                            return Err(MtkError::Resource(
-                                mtk_resource::ResourceError::NotFound(format!(
-                                    "Dynamic entity atlas buffer for chunk {} is invalid or too small for slot {} (texture '{}')",
-                                    target_chunk_id, in_chunk_slot, tex_key
-                                )),
-                            ));
-                        }
-                    } else {
-                        return Err(MtkError::Resource(
-                            mtk_resource::ResourceError::NotFound(format!(
-                                "Dynamic entity chunk {} not found in dynamic entity atlases for texture '{}'",
-                                target_chunk_id, tex_key
-                            )),
-                        ));
-                    }
-                } else {
+        if let Some((target_chunk_id, in_chunk_slot)) = resolved_slot {
+            let Some(dyn_map) = dynamic_entity_atlases else {
+                if is_skin {
                     return Err(MtkError::Resource(
                         mtk_resource::ResourceError::NotFound(format!(
-                            "Unresolved slot for dynamic entity texture '{}': not found in atlas address map or dynamic entity slots",
+                            "Dynamic entity texture '{}' requires dynamic entity atlases, but none were provided",
                             tex_key
                         )),
                     ));
                 }
+                continue;
+            };
+
+            if let Some(slot_name) = matched_slot_key {
+                if !aliases.contains(&slot_name) {
+                    aliases.push(slot_name);
+                }
+            }
+
+            let Some([px, py, sw, sh]) = dynamic_slot_pixel_rect(target_chunk_id, in_chunk_slot)
+            else {
+                return Err(MtkError::Resource(mtk_resource::ResourceError::NotFound(
+                    format!(
+                        "Dynamic slot {} is out of bounds for chunk {} (texture '{}')",
+                        in_chunk_slot, target_chunk_id, tex_key
+                    ),
+                )));
+            };
+
+            if let Some(target_bytes) = dyn_map.get(&target_chunk_id) {
+                if target_bytes.len() >= (DYNAMIC_ATLAS_WIDTH * DYNAMIC_ATLAS_HEIGHT * 4) as usize
+                    && px + sw <= DYNAMIC_ATLAS_WIDTH
+                    && py + sh <= DYNAMIC_ATLAS_HEIGHT
+                {
+                    let full = RgbaBuffer {
+                        width: DYNAMIC_ATLAS_WIDTH,
+                        height: DYNAMIC_ATLAS_HEIGHT,
+                        pixels: target_bytes.clone(),
+                    };
+                    let albedo = full.crop(px, py, sw, sh);
+                    crops.push(CroppedSprite {
+                        key: tex_key.clone(),
+                        aliases: aliases.clone(),
+                        sprite: DecodedSprite::simple(sprite_id.clone(), albedo, sw, sh),
+                        is_dynamic: true,
+                    });
+                    continue;
+                } else {
+                    return Err(MtkError::Resource(
+                        mtk_resource::ResourceError::NotFound(format!(
+                            "Dynamic atlas buffer for chunk {} is invalid or too small for slot {} (texture '{}')",
+                            target_chunk_id, in_chunk_slot, tex_key
+                        )),
+                    ));
+                }
             } else {
-                return Err(MtkError::Resource(
-                    mtk_resource::ResourceError::NotFound(format!(
+                return Err(MtkError::Resource(mtk_resource::ResourceError::NotFound(
+                    format!(
+                        "Dynamic chunk {} not found in dynamic entity atlases for texture '{}'",
+                        target_chunk_id, tex_key
+                    ),
+                )));
+            }
+        } else if is_skin {
+            return Err(MtkError::Resource(mtk_resource::ResourceError::NotFound(
+                if dynamic_entity_atlases.is_none() {
+                    format!(
                         "Dynamic entity texture '{}' requires dynamic entity atlases, but none were provided",
                         tex_key
-                    )),
-                ));
-            }
+                    )
+                } else {
+                    format!(
+                        "Unresolved slot for dynamic entity texture '{}': not found in atlas address map or dynamic entity slots",
+                        tex_key
+                    )
+                },
+            )));
+        } else if is_dynamic_map {
+            // Map texture not loaded (e.g. missing `data/map_<id>.dat`): skip gracefully so
+            // the mesher falls back to the vanilla `filled_map` 2D item icon.
+            continue;
         }
 
         // Case C: Standard static or animated sprite from source atlas

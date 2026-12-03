@@ -548,17 +548,47 @@ impl VoxelStorage {
     }
 
     /// Scans all chunk section palettes for unknown blockstates lacking both models and textures.
+    ///
+    /// Cells carrying `BlockEntityData::TransformedBlocks` (whose host cube is suppressed by
+    /// `SectionMesher`) skip their host blockstate and instead scan each child `layer.block_state`.
     pub fn scan_unknown_blocks(
         &self,
         model_db: Option<&mtk_model::BakedModelDatabase>,
         atlas: Option<&mtk_texture::AtlasAddressMap>,
         custom_aliases: Option<&std::collections::HashMap<String, Vec<String>>>,
     ) -> Vec<String> {
-        let unique_states: std::collections::HashSet<&str> = self
-            .sections
-            .values()
-            .flat_map(|sec| sec.palette.iter().map(|s| s.as_str()))
-            .collect();
+        let mut unique_states: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        for sec in self.sections.values() {
+            let has_transformed = sec
+                .block_entities
+                .values()
+                .any(|be| matches!(be, mtk_model::BlockEntityData::TransformedBlocks { .. }));
+            if !has_transformed {
+                unique_states.extend(sec.palette.iter().map(String::as_str));
+                continue;
+            }
+            for be in sec.block_entities.values() {
+                if let mtk_model::BlockEntityData::TransformedBlocks { layers } = be {
+                    for layer in layers {
+                        unique_states.insert(layer.block_state.as_str());
+                    }
+                }
+            }
+            for (idx, &pal_idx) in sec.voxels.iter().enumerate() {
+                if pal_idx == 0 {
+                    continue;
+                }
+                if matches!(
+                    sec.block_entities.get(&(idx as u16)),
+                    Some(mtk_model::BlockEntityData::TransformedBlocks { .. })
+                ) {
+                    continue;
+                }
+                if let Some(state) = sec.palette.get(pal_idx as usize) {
+                    unique_states.insert(state.as_str());
+                }
+            }
+        }
         crate::storage::scan_unknown_blockstates(unique_states, model_db, atlas, custom_aliases)
     }
 }

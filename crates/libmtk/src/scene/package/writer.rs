@@ -1,6 +1,6 @@
 //! Writer for `.mtkscene` scene interchange packages.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use mtk_model::BakedModelDatabase;
@@ -23,6 +23,7 @@ pub(crate) struct SceneWriteRequest<'a> {
     pub(crate) biome_resolver_json: Option<&'a str>,
     pub(crate) ctm_rules: Option<&'a [mtk_resource::CtmRule]>,
     pub(crate) dynamic_entity_slots: Option<&'a HashMap<String, (u16, u16)>>,
+    pub(crate) painting_variants: Option<&'a BTreeMap<String, serde_json::Value>>,
 }
 
 impl<'a> SceneWriteRequest<'a> {
@@ -42,6 +43,7 @@ impl<'a> SceneWriteRequest<'a> {
             biome_resolver_json: None,
             ctm_rules: None,
             dynamic_entity_slots: None,
+            painting_variants: None,
         }
     }
 }
@@ -155,6 +157,18 @@ pub(crate) fn write_scene_package(
                 *b"ENTT",
                 "entity/slots",
                 &active_slots,
+                &ChunkWriteOptions::zstd_fast(),
+            )?;
+        }
+    }
+
+    // 10. Tree-Shaken Painting Variants (optional)
+    if let Some(variants) = req.painting_variants {
+        if !variants.is_empty() {
+            writer.add_json_chunk(
+                *b"ENTT",
+                crate::chunks::PAINTING_VARIANTS,
+                variants,
                 &ChunkWriteOptions::zstd_fast(),
             )?;
         }

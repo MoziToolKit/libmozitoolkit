@@ -180,14 +180,74 @@ impl VoxelPointCloud {
     }
 
     /// Scans the point cloud's block palette for unknown blockstates lacking both models and textures.
+    ///
+    /// Static entity points (`StaticEntityData`) skip their placeholder state IDs, and
+    /// `BlockEntityData::TransformedBlocks` points skip their suppressed host state and instead
+    /// scan each child `layer.block_state`.
     pub fn scan_unknown_blocks(
         &self,
         model_db: Option<&mtk_model::BakedModelDatabase>,
         atlas: Option<&mtk_texture::AtlasAddressMap>,
         custom_aliases: Option<&std::collections::HashMap<String, Vec<String>>>,
     ) -> Vec<String> {
-        let unique_states: std::collections::HashSet<&str> =
-            self.state_palette.iter().map(|s| s.as_str()).collect();
+        if self.entity_palette.is_empty() || self.entity_indices.len() != self.state_indices.len() {
+            let unique_states: std::collections::HashSet<&str> =
+                self.state_palette.iter().map(String::as_str).collect();
+            return crate::storage::scan_unknown_blockstates(
+                unique_states,
+                model_db,
+                atlas,
+                custom_aliases,
+            );
+        }
+
+        let mut skip_host_for_entity = vec![false; self.entity_palette.len()];
+        let mut child_states: Vec<String> = Vec::new();
+        let mut any_special = false;
+
+        for (idx, json) in self.entity_palette.iter().enumerate() {
+            if mtk_model::StaticEntityData::from_visual_json(json).is_some() {
+                skip_host_for_entity[idx] = true;
+                any_special = true;
+            } else if let Some(mtk_model::BlockEntityData::TransformedBlocks { layers }) =
+                mtk_model::BlockEntityData::from_visual_json(json)
+            {
+                skip_host_for_entity[idx] = true;
+                any_special = true;
+                for layer in layers {
+                    child_states.push(layer.block_state);
+                }
+            }
+        }
+
+        if !any_special {
+            let unique_states: std::collections::HashSet<&str> =
+                self.state_palette.iter().map(String::as_str).collect();
+            return crate::storage::scan_unknown_blockstates(
+                unique_states,
+                model_db,
+                atlas,
+                custom_aliases,
+            );
+        }
+
+        let mut unique_states: std::collections::HashSet<&str> =
+            child_states.iter().map(String::as_str).collect();
+        for (&s_idx, &e_idx) in self.state_indices.iter().zip(self.entity_indices.iter()) {
+            if e_idx >= 0
+                && skip_host_for_entity
+                    .get(e_idx as usize)
+                    .copied()
+                    .unwrap_or(false)
+            {
+                continue;
+            }
+            if s_idx >= 0 {
+                if let Some(state) = self.state_palette.get(s_idx as usize) {
+                    unique_states.insert(state.as_str());
+                }
+            }
+        }
         crate::storage::scan_unknown_blockstates(unique_states, model_db, atlas, custom_aliases)
     }
 

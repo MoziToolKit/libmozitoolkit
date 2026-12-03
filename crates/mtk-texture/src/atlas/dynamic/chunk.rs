@@ -39,6 +39,39 @@ pub fn parse_dynamic_chunk_texture_id(chunk_id: &str) -> Option<u16> {
     (cid >= DEFAULT_DYNAMIC_MAPS_CHUNK_ID).then_some(cid)
 }
 
+/// Returns the square slot dimension in pixels for a dynamic chunk ID (`128` for
+/// `0xFFE0..=0xFFEF` filled maps, `64` for `0xFFF0..=0xFFFF` entities), or `None` for
+/// non-dynamic chunks.
+#[inline]
+const fn dynamic_chunk_slot_size(chunk_id: u16) -> Option<u32> {
+    if chunk_id >= DEFAULT_DYNAMIC_MAPS_CHUNK_ID && chunk_id <= DYNAMIC_MAPS_CHUNK_END {
+        Some(128)
+    } else if chunk_id >= DEFAULT_DYNAMIC_ENTITIES_CHUNK_ID {
+        Some(DYNAMIC_SLOT_SIZE)
+    } else {
+        None
+    }
+}
+
+/// Computes the pixel rectangle `[x, y, w, h]` for `(chunk_id, slot_index)` inside a
+/// `DYNAMIC_ATLAS_WIDTH × DYNAMIC_ATLAS_HEIGHT` dynamic atlas buffer, returning `None` if
+/// `chunk_id` is not a dynamic chunk or `slot_index` is out of bounds for that chunk's grid.
+#[inline]
+pub const fn dynamic_slot_pixel_rect(chunk_id: u16, slot_index: u16) -> Option<[u32; 4]> {
+    let Some(slot_size) = dynamic_chunk_slot_size(chunk_id) else {
+        return None;
+    };
+    let per_row = DYNAMIC_ATLAS_WIDTH / slot_size;
+    let per_col = DYNAMIC_ATLAS_HEIGHT / slot_size;
+    let idx = slot_index as u32;
+    if idx >= per_row * per_col {
+        return None;
+    }
+    let col = idx % per_row;
+    let row = idx / per_row;
+    Some([col * slot_size, row * slot_size, slot_size, slot_size])
+}
+
 /// Information about an allocated slot inside a dynamic atlas chunk.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DynamicSlotInfo {

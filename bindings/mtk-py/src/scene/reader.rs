@@ -90,7 +90,7 @@ impl PyScenePackageReader {
                 skipped_animations: Vec::new(),
             },
             banner_baker: None,
-            painting_variants: None,
+            painting_variants: bundle.painting_variants.map(std::sync::Arc::new),
         });
         dict.set_item("atlas", atlas_val)?;
 

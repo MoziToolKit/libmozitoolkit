@@ -77,11 +77,13 @@ pub(crate) fn build_scene_interchange<S: SceneAtlasSource>(
         CtmMode::Explicit(rules) => Some(rules.to_vec()),
     };
 
-    // 2. Collect all unique texture and blockstate identifiers (plus tree-shaken CTM sub-tiles)
+    // 2. Collect all unique texture, blockstate, CTM, and painting-variant identifiers
+    let source_painting_variants = req.atlas_source.get_painting_variants()?;
     let assets = collector::collect_needed_assets(
         req.voxels,
         req.source_models,
         effective_ctm_rules.as_deref(),
+        source_painting_variants.as_ref(),
     );
 
     // 3. Crop referenced sprites into DecodedSprite instances
@@ -147,6 +149,7 @@ pub(crate) fn build_scene_interchange<S: SceneAtlasSource>(
         colormaps,
         biome_resolver_json,
         assets.shaken_ctm_rules,
+        assets.shaken_painting_variants,
     )?;
 
     Ok(result)
@@ -198,6 +201,11 @@ pub fn export_scene_package<S: SceneAtlasSource>(
     };
     write_req.dynamic_entity_slots = if has_retained_slots {
         filtered_dynamic_entity_slots.as_ref()
+    } else {
+        None
+    };
+    write_req.painting_variants = if !result.painting_variants.is_empty() {
+        Some(&result.painting_variants)
     } else {
         None
     };
