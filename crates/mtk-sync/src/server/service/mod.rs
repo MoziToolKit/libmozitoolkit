@@ -4,6 +4,7 @@
 //! Host-agnostic and embeddable into Java (via JNI), Python (via PyO3), or headless CLI/tests.
 
 pub mod config;
+mod publish;
 pub mod server;
 pub(crate) mod state;
 pub(crate) mod worker;

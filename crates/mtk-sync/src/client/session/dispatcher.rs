@@ -453,7 +453,7 @@ pub(crate) fn handle_packet(
             );
         }
         packet @ Packet::DeltaStaticEntities { .. } => {
-            super::handlers_delta::handle_delta_static_entities(
+            super::handlers_entities::handle_delta_static_entities(
                 packet,
                 bytes_len,
                 state,
@@ -463,7 +463,7 @@ pub(crate) fn handle_packet(
             );
         }
         Packet::MapData { epoch, maps } => {
-            super::handlers_delta::handle_map_data(epoch, maps, state, world, event_sender);
+            super::handlers_entities::handle_map_data(epoch, maps, state, world, event_sender);
         }
         Packet::Cancel { reason, .. } => {
             super::handlers_control::handle_cancel(reason, state, event_sender);

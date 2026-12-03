@@ -23,6 +23,7 @@ mod dispatcher;
 mod handlers_baseline;
 mod handlers_control;
 mod handlers_delta;
+mod handlers_entities;
 mod hello;
 mod staging;
 mod state;
