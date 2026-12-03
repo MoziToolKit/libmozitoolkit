@@ -109,6 +109,11 @@ pub fn collect_needed_assets(
                         &mut needed_textures,
                     );
                 }
+            } else if let BlockEntityData::TransformedBlocks { layers } = &be {
+                for layer in layers {
+                    needed_blockstates.insert(layer.block_state.clone());
+                    collect_model_textures(&layer.block_state, source_models, &mut needed_textures);
+                }
             }
         }
     }

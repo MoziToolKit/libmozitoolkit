@@ -9,6 +9,7 @@
 mod item_frame;
 mod painting;
 mod shelf;
+mod transformed_blocks;
 
 use std::borrow::Cow;
 
@@ -29,6 +30,7 @@ use crate::storage::PaddedVoxelArray;
 use crate::types::MesherConfig;
 
 pub(crate) use shelf::emit_section_shelf_items;
+pub(crate) use transformed_blocks::emit_section_transformed_blocks;
 
 /// Emits all static entities anchored inside `padded` into `mesh` and `collector`.
 pub(crate) fn emit_section_static_entities<'a, F>(
@@ -152,7 +154,7 @@ fn extract_item_selector<'a>(
 
 /// Returns `true` when `m_data` contains at least one concrete face to emit.
 #[inline]
-fn has_meshing_faces(m_data: &PaletteMeshingData) -> bool {
+pub(super) fn has_meshing_faces(m_data: &PaletteMeshingData) -> bool {
     match m_data {
         PaletteMeshingData::Model {
             culled_faces,

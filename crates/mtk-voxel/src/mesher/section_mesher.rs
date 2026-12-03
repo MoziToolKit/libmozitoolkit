@@ -221,6 +221,7 @@ impl SectionMesher {
                                     ref unculled_faces,
                                     ref obj_faces,
                                 } => (culled_faces, unculled_faces, obj_faces),
+                                PaletteMeshingData::Empty => continue,
                                 _ => unreachable!(),
                             }
                         } else {
@@ -631,16 +632,25 @@ impl SectionMesher {
             );
         }
 
-        if !padded.block_entities.is_empty()
-            && super::static_entity::emit_section_shelf_items(
+        if !padded.block_entities.is_empty() {
+            if super::static_entity::emit_section_shelf_items(
                 &mut mesh,
                 &mut collector,
                 padded,
                 &mut get_model_source,
                 config,
-            )
-        {
-            has_non_grid_geometry = true;
+            ) {
+                has_non_grid_geometry = true;
+            }
+            if super::static_entity::emit_section_transformed_blocks(
+                &mut mesh,
+                &mut collector,
+                padded,
+                &mut get_model_source,
+                config,
+            ) {
+                has_non_grid_geometry = true;
+            }
         }
 
         collector.attach_to_mesh(&mut mesh);
@@ -671,6 +681,13 @@ fn pre_resolve_block_entities(
         // Shelf host blocks use their normal resource-pack blockstate model; their displayed
         // items are emitted additively by `emit_section_shelf_items`.
         if matches!(be, mtk_model::BlockEntityData::Shelf { .. }) {
+            continue;
+        }
+        // TransformedBlocks containers (e.g. `yuushya:showblock`) are pure spatial hosts whose
+        // geometry is completely defined by their transformed child layers; suppress host-cube
+        // fallback so missing host-pack assets never draw an unwanted cube over the layers.
+        if matches!(be, mtk_model::BlockEntityData::TransformedBlocks { .. }) {
+            entity_meshing_entries.insert(local_idx, Arc::new(PaletteMeshingData::Empty));
             continue;
         }
         let lx = (local_idx >> 8) as usize;

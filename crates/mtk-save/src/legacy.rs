@@ -330,7 +330,7 @@ pub(crate) fn parse_pre_flattening_chunk(
         let sec_y_max = sec_y_min + SECTION_VOLUME;
         for (&pos, be_comp) in &tile_entities {
             if pos >= sec_y_min && pos < sec_y_max {
-                if let Some(mut entity_data) = decode_block_entity(be_comp, true) {
+                if let Some(mut entity_data) = decode_block_entity(be_comp, true, 0) {
                     let local_mc = pos & 4095;
                     let lx = local_mc & 15;
                     let lz = (local_mc >> 4) & 15;

@@ -412,7 +412,8 @@ impl ChunkParser {
         // Universal BlockEntity Decoding (Decorated Pots, Banners, Skulls, etc.)
         if let Some(be_list) = be_list {
             for be_comp in be_list {
-                if let Some(entity_data) = crate::block_entity::decode_block_entity(&be_comp, false)
+                if let Some(entity_data) =
+                    crate::block_entity::decode_block_entity(&be_comp, false, data_version)
                 {
                     let x = be_comp.int("x").unwrap_or(0);
                     let y = be_comp.int("y").unwrap_or(0);

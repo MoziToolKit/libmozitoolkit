@@ -6,7 +6,7 @@
 use crate::nbt::NbtCompound;
 use mtk_model::banner::BannerPatternLayer;
 use mtk_model::skull::{PlayerProfileData, SkullKind};
-use mtk_model::BlockEntityData;
+use mtk_model::{BlockEntityData, TransformedBlockLayer};
 
 /// Decodes an NBT Compound from a chunk's `block_entities` list into a typed `BlockEntityData`.
 ///
@@ -16,6 +16,7 @@ use mtk_model::BlockEntityData;
 pub(crate) fn decode_block_entity(
     comp: &NbtCompound,
     invert_legacy_banner_colors: bool,
+    data_version: i32,
 ) -> Option<BlockEntityData> {
     let id_str = comp
         .string("id")
@@ -29,8 +30,76 @@ pub(crate) fn decode_block_entity(
         "banner" => decode_banner(comp, invert_legacy_banner_colors),
         "skull" => decode_skull(comp, None),
         "shelf" => decode_shelf(comp),
+        "yuushya:showblockentity" => decode_yuushya_showblock(comp, data_version),
         _ => None,
     }
+}
+
+/// Decodes a Yuushya Modelling `yuushya:showblockentity` (`Blocks` list of `TransformData`
+/// compounds) into the host-agnostic [`BlockEntityData::TransformedBlocks`] representation.
+fn decode_yuushya_showblock(comp: &NbtCompound, data_version: i32) -> Option<BlockEntityData> {
+    let entries = comp.list("Blocks").and_then(|l| l.compounds())?;
+    let mut layers = Vec::with_capacity(entries.len());
+
+    for entry in &entries {
+        if entry.byte("isShown").unwrap_or(0) == 0 {
+            continue;
+        }
+        let Some(bs_comp) = entry.compound("BlockState") else {
+            continue;
+        };
+        let block_state = crate::chunk::format_canonical_blockstate(bs_comp, data_version);
+        if matches!(
+            block_state.as_str(),
+            "" | "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air"
+        ) {
+            continue;
+        }
+
+        let pos_px = read_vec3_f32(entry, "ShowPos", [0.0, 0.0, 0.0]);
+        let translation = [pos_px[0] / 16.0, pos_px[1] / 16.0, pos_px[2] / 16.0];
+        let rotation_zyx_deg = read_vec3_f32(entry, "ShowRotation", [0.0, 0.0, 0.0]);
+        let scale = read_vec3_f32(entry, "ShowScales", [1.0, 1.0, 1.0]);
+
+        if !translation.iter().all(|v| v.is_finite())
+            || !rotation_zyx_deg.iter().all(|v| v.is_finite())
+            || !scale.iter().all(|v| v.is_finite())
+            || scale.contains(&0.0)
+        {
+            continue;
+        }
+
+        layers.push(TransformedBlockLayer::new(
+            block_state,
+            translation,
+            rotation_zyx_deg,
+            scale,
+        ));
+    }
+
+    if layers.is_empty() {
+        return None;
+    }
+
+    Some(BlockEntityData::TransformedBlocks { layers })
+}
+
+#[inline]
+fn read_vec3_f32(comp: &NbtCompound, key: &str, default: [f32; 3]) -> [f32; 3] {
+    let Some(list) = comp.list(key) else {
+        return default;
+    };
+    if let Some(d) = list.doubles() {
+        if d.len() >= 3 {
+            return [d[0] as f32, d[1] as f32, d[2] as f32];
+        }
+    }
+    if let Some(f) = list.floats() {
+        if f.len() >= 3 {
+            return [f[0], f[1], f[2]];
+        }
+    }
+    default
 }
 
 /// Decodes a vanilla 1.21.9+ / 26.2 `minecraft:shelf` block entity (`Items` with `Slot: 0..2`

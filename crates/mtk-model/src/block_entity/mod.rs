@@ -9,11 +9,74 @@ pub use skull::{PlayerProfileData, SkullKind};
 
 use serde::{Deserialize, Serialize};
 
-use crate::static_entity::FramedItemData;
+use crate::static_entity::{FramedItemData, OrderedF32};
 
 #[inline]
 fn default_banner_base_color() -> String {
     "white".to_string()
+}
+
+#[inline]
+fn default_zero_vec3() -> [OrderedF32; 3] {
+    [OrderedF32::new(0.0); 3]
+}
+
+#[inline]
+fn default_unit_scale() -> [OrderedF32; 3] {
+    [OrderedF32::new(1.0); 3]
+}
+
+/// One affine-transformed blockstate layer inside [`BlockEntityData::TransformedBlocks`].
+///
+/// The transform follows standard Minecraft `PoseStack` composition around the block center
+/// `(0.5, 0.5, 0.5)` inside the host block's facing-rotated frame:
+/// `T(+0.5) * S(scale) * T(-0.5) * T(translation) * T(+0.5) * Rz * Ry * Rx * T(-0.5)`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TransformedBlockLayer {
+    /// Canonical blockstate string of the displayed sub-block (e.g. `"yuushya:chair[facing=north]"`).
+    pub block_state: String,
+    /// Translation in block units (e.g. pixel offset `/ 16.0`), applied in the scaled local frame.
+    #[serde(default = "default_zero_vec3")]
+    pub translation: [OrderedF32; 3],
+    /// Intrinsic Z -> Y -> X Euler rotation in degrees (`[rx, ry, rz]`) around `(0.5, 0.5, 0.5)`.
+    #[serde(default = "default_zero_vec3")]
+    pub rotation_zyx_deg: [OrderedF32; 3],
+    /// Scale `[sx, sy, sz]` around `(0.5, 0.5, 0.5)`.
+    #[serde(default = "default_unit_scale")]
+    pub scale: [OrderedF32; 3],
+}
+
+impl TransformedBlockLayer {
+    /// Constructs a transformed block layer from plain `f32` vectors.
+    #[inline]
+    pub fn new(
+        block_state: impl Into<String>,
+        translation: [f32; 3],
+        rotation_zyx_deg: [f32; 3],
+        scale: [f32; 3],
+    ) -> Self {
+        Self {
+            block_state: block_state.into(),
+            translation: translation.map(OrderedF32::new),
+            rotation_zyx_deg: rotation_zyx_deg.map(OrderedF32::new),
+            scale: scale.map(OrderedF32::new),
+        }
+    }
+
+    #[inline]
+    pub fn translation_f32(&self) -> [f32; 3] {
+        self.translation.map(OrderedF32::as_f32)
+    }
+
+    #[inline]
+    pub fn rotation_zyx_deg_f32(&self) -> [f32; 3] {
+        self.rotation_zyx_deg.map(OrderedF32::as_f32)
+    }
+
+    #[inline]
+    pub fn scale_f32(&self) -> [f32; 3] {
+        self.scale.map(OrderedF32::as_f32)
+    }
 }
 
 /// High-level typed BlockEntity representation decoupled from BlockState strings.
@@ -52,6 +115,14 @@ pub enum BlockEntityData {
         align_items_to_bottom: bool,
         /// The 3 display slots `[slot 0, slot 1, slot 2]` (`None` for empty slots).
         items: Box<[Option<FramedItemData>; 3]>,
+    },
+    /// Host-agnostic composite transformed-block container (e.g. Yuushya Modelling `showblockentity`).
+    /// Each layer renders a regular blockstate model with an affine transform in the host block's
+    /// facing-rotated local space.
+    #[serde(rename = "transformed_blocks")]
+    TransformedBlocks {
+        /// Visible transformed sub-block layers in slot order.
+        layers: Vec<TransformedBlockLayer>,
     },
     /// Generic or custom block entity with an explicit type ID and raw NBT payload.
     #[serde(rename = "generic")]
@@ -290,5 +361,23 @@ mod tests {
 
         let skull = BlockEntityData::new_skull(SkullKind::Skeleton, None, None);
         assert!(skull.texture_identifier().is_some());
+    }
+
+    #[test]
+    fn test_transformed_blocks_roundtrip() {
+        let be = BlockEntityData::TransformedBlocks {
+            layers: vec![TransformedBlockLayer::new(
+                "minecraft:oak_planks",
+                [0.25, -0.5, 0.125],
+                [15.0, 45.0, 90.0],
+                [0.5, 1.0, 0.5],
+            )],
+        };
+        let json = be.to_visual_json();
+        assert!(json.contains("\"transformed_blocks\""));
+        assert!(json.contains("\"minecraft:oak_planks\""));
+        let parsed =
+            BlockEntityData::from_visual_json(&json).expect("Must parse transformed_blocks");
+        assert_eq!(be, parsed);
     }
 }

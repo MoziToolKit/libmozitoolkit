@@ -299,4 +299,12 @@ impl<'a> NbtList<'a> {
             _ => None,
         }
     }
+
+    #[inline]
+    pub fn floats(&self) -> Option<&[f32]> {
+        match self {
+            Self::Float(v) => Some(v),
+            _ => None,
+        }
+    }
 }

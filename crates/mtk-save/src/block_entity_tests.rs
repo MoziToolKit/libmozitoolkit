@@ -29,7 +29,7 @@ fn test_decode_banner_legacy_and_components() {
         NbtTag::List(NbtList::Compound(vec![p1])),
     ));
 
-    let decoded = decode_block_entity(&banner_comp, false).expect("Must decode banner");
+    let decoded = decode_block_entity(&banner_comp, false, 3953).expect("Must decode banner");
     if let BlockEntityData::Banner {
         base_color,
         patterns,
@@ -74,7 +74,7 @@ fn test_decode_banner_pre_1_20_5_integer_colors() {
     ));
 
     let decoded =
-        decode_block_entity(&banner_comp, false).expect("Must decode integer-color banner");
+        decode_block_entity(&banner_comp, false, 3953).expect("Must decode integer-color banner");
     if let BlockEntityData::Banner { patterns, .. } = decoded {
         assert_eq!(patterns.len(), 2);
         assert_eq!(patterns[0].pattern, "cre");
@@ -128,7 +128,7 @@ fn test_decode_player_head_with_profile() {
         NbtTag::Compound(owner_comp),
     ));
 
-    let decoded = decode_block_entity(&skull_comp, false).expect("Must decode skull");
+    let decoded = decode_block_entity(&skull_comp, false, 3953).expect("Must decode skull");
     if let BlockEntityData::Skull {
         kind,
         rotation,
@@ -192,7 +192,7 @@ fn test_decode_player_head_with_modern_profile_component() {
     ));
 
     let decoded =
-        decode_block_entity(&skull_comp, false).expect("Must decode modern 1.20.5+ skull");
+        decode_block_entity(&skull_comp, false, 3953).expect("Must decode modern 1.20.5+ skull");
     if let BlockEntityData::Skull { kind, profile, .. } = decoded {
         assert_eq!(kind, SkullKind::Player);
         let prof = profile.expect("Profile must be present");
@@ -241,7 +241,7 @@ fn test_decode_pre_1_13_banner_inverted_colors_and_legacy_id() {
         NbtTag::List(NbtList::Compound(vec![p1, p2])),
     ));
 
-    let decoded = decode_block_entity(&banner_comp, true)
+    let decoded = decode_block_entity(&banner_comp, true, 0)
         .expect("Must decode pre-1.13 inverted-color banner");
     if let BlockEntityData::Banner {
         base_color,
@@ -256,5 +256,79 @@ fn test_decode_pre_1_13_banner_inverted_colors_and_legacy_id() {
         assert_eq!(patterns[1].color, "black");
     } else {
         panic!("Expected Banner variant");
+    }
+}
+
+#[test]
+fn test_decode_yuushya_showblockentity() {
+    let mut comp = NbtCompound::new();
+    comp.entries.push((
+        NbtStr::from_borrowed("id"),
+        NbtTag::String(NbtStr::from_borrowed("yuushya:showblockentity")),
+    ));
+
+    // Visible slot 0 with properties, pos (in 1/16 px), rot, and scales
+    let mut props = NbtCompound::new();
+    props.entries.push((
+        NbtStr::from_borrowed("facing"),
+        NbtTag::String(NbtStr::from_borrowed("east")),
+    ));
+    let mut bs0 = NbtCompound::new();
+    bs0.entries.push((
+        NbtStr::from_borrowed("Name"),
+        NbtTag::String(NbtStr::from_borrowed("yuushya:chair")),
+    ));
+    bs0.entries
+        .push((NbtStr::from_borrowed("Properties"), NbtTag::Compound(props)));
+
+    let mut slot0 = NbtCompound::new();
+    slot0.entries.push((
+        NbtStr::from_borrowed("ShowPos"),
+        NbtTag::List(NbtList::Double(vec![8.0, -4.0, 2.0])),
+    ));
+    slot0.entries.push((
+        NbtStr::from_borrowed("ShowRotation"),
+        NbtTag::List(NbtList::Float(vec![15.0, 45.0, 90.0])),
+    ));
+    slot0.entries.push((
+        NbtStr::from_borrowed("ShowScales"),
+        NbtTag::List(NbtList::Float(vec![0.5, 1.25, 0.5])),
+    ));
+    slot0
+        .entries
+        .push((NbtStr::from_borrowed("isShown"), NbtTag::Byte(1)));
+    slot0
+        .entries
+        .push((NbtStr::from_borrowed("BlockState"), NbtTag::Compound(bs0)));
+
+    // Hidden slot 1 (isShown = 0) must be skipped
+    let mut bs1 = NbtCompound::new();
+    bs1.entries.push((
+        NbtStr::from_borrowed("Name"),
+        NbtTag::String(NbtStr::from_borrowed("minecraft:stone")),
+    ));
+    let mut slot1 = NbtCompound::new();
+    slot1
+        .entries
+        .push((NbtStr::from_borrowed("isShown"), NbtTag::Byte(0)));
+    slot1
+        .entries
+        .push((NbtStr::from_borrowed("BlockState"), NbtTag::Compound(bs1)));
+
+    comp.entries.push((
+        NbtStr::from_borrowed("Blocks"),
+        NbtTag::List(NbtList::Compound(vec![slot0, slot1])),
+    ));
+
+    let decoded = decode_block_entity(&comp, false, 3953).expect("Must decode showblockentity");
+    match decoded {
+        BlockEntityData::TransformedBlocks { layers } => {
+            assert_eq!(layers.len(), 1);
+            assert_eq!(layers[0].block_state, "yuushya:chair[facing=east]");
+            assert_eq!(layers[0].translation_f32(), [0.5, -0.25, 0.125]);
+            assert_eq!(layers[0].rotation_zyx_deg_f32(), [15.0, 45.0, 90.0]);
+            assert_eq!(layers[0].scale_f32(), [0.5, 1.25, 0.5]);
+        }
+        other => panic!("Expected TransformedBlocks, got {other:?}"),
     }
 }
