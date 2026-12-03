@@ -122,16 +122,36 @@ impl LiveSyncServer {
             }
         }
         let epoch = self.inner.epoch.load(Ordering::Relaxed);
-        let pkt = Packet::BaselineStaticEntities {
-            epoch,
-            snapshot_uuid: [0u8; 16],
-            entities,
-        };
-        let bytes = encode_packet(&pkt)?;
-        if let Some(cid) = client_id {
-            self.send_packet_bytes(cid, bytes)?;
+        // Chunk static entities so large galleries of item frames / paintings never exceed frame limits.
+        const MAX_STATIC_ENTITIES_PER_FRAME: usize = 256;
+        if entities.is_empty() {
+            let pkt = Packet::BaselineStaticEntities {
+                epoch,
+                snapshot_uuid: [0u8; 16],
+                entities,
+            };
+            let bytes = encode_packet(&pkt)?;
+            if let Some(cid) = client_id {
+                self.send_packet_bytes(cid, bytes)?;
+            } else {
+                self.broadcast_packet_bytes(bytes);
+            }
         } else {
-            self.broadcast_packet_bytes(bytes);
+            let mut iter = entities.into_iter().peekable();
+            while iter.peek().is_some() {
+                let batch: Vec<_> = iter.by_ref().take(MAX_STATIC_ENTITIES_PER_FRAME).collect();
+                let pkt = Packet::BaselineStaticEntities {
+                    epoch,
+                    snapshot_uuid: [0u8; 16],
+                    entities: batch,
+                };
+                let bytes = encode_packet(&pkt)?;
+                if let Some(cid) = client_id {
+                    self.send_packet_bytes(cid, bytes)?;
+                } else {
+                    self.broadcast_packet_bytes(bytes);
+                }
+            }
         }
         Ok(())
     }

@@ -464,13 +464,32 @@ fn assemble_baseline_stream(
     packets.push(begin_packet);
     packets.extend(chunk_packets);
 
-    // 3. Optional BASELINE_BLOCK_ENTITIES (RFC v3.2 Sparse Block Entities)
+    // 3. Optional BASELINE_BLOCK_ENTITIES (Protocol v7 Raw NBT, chunked <= 256 KiB per frame
+    //    so large modded scenes with thousands of block entities never exceed transport frame limits)
+    const MAX_BLOCK_ENTITY_FRAME_BYTES: usize = 256 * 1024;
     if !block_entities.is_empty() {
-        packets.push(Packet::BaselineBlockEntities {
-            epoch: config.epoch,
-            snapshot_uuid: config.snapshot_uuid,
-            entities: block_entities,
-        });
+        let mut batch: Vec<(IVec3, Vec<u8>)> = Vec::new();
+        let mut batch_bytes: usize = 32; // header + epoch + uuid + count
+        for (pos, nbt) in block_entities {
+            let entry_bytes = 16 + nbt.len();
+            if !batch.is_empty() && batch_bytes + entry_bytes > MAX_BLOCK_ENTITY_FRAME_BYTES {
+                packets.push(Packet::BaselineBlockEntities {
+                    epoch: config.epoch,
+                    snapshot_uuid: config.snapshot_uuid,
+                    entities: std::mem::take(&mut batch),
+                });
+                batch_bytes = 32;
+            }
+            batch_bytes += entry_bytes;
+            batch.push((pos, nbt));
+        }
+        if !batch.is_empty() {
+            packets.push(Packet::BaselineBlockEntities {
+                epoch: config.epoch,
+                snapshot_uuid: config.snapshot_uuid,
+                entities: batch,
+            });
+        }
     }
 
     // 4. BASELINE_END must be sent after all payload chunks and entities

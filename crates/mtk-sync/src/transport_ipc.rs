@@ -18,7 +18,9 @@ use interprocess::local_socket::{
 use url::Url;
 
 /// Maximum binary packet size permitted over IPC (512 KiB, aligned with WebSocket config).
-pub(crate) const MAX_IPC_FRAME_SIZE: usize = 512 * 1024;
+/// Upper bound on a single length-prefixed IPC frame (16 MiB, aligned with WebSocket frame
+/// limits so huge modded palettes or oversized single-entity NBT payloads never abort IPC).
+pub(crate) const MAX_IPC_FRAME_SIZE: usize = 16 * 1024 * 1024;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug)]
