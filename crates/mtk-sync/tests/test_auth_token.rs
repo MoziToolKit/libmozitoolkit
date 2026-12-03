@@ -84,6 +84,7 @@ fn cached_hello_keeps_cache_and_receives_auth_token() {
         auth_token: String::new(),
         cached_dimension: "minecraft:the_nether".to_string(),
         supported_entities: Vec::new(),
+        supported_block_entities: Vec::new(),
     };
 
     let mut session = LiveSyncSession::new(Some(MesherConfig::default()), None, None);

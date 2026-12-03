@@ -206,17 +206,17 @@ impl PyLiveSyncServer {
         block_palette: Vec<String>,
         raw_biomes: Vec<u32>,
         biome_palette: Vec<String>,
-        block_entities: Option<Vec<((i32, i32, i32), String)>>,
+        block_entities: Option<Vec<((i32, i32, i32), Vec<u8>)>>,
     ) -> PyResult<u64> {
         let server = self
             .inner
             .as_ref()
             .ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("Server is stopped"))?;
 
-        let entities: Vec<(glam::IVec3, String)> = block_entities
+        let entities: Vec<(glam::IVec3, Vec<u8>)> = block_entities
             .unwrap_or_default()
             .into_iter()
-            .map(|((x, y, z), json)| (glam::IVec3::new(x, y, z), json))
+            .map(|((x, y, z), nbt)| (glam::IVec3::new(x, y, z), nbt))
             .collect();
 
         server
@@ -244,7 +244,7 @@ impl PyLiveSyncServer {
         &self,
         rel_coords: Vec<(i32, i32, i32)>,
         block_states: Vec<String>,
-        block_entities: Option<Vec<((i32, i32, i32), Option<String>)>>,
+        block_entities: Option<Vec<((i32, i32, i32), Option<Vec<u8>>)>>,
     ) -> PyResult<()> {
         let server = self
             .inner
@@ -256,10 +256,10 @@ impl PyLiveSyncServer {
             .map(|(x, y, z)| glam::IVec3::new(x, y, z))
             .collect();
 
-        let entities: Vec<(glam::IVec3, Option<String>)> = block_entities
+        let entities: Vec<(glam::IVec3, Option<Vec<u8>>)> = block_entities
             .unwrap_or_default()
             .into_iter()
-            .map(|((x, y, z), json)| (glam::IVec3::new(x, y, z), json))
+            .map(|((x, y, z), nbt)| (glam::IVec3::new(x, y, z), nbt))
             .collect();
 
         server

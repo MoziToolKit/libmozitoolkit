@@ -65,6 +65,10 @@ impl LiveSyncSession {
                 .iter()
                 .map(|s| (*s).to_string())
                 .collect(),
+            supported_block_entities: mtk_model::SUPPORTED_BLOCK_ENTITY_IDS
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
         };
         self.start_with_hello(url, auto_reconnect, max_reconnect_attempts, Some(hello))
     }

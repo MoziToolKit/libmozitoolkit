@@ -17,6 +17,7 @@ fn test_all_packets_truncated_payload_safety() {
         auth_token: "secret_token".to_string(),
         cached_dimension: "minecraft:overworld".to_string(),
         supported_entities: vec!["minecraft:painting".to_string()],
+        supported_block_entities: vec!["minecraft:banner".to_string()],
     };
 
     let welcome = Packet::Welcome {
@@ -140,17 +141,7 @@ fn test_all_packets_truncated_payload_safety() {
         message: "Checksum failed".to_string(),
     };
 
-    let entities = vec![(
-        IVec3::new(1, 2, 3),
-        mtk_model::BlockEntityData::DecoratedPot {
-            sherds: [
-                Some("minecraft:angler_pottery_sherd".to_string()),
-                None,
-                None,
-                None,
-            ],
-        },
-    )];
+    let entities = vec![(IVec3::new(1, 2, 3), vec![10, 0, 0, 0])];
     let baseline_entities = Packet::BaselineBlockEntities {
         epoch: 5,
         snapshot_uuid: [8u8; 16],
@@ -161,9 +152,7 @@ fn test_all_packets_truncated_payload_safety() {
         epoch: 5,
         seq_id: 200,
         rel_pos: IVec3::new(1, 2, 3),
-        entity: Some(mtk_model::BlockEntityData::DecoratedPot {
-            sherds: [None, None, None, None],
-        }),
+        nbt_payload: Some(vec![10, 0, 0, 0]),
     };
 
     let packets = vec![
@@ -280,6 +269,7 @@ fn test_corrupt_packet_mutations_no_panic() {
         auth_token: "secret_token".to_string(),
         cached_dimension: "minecraft:overworld".to_string(),
         supported_entities: vec!["minecraft:painting".to_string()],
+        supported_block_entities: vec!["minecraft:banner".to_string()],
     };
     let encoded = encode_packet(&hello).expect("encode packet");
 

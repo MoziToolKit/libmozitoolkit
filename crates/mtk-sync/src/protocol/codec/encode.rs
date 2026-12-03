@@ -42,6 +42,7 @@ pub fn encode_packet(packet: &Packet) -> Result<Vec<u8>, ProtocolError> {
             auth_token,
             cached_dimension,
             supported_entities,
+            supported_block_entities,
         } => {
             buf.push(Opcode::Hello as u8);
             buf.extend_from_slice(&min_version.to_le_bytes());
@@ -62,6 +63,10 @@ pub fn encode_packet(packet: &Packet) -> Result<Vec<u8>, ProtocolError> {
             write_str(&mut buf, cached_dimension)?;
             buf.extend_from_slice(&(supported_entities.len() as u16).to_le_bytes());
             for id in supported_entities {
+                write_str(&mut buf, id)?;
+            }
+            buf.extend_from_slice(&(supported_block_entities.len() as u16).to_le_bytes());
+            for id in supported_block_entities {
                 write_str(&mut buf, id)?;
             }
         }
@@ -292,13 +297,12 @@ pub fn encode_packet(packet: &Packet) -> Result<Vec<u8>, ProtocolError> {
             buf.extend_from_slice(&epoch.to_le_bytes());
             buf.extend_from_slice(snapshot_uuid);
             buf.extend_from_slice(&(entities.len() as u32).to_le_bytes());
-            for (pos, ed) in entities {
+            for (pos, nbt_bytes) in entities {
                 buf.extend_from_slice(&(pos.x as u32).to_le_bytes());
                 buf.extend_from_slice(&(pos.y as u32).to_le_bytes());
                 buf.extend_from_slice(&(pos.z as u32).to_le_bytes());
-                let ed_bytes = serde_json::to_vec(ed).unwrap_or_default();
-                buf.extend_from_slice(&(ed_bytes.len() as u32).to_le_bytes());
-                buf.extend_from_slice(&ed_bytes);
+                buf.extend_from_slice(&(nbt_bytes.len() as u32).to_le_bytes());
+                buf.extend_from_slice(nbt_bytes);
             }
         }
 
@@ -306,7 +310,7 @@ pub fn encode_packet(packet: &Packet) -> Result<Vec<u8>, ProtocolError> {
             epoch,
             seq_id,
             rel_pos,
-            entity,
+            nbt_payload,
         } => {
             buf.push(Opcode::DeltaBlockEntity as u8);
             buf.extend_from_slice(&epoch.to_le_bytes());
@@ -314,10 +318,9 @@ pub fn encode_packet(packet: &Packet) -> Result<Vec<u8>, ProtocolError> {
             buf.extend_from_slice(&(rel_pos.x as u32).to_le_bytes());
             buf.extend_from_slice(&(rel_pos.y as u32).to_le_bytes());
             buf.extend_from_slice(&(rel_pos.z as u32).to_le_bytes());
-            if let Some(ed) = entity {
-                let ed_bytes = serde_json::to_vec(ed).unwrap_or_default();
-                buf.extend_from_slice(&(ed_bytes.len() as u32).to_le_bytes());
-                buf.extend_from_slice(&ed_bytes);
+            if let Some(nbt_bytes) = nbt_payload {
+                buf.extend_from_slice(&(nbt_bytes.len() as u32).to_le_bytes());
+                buf.extend_from_slice(nbt_bytes);
             } else {
                 buf.extend_from_slice(&0u32.to_le_bytes());
             }

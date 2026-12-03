@@ -7,8 +7,7 @@ use glam::IVec3;
 use xxhash_rust::xxh64::Xxh64;
 
 use super::decode::{
-    decode_entity_payload, read_array, read_i32_le, read_slice, read_str, read_u16_le, read_u32_le,
-    read_u64_le, read_u8,
+    read_array, read_i32_le, read_slice, read_str, read_u16_le, read_u32_le, read_u64_le, read_u8,
 };
 use crate::protocol::constants::*;
 use crate::protocol::error::ProtocolError;
@@ -224,8 +223,8 @@ pub(crate) fn decode_baseline_entities(
             "BaselineBlockEntities entry payload",
         )?;
 
-        if let Some(ed) = decode_entity_payload(payload_slice)? {
-            entities.push((IVec3::new(rx, ry, rz), ed));
+        if !payload_slice.is_empty() {
+            entities.push((IVec3::new(rx, ry, rz), payload_slice.to_vec()));
         }
     }
 

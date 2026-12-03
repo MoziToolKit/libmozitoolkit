@@ -202,17 +202,23 @@ fn run_client_worker(
         match transport.read_frame() {
             PeerRead::Binary(bytes) => match decode_packet(&bytes) {
                 Ok(hello_pkt @ Packet::Hello { .. }) => {
-                    let hello_entities = match &hello_pkt {
+                    let (hello_entities, hello_block_entities) = match &hello_pkt {
                         Packet::Hello {
-                            supported_entities, ..
-                        } => supported_entities.clone(),
-                        _ => Vec::new(),
+                            supported_entities,
+                            supported_block_entities,
+                            ..
+                        } => (supported_entities.clone(), supported_block_entities.clone()),
+                        _ => (Vec::new(), Vec::new()),
                     };
                     let ctx = inner.get_handshake_context(is_ipc, is_loopback);
                     match decide_handshake(&hello_pkt, &ctx) {
                         Ok(res) => {
                             if res.decision != SyncDecision::Rejected {
-                                inner.set_client_supported_entities(client_id, hello_entities);
+                                inner.set_client_supported_entities(
+                                    client_id,
+                                    hello_entities,
+                                    hello_block_entities,
+                                );
                             }
                             let Ok(welcome_bytes) = encode_packet(&res.welcome_packet) else {
                                 transport.close();

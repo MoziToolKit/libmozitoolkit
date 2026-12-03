@@ -188,10 +188,12 @@ pub(crate) fn handle_delta_block_entity(
         return;
     }
 
-    let (rel_pos, entity) = match packet {
+    let (rel_pos, nbt_payload) = match packet {
         Packet::DeltaBlockEntity {
-            rel_pos, entity, ..
-        } => (rel_pos, entity),
+            rel_pos,
+            nbt_payload,
+            ..
+        } => (rel_pos, nbt_payload),
         _ => return,
     };
 
@@ -212,6 +214,9 @@ pub(crate) fn handle_delta_block_entity(
             return;
         }
     }
+    let entity = nbt_payload
+        .as_deref()
+        .and_then(|bytes| mtk_save::decode_block_entity_nbt(bytes, i32::MAX));
     apply_block_entity_to_world(rel_pos, &entity, state, world, true);
 }
 
@@ -302,10 +307,13 @@ pub(crate) fn apply_staged_packet(
         Packet::DeltaBlockEntity {
             seq_id,
             rel_pos,
-            entity,
+            nbt_payload,
             ..
         } => {
             state.sequence = seq_id;
+            let entity = nbt_payload
+                .as_deref()
+                .and_then(|bytes| mtk_save::decode_block_entity_nbt(bytes, i32::MAX));
             apply_block_entity_to_world(rel_pos, &entity, state, world, mark_dirty);
         }
         Packet::DeltaStaticEntities {

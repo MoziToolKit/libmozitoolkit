@@ -7,7 +7,6 @@ use glam::IVec3;
 use std::collections::HashMap;
 use xxhash_rust::xxh64::Xxh64;
 
-use mtk_model::BlockEntityData;
 use mtk_voxel::VoxelStorage;
 
 use crate::protocol::{
@@ -146,7 +145,7 @@ pub fn encode_baseline_from_storage(
     // 1. Build palettes and indices in (Y, Z, X) traversal order
     let mut block_builder = PaletteBuilder::new_block_palette();
     let mut voxel_indices: Vec<u16> = Vec::with_capacity(total_voxels as usize);
-    let mut block_entities: Vec<(IVec3, BlockEntityData)> = Vec::new();
+    let block_entities: Vec<(IVec3, Vec<u8>)> = Vec::new();
 
     for ly in 0..size.y {
         let wy = min_pos.y + ly;
@@ -163,10 +162,6 @@ pub fn encode_baseline_from_storage(
 
                 let p_idx = block_builder.get_or_insert(state_str);
                 voxel_indices.push(p_idx);
-
-                if let Some(be) = storage.get_block_entity(wx, wy, wz) {
-                    block_entities.push((IVec3::new(lx, ly, lz), be.clone()));
-                }
             }
         }
     }
@@ -224,7 +219,7 @@ pub fn encode_baseline_from_raw(
     state_to_name: &[String],
     raw_biomes: &[u32],
     biome_to_name: &[String],
-    block_entities: &[(IVec3, String)], // Relative coords + JSON string
+    block_entities: &[(IVec3, Vec<u8>)], // Relative coords + raw uncompressed NBT bytes
     config: &BaselineEncoderConfig,
 ) -> Result<BaselineStream, ProtocolError> {
     let total_voxels = validate_baseline_bounds(size)?;
@@ -282,15 +277,14 @@ pub fn encode_baseline_from_raw(
     }
     let biome_palette = biome_builder.finish(Some("minecraft:plains"));
 
-    // 3. Compute state hash using the canonical SSOT calculator
-    let mut entity_map: HashMap<IVec3, &str> = HashMap::new();
-    let mut parsed_block_entities = Vec::new();
-    for (rel_pos, json) in block_entities {
-        entity_map.insert(*rel_pos, json.as_str());
-        if let Some(data) = BlockEntityData::from_visual_json(json) {
-            parsed_block_entities.push((*rel_pos, data));
-        }
-    }
+    // 3. Compute state hash using the canonical SSOT calculator (voxels + biomes only;
+    //    Protocol v7 block entities are raw NBT decoded on the client side).
+    let empty_entities: HashMap<IVec3, &str> = HashMap::new();
+    let raw_block_entities: Vec<(IVec3, Vec<u8>)> = block_entities
+        .iter()
+        .filter(|(_, nbt)| !nbt.is_empty())
+        .cloned()
+        .collect();
 
     let state_hash = compute_sparse_state_hash_from_raw(
         min_pos,
@@ -300,7 +294,7 @@ pub fn encode_baseline_from_raw(
         state_to_name,
         raw_biomes,
         biome_to_name,
-        &entity_map,
+        &empty_entities,
     );
 
     // 4. Delegate to chunking assembly
@@ -313,7 +307,7 @@ pub fn encode_baseline_from_raw(
         voxel_indices,
         biome_palette,
         quart_biome_indices,
-        parsed_block_entities,
+        raw_block_entities,
         state_hash,
         config,
     )
@@ -328,7 +322,7 @@ fn assemble_baseline_stream(
     voxel_indices: Vec<u16>,
     biome_palette: Vec<String>,
     quart_biome_indices: Vec<u16>,
-    block_entities: Vec<(IVec3, BlockEntityData)>,
+    block_entities: Vec<(IVec3, Vec<u8>)>,
     state_hash: u64,
     config: &BaselineEncoderConfig,
 ) -> Result<BaselineStream, ProtocolError> {

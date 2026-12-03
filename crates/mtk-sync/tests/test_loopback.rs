@@ -82,8 +82,10 @@ fn test_loopback_storage_baseline_assembly() {
             }
             Packet::BaselineBlockEntities { entities, .. } => {
                 let asm = client_assembler.as_mut().expect("Assembler must exist");
-                for (rel_pos, be) in entities {
-                    asm.block_entities.insert(rel_pos, be);
+                for (rel_pos, nbt_bytes) in entities {
+                    if let Some(be) = mtk_save::decode_block_entity_nbt(&nbt_bytes, i32::MAX) {
+                        asm.block_entities.insert(rel_pos, be);
+                    }
                 }
             }
             _ => {}
@@ -221,6 +223,7 @@ fn make_test_hello(
         auth_token: token.to_string(),
         cached_dimension: "minecraft:overworld".to_string(),
         supported_entities: Vec::new(),
+        supported_block_entities: Vec::new(),
     }
 }
 

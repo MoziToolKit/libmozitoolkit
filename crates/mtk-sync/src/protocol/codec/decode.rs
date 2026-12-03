@@ -121,20 +121,6 @@ pub(crate) fn read_str<'a>(
     })
 }
 
-#[inline]
-pub(crate) fn decode_entity_payload(
-    bytes: &[u8],
-) -> Result<Option<mtk_model::BlockEntityData>, ProtocolError> {
-    if bytes.is_empty() {
-        return Ok(None);
-    }
-    serde_json::from_slice::<mtk_model::BlockEntityData>(bytes)
-        .map(Some)
-        .map_err(|e| ProtocolError::InvalidPayload {
-            detail: e.to_string(),
-        })
-}
-
 /// Decodes binary buffer into a strongly typed `Packet`.
 pub fn decode_packet(buf: &[u8]) -> Result<Packet, ProtocolError> {
     if buf.len() < HEADER_SIZE {
@@ -208,6 +194,13 @@ fn decode_hello(buf: &[u8], offset: &mut usize) -> Result<Packet, ProtocolError>
     for _ in 0..supported_count {
         supported_entities.push(read_str(buf, offset, "Hello supported_entity")?.to_string());
     }
+    let supported_be_count =
+        read_u16_le(buf, offset, "Hello supported_block_entities_count")? as usize;
+    let mut supported_block_entities = Vec::with_capacity(supported_be_count.min(256));
+    for _ in 0..supported_be_count {
+        supported_block_entities
+            .push(read_str(buf, offset, "Hello supported_block_entity")?.to_string());
+    }
 
     Ok(Packet::Hello {
         min_version,
@@ -223,6 +216,7 @@ fn decode_hello(buf: &[u8], offset: &mut usize) -> Result<Packet, ProtocolError>
         auth_token,
         cached_dimension,
         supported_entities,
+        supported_block_entities,
     })
 }
 
@@ -451,9 +445,9 @@ fn decode_delta_entity(buf: &[u8], offset: &mut usize) -> Result<Packet, Protoco
     let rz = read_i32_le(buf, offset, "DeltaBlockEntity rz")?;
     let payload_len = read_u32_le(buf, offset, "DeltaBlockEntity payload_len")? as usize;
 
-    let entity = if payload_len > 0 {
+    let nbt_payload = if payload_len > 0 {
         let payload_slice = read_slice(buf, offset, payload_len, "DeltaBlockEntity payload")?;
-        decode_entity_payload(payload_slice)?
+        Some(payload_slice.to_vec())
     } else {
         None
     };
@@ -462,7 +456,7 @@ fn decode_delta_entity(buf: &[u8], offset: &mut usize) -> Result<Packet, Protoco
         epoch,
         seq_id,
         rel_pos: IVec3::new(rx, ry, rz),
-        entity,
+        nbt_payload,
     })
 }
 

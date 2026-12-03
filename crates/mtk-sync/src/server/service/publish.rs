@@ -27,7 +27,7 @@ impl LiveSyncServer {
         block_palette: &[String],
         raw_biomes: &[u32],
         biome_palette: &[String],
-        block_entities: &[(IVec3, String)],
+        block_entities: &[(IVec3, Vec<u8>)],
     ) -> Result<u64, ProtocolError> {
         // Unique per baseline so a client assembling a newer stream drops chunks that arrive
         // late from an aborted one.
@@ -89,6 +89,12 @@ impl LiveSyncServer {
     /// connected clients in `Packet::Hello` (e.g. `["minecraft:glow_item_frame", "minecraft:item_frame", "minecraft:painting"]`).
     pub fn subscribed_entities(&self) -> Vec<String> {
         self.inner.subscribed_entities()
+    }
+
+    /// Returns the sorted, deduplicated union of block entity type IDs advertised by currently
+    /// connected clients in `Packet::Hello` (e.g. `["minecraft:banner", "yuushya:showblockentity"]`).
+    pub fn subscribed_block_entities(&self) -> Vec<String> {
+        self.inner.subscribed_block_entities()
     }
 
     /// Publishes a full baseline batch of static entities (paintings, item frames) to a specific
@@ -258,7 +264,7 @@ impl LiveSyncServer {
         &self,
         rel_coords: &[IVec3],
         block_states: &[String],
-        block_entities: &[(IVec3, Option<String>)],
+        block_entities: &[(IVec3, Option<Vec<u8>>)],
     ) -> Result<(), ProtocolError> {
         let epoch = self.inner.epoch.load(Ordering::Relaxed);
         let mut new_palette_entries: Vec<(u16, String)> = Vec::new();
@@ -320,17 +326,14 @@ impl LiveSyncServer {
             }
         }
 
-        // Broadcast block entity changes
+        // Broadcast block entity changes (raw NBT bytes or None for removal)
         for (coord, payload_opt) in block_entities {
             let seq = self.inner.sequence.fetch_add(1, Ordering::Relaxed) + 1;
-            let entity_data = payload_opt
-                .as_deref()
-                .and_then(mtk_model::BlockEntityData::from_visual_json);
             let ent_pkt = Packet::DeltaBlockEntity {
                 epoch,
                 seq_id: seq,
                 rel_pos: *coord,
-                entity: entity_data,
+                nbt_payload: payload_opt.clone(),
             };
             self.broadcast_packet(&ent_pkt)?;
         }

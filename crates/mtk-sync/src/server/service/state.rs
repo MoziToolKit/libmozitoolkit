@@ -30,6 +30,7 @@ pub(crate) struct ClientHandle {
     pub(crate) tx: Sender<ServerCommand>,
     pub(crate) is_ipc: bool,
     pub(crate) supported_entities: Vec<String>,
+    pub(crate) supported_block_entities: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -152,10 +153,16 @@ impl ServerInner {
         clients.remove(&client_id);
     }
 
-    pub(crate) fn set_client_supported_entities(&self, client_id: u64, entities: Vec<String>) {
+    pub(crate) fn set_client_supported_entities(
+        &self,
+        client_id: u64,
+        entities: Vec<String>,
+        block_entities: Vec<String>,
+    ) {
         let mut clients = lock_unpoisoned(&self.clients);
         if let Some(handle) = clients.get_mut(&client_id) {
             handle.supported_entities = entities;
+            handle.supported_block_entities = block_entities;
         }
     }
 
@@ -166,6 +173,21 @@ impl ServerInner {
         let mut set = std::collections::BTreeSet::new();
         for client in clients.values() {
             for id in &client.supported_entities {
+                if !id.is_empty() {
+                    set.insert(id.clone());
+                }
+            }
+        }
+        set.into_iter().collect()
+    }
+
+    /// Returns the sorted, deduplicated union of `supported_block_entities` advertised by all
+    /// currently connected clients during `Packet::Hello`.
+    pub(crate) fn subscribed_block_entities(&self) -> Vec<String> {
+        let clients = lock_unpoisoned(&self.clients);
+        let mut set = std::collections::BTreeSet::new();
+        for client in clients.values() {
+            for id in &client.supported_block_entities {
                 if !id.is_empty() {
                     set.insert(id.clone());
                 }

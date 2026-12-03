@@ -24,6 +24,7 @@ mod region;
 mod static_entity;
 mod upgrade;
 
+pub use block_entity::decode_block_entity_nbt;
 pub use error::SaveError;
 pub use level::LevelData;
 pub use loader::{RegionBytes, SaveLoader};

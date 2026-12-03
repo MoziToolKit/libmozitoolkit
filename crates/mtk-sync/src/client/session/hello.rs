@@ -29,6 +29,10 @@ pub(crate) fn default_hello(auth_token: &str) -> Packet {
             .iter()
             .map(|s| (*s).to_string())
             .collect(),
+        supported_block_entities: mtk_model::SUPPORTED_BLOCK_ENTITY_IDS
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect(),
     }
 }
 
@@ -65,6 +69,7 @@ pub(crate) fn reconnect_hello(initial_hello: &Packet, state: &SessionState) -> P
             flags,
             auth_token,
             supported_entities,
+            supported_block_entities,
             ..
         } = initial_hello
         {
@@ -82,6 +87,7 @@ pub(crate) fn reconnect_hello(initial_hello: &Packet, state: &SessionState) -> P
                 auth_token: auth_token.clone(),
                 cached_dimension: state.dimension.clone(),
                 supported_entities: supported_entities.clone(),
+                supported_block_entities: supported_block_entities.clone(),
             };
         }
     }

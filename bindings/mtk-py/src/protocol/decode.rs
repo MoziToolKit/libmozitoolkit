@@ -26,6 +26,7 @@ pub fn decode_packet<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, P
             auth_token,
             cached_dimension,
             supported_entities,
+            supported_block_entities,
         } => {
             dict.set_item("type", "HELLO")?;
             dict.set_item("min_version", min_version)?;
@@ -45,6 +46,7 @@ pub fn decode_packet<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, P
             dict.set_item("auth_token", auth_token)?;
             dict.set_item("cached_dimension", cached_dimension)?;
             dict.set_item("supported_entities", supported_entities)?;
+            dict.set_item("supported_block_entities", supported_block_entities)?;
         }
         Packet::Welcome {
             negotiated_version,
@@ -265,13 +267,12 @@ pub fn decode_packet<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, P
             dict.set_item("epoch", epoch)?;
             dict.set_item("snapshot_uuid", PyBytes::new(py, &snapshot_uuid))?;
             let ent_list = pyo3::types::PyList::empty(py);
-            for (pos, ed) in entities {
+            for (pos, nbt_bytes) in entities {
                 let item = PyDict::new(py);
                 item.set_item("rel_x", pos.x)?;
                 item.set_item("rel_y", pos.y)?;
                 item.set_item("rel_z", pos.z)?;
-                let json_str = serde_json::to_string(&ed).unwrap_or_default();
-                item.set_item("entity", json_str)?;
+                item.set_item("nbt_payload", PyBytes::new(py, &nbt_bytes))?;
                 ent_list.append(item)?;
             }
             dict.set_item("entities", ent_list)?;
@@ -280,7 +281,7 @@ pub fn decode_packet<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, P
             epoch,
             seq_id,
             rel_pos,
-            entity,
+            nbt_payload,
         } => {
             dict.set_item("type", "DELTA_BLOCK_ENTITY")?;
             dict.set_item("epoch", epoch)?;
@@ -288,11 +289,10 @@ pub fn decode_packet<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, P
             dict.set_item("rel_x", rel_pos.x)?;
             dict.set_item("rel_y", rel_pos.y)?;
             dict.set_item("rel_z", rel_pos.z)?;
-            if let Some(ed) = entity {
-                let json_str = serde_json::to_string(&ed).unwrap_or_default();
-                dict.set_item("entity", json_str)?;
+            if let Some(nbt_bytes) = nbt_payload {
+                dict.set_item("nbt_payload", PyBytes::new(py, &nbt_bytes))?;
             } else {
-                dict.set_item("entity", py.None())?;
+                dict.set_item("nbt_payload", py.None())?;
             }
         }
         Packet::BaselineStaticEntities {

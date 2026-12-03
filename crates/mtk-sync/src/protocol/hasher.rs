@@ -7,8 +7,9 @@ use xxhash_rust::xxh64::Xxh64;
 
 use mtk_model::normalize_canonical_blockstate;
 
-/// Canonical encoding version for sparse state hash: 0x02.
-pub const SPARSE_CANONICAL_VERSION: u8 = 0x02;
+/// Canonical encoding version for sparse state hash: 0x03 (Protocol v7: voxels + biomes only;
+/// block entities are client-decoded from native NBT streams).
+pub const SPARSE_CANONICAL_VERSION: u8 = 0x03;
 
 /// Canonical Sparse Block Entry for authoritative fingerprinting.
 pub struct SparseBlockEntry<'a> {
@@ -326,19 +327,9 @@ pub fn compute_sparse_state_hash_for_storage(
                                 hasher.update(&(biome_bytes.len() as u16).to_le_bytes());
                                 hasher.update(biome_bytes);
 
-                                let local_idx = mtk_voxel::block_index(lx, ly, lz) as u16;
-                                if let Some(entity_data) = sec.get_block_entity(local_idx) {
-                                    let json_str = entity_data.to_visual_json();
-                                    if !json_str.trim().is_empty() {
-                                        let json_bytes = json_str.as_bytes();
-                                        hasher.update(&(json_bytes.len() as u32).to_le_bytes());
-                                        hasher.update(json_bytes);
-                                    } else {
-                                        hasher.update(&0u32.to_le_bytes());
-                                    }
-                                } else {
-                                    hasher.update(&0u32.to_le_bytes());
-                                }
+                                // Protocol v7: BlockEntities are client-decoded raw NBT streams
+                                // (like StaticEntities) and do not participate in the voxel hash.
+                                hasher.update(&0u32.to_le_bytes());
                             }
                         }
                     }
@@ -435,27 +426,9 @@ pub fn compute_sparse_state_hash_for_point_cloud(
         hasher.update(&(biome_bytes.len() as u16).to_le_bytes());
         hasher.update(biome_bytes);
 
-        let entity_json = if !cloud.entity_palette.is_empty() && i < cloud.entity_indices.len() {
-            let ent_idx = cloud.entity_indices[i];
-            if ent_idx >= 0 {
-                cloud
-                    .entity_palette
-                    .get(ent_idx as usize)
-                    .map(|s| s.as_str())
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-
-        if let Some(json) = entity_json.filter(|s| !s.trim().is_empty()) {
-            let json_bytes = json.as_bytes();
-            hasher.update(&(json_bytes.len() as u32).to_le_bytes());
-            hasher.update(json_bytes);
-        } else {
-            hasher.update(&0u32.to_le_bytes());
-        }
+        // Protocol v7: BlockEntities are client-decoded raw NBT streams and do not affect
+        // the voxel+biome state hash.
+        hasher.update(&0u32.to_le_bytes());
     }
 
     hasher.digest()

@@ -68,7 +68,7 @@ def test_live_sync_server_submit_baseline_and_deltas():
     # 2. Submit deltas with dynamic palette addition
     rel_coords = [(0, 0, 0), (1, 0, 0), (2, 0, 0)]
     block_states = ["minecraft:stone", "minecraft:gold_block", "minecraft:diamond_block"]
-    block_entities = [((2, 0, 0), '{"id":"minecraft:chest"}')]
+    block_entities = [((2, 0, 0), b"\x0a\x00\x00\x00")]
 
     server.submit_deltas(
         rel_coords=rel_coords,

@@ -11,6 +11,20 @@ use serde::{Deserialize, Serialize};
 
 use crate::static_entity::{FramedItemData, OrderedF32};
 
+/// Canonical SSOT list of Minecraft BlockEntity type IDs supported by `mtk-model` / `mtk-save` /
+/// `mtk-voxel`.
+///
+/// Advertised by `mtk-sync` clients during handshake (`Packet::Hello.supported_block_entities`)
+/// so server-side mods (`yefira`) dynamically filter matching block entities and forward their
+/// native NBT bytes without hardcoding per-mod serializers.
+pub const SUPPORTED_BLOCK_ENTITY_IDS: &[&str] = &[
+    "minecraft:decorated_pot",
+    "minecraft:banner",
+    "minecraft:skull",
+    "minecraft:shelf",
+    "yuushya:showblockentity",
+];
+
 #[inline]
 fn default_banner_base_color() -> String {
     "white".to_string()

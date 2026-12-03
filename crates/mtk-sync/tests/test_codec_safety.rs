@@ -68,14 +68,19 @@ fn test_decode_corrupt_entity_payload() {
     buf.extend_from_slice(&(ry as u32).to_le_bytes());
     buf.extend_from_slice(&(rz as u32).to_le_bytes());
 
-    let corrupt_json = b"{ not valid json at all ::: ";
-    buf.extend_from_slice(&(corrupt_json.len() as u32).to_le_bytes());
-    buf.extend_from_slice(corrupt_json);
+    let corrupt_nbt = b"{ not valid nbt at all ::: ";
+    buf.extend_from_slice(&(corrupt_nbt.len() as u32).to_le_bytes());
+    buf.extend_from_slice(corrupt_nbt);
 
-    let res = decode_packet(&buf);
-    assert!(
-        matches!(res, Err(ProtocolError::InvalidPayload { .. })),
-        "expected InvalidPayload, got {:?}",
-        res
-    );
+    let pkt = decode_packet(&buf).expect("wire frame with raw bytes must decode");
+    match pkt {
+        Packet::DeltaBlockEntity { nbt_payload, .. } => {
+            let bytes = nbt_payload.expect("payload bytes must be preserved");
+            assert!(
+                mtk_save::decode_block_entity_nbt(&bytes, i32::MAX).is_none(),
+                "corrupt NBT bytes must be safely ignored by the SSOT decoder"
+            );
+        }
+        other => panic!("expected DeltaBlockEntity, got {:?}", other),
+    }
 }

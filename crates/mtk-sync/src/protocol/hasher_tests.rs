@@ -156,6 +156,6 @@ fn test_reference_sparse_state_hash() {
 
     let hash = compute_sparse_state_hash(min_pos, size, "minecraft:overworld", entries);
     assert_ne!(hash, 0);
-    // We will lock this down as reference value across Rust and Java
-    assert_eq!(hash, 7_416_261_855_900_228_840u64);
+    // Reference value for SPARSE_CANONICAL_VERSION = 0x03 (Protocol v7)
+    assert_eq!(hash, 3_395_864_543_370_661_224u64);
 }

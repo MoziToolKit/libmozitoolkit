@@ -121,9 +121,7 @@ fn block_entity_delta_advances_the_sequence() {
         epoch: EPOCH,
         seq_id: 8,
         rel_pos: IVec3::new(1, 0, 1),
-        entity: Some(mtk_model::BlockEntityData::DecoratedPot {
-            sherds: [const { None }; 4],
-        }),
+        nbt_payload: Some(vec![10, 0, 0, 0]),
     }]);
     wait_for_sequence(&mut session, 8);
     assert_eq!(

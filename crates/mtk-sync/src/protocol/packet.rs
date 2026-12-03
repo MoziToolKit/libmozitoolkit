@@ -38,6 +38,9 @@ pub enum Packet {
         cached_dimension: String,
         /// Entity type IDs the client can render (SSOT from `mtk_model::SUPPORTED_STATIC_ENTITY_IDS`).
         supported_entities: Vec<String>,
+        /// BlockEntity type IDs the client can decode from native NBT (SSOT from
+        /// `mtk_model::SUPPORTED_BLOCK_ENTITY_IDS`).
+        supported_block_entities: Vec<String>,
     },
 
     /// 0x02: Server Handshake Response (S -> C)
@@ -152,19 +155,21 @@ pub enum Packet {
         message: String,
     },
 
-    /// 0x11: Sparse BlockEntity Stream (RFC v3.2, S -> C)
+    /// 0x11: Sparse BlockEntity Raw NBT Stream (Protocol v7, S -> C)
     BaselineBlockEntities {
         epoch: u64,
         snapshot_uuid: [u8; 16],
-        entities: Vec<(IVec3, mtk_model::BlockEntityData)>,
+        /// `(rel_pos, raw_nbt_bytes)` pairs written by Minecraft's `NbtIo.write(be.saveWithId(...))`.
+        entities: Vec<(IVec3, Vec<u8>)>,
     },
 
-    /// 0x12: Sparse BlockEntity Delta Update (RFC v3.2, S -> C)
+    /// 0x12: Sparse BlockEntity Raw NBT Delta Update (Protocol v7, S -> C)
     DeltaBlockEntity {
         epoch: u64,
         seq_id: u64,
         rel_pos: IVec3,
-        entity: Option<mtk_model::BlockEntityData>,
+        /// `Some(raw_nbt_bytes)` for upsert, `None` for removal.
+        nbt_payload: Option<Vec<u8>>,
     },
 
     /// 0x13: Baseline Static Entities Stream (Protocol v5, S -> C)

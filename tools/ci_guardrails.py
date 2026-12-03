@@ -484,6 +484,7 @@ _INTERNAL_DEP_WHITELIST = {
         "mtk-core",
         "mtk-cull",
         "mtk-model",
+        "mtk-save",  # Protocol v7 client-side SSOT NBT decoding (`decode_block_entity_nbt`)
         "mtk-voxel",
         "mtk-block-entity-textures",
     },

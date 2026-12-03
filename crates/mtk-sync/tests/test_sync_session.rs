@@ -345,11 +345,36 @@ fn test_staged_palette_update_delta_and_block_entity_replayed_after_baseline() {
             None,
         ],
     };
+    let mut pot_nbt = Vec::new();
+    pot_nbt.push(10);
+    pot_nbt.extend_from_slice(&0u16.to_be_bytes());
+    pot_nbt.push(8);
+    pot_nbt.extend_from_slice(&2u16.to_be_bytes());
+    pot_nbt.extend_from_slice(b"id");
+    let id = b"minecraft:decorated_pot";
+    pot_nbt.extend_from_slice(&(id.len() as u16).to_be_bytes());
+    pot_nbt.extend_from_slice(id);
+    pot_nbt.push(9);
+    pot_nbt.extend_from_slice(&6u16.to_be_bytes());
+    pot_nbt.extend_from_slice(b"sherds");
+    pot_nbt.push(8);
+    pot_nbt.extend_from_slice(&4u32.to_be_bytes());
+    for s in [
+        "minecraft:archer_pottery_sherd",
+        "minecraft:brick",
+        "minecraft:brick",
+        "minecraft:brick",
+    ] {
+        pot_nbt.extend_from_slice(&(s.len() as u16).to_be_bytes());
+        pot_nbt.extend_from_slice(s.as_bytes());
+    }
+    pot_nbt.push(0);
+
     session.process_packet_direct(Packet::DeltaBlockEntity {
         epoch: 1,
         seq_id: 23,
         rel_pos: IVec3::new(1, 1, 1),
-        entity: Some(pot_data.clone()),
+        nbt_payload: Some(pot_nbt),
     });
 
     session.process_packet_direct(Packet::BaselineEnd {
@@ -452,11 +477,45 @@ fn test_baseline_and_delta_entity_integration() {
         biome_palette: vec!["minecraft:plains".to_string()],
     });
 
-    // 3. BaselineBlockEntities
+    let encode_pot_nbt = |sherds: [&str; 4]| -> Vec<u8> {
+        let mut buf = Vec::new();
+        // Root TAG_Compound ("")
+        buf.push(10);
+        buf.extend_from_slice(&0u16.to_be_bytes());
+        // TAG_String "id" = "minecraft:decorated_pot"
+        buf.push(8);
+        buf.extend_from_slice(&2u16.to_be_bytes());
+        buf.extend_from_slice(b"id");
+        let id = b"minecraft:decorated_pot";
+        buf.extend_from_slice(&(id.len() as u16).to_be_bytes());
+        buf.extend_from_slice(id);
+        // TAG_List "sherds" of TAG_String (4 entries)
+        buf.push(9);
+        buf.extend_from_slice(&6u16.to_be_bytes());
+        buf.extend_from_slice(b"sherds");
+        buf.push(8);
+        buf.extend_from_slice(&4u32.to_be_bytes());
+        for s in sherds {
+            buf.extend_from_slice(&(s.len() as u16).to_be_bytes());
+            buf.extend_from_slice(s.as_bytes());
+        }
+        buf.push(0); // TAG_End
+        buf
+    };
+
+    // 3. BaselineBlockEntities (raw NBT bytes decoded on client via mtk-save SSOT)
     session.process_packet_direct(Packet::BaselineBlockEntities {
         epoch: 1,
         snapshot_uuid: [7u8; 16],
-        entities: vec![(IVec3::new(0, 0, 0), pot_data.clone())],
+        entities: vec![(
+            IVec3::new(0, 0, 0),
+            encode_pot_nbt([
+                "minecraft:archer_pottery_sherd",
+                "minecraft:prize_pottery_sherd",
+                "minecraft:brick",
+                "minecraft:brick",
+            ]),
+        )],
     });
 
     // 4. BaselineChunk
@@ -512,7 +571,12 @@ fn test_baseline_and_delta_entity_integration() {
         epoch: 1,
         seq_id: 11,
         rel_pos: IVec3::new(1, 1, 1),
-        entity: Some(new_pot_data.clone()),
+        nbt_payload: Some(encode_pot_nbt([
+            "minecraft:miner_pottery_sherd",
+            "minecraft:brick",
+            "minecraft:brick",
+            "minecraft:brick",
+        ])),
     });
 
     // Verify DeltaBlockEntity updated section
@@ -535,7 +599,7 @@ fn test_baseline_and_delta_entity_integration() {
         epoch: 1,
         seq_id: 12,
         rel_pos: IVec3::new(0, 0, 0),
-        entity: None,
+        nbt_payload: None,
     });
 
     {

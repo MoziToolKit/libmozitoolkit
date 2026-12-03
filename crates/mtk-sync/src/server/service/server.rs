@@ -71,6 +71,7 @@ fn spawn_ws_listener(
                             tx,
                             is_ipc: false,
                             supported_entities: Vec::new(),
+                            supported_block_entities: Vec::new(),
                         },
                     );
                     drop(clients);
@@ -204,6 +205,7 @@ impl LiveSyncServer {
                                     tx,
                                     is_ipc: true,
                                     supported_entities: Vec::new(),
+                                    supported_block_entities: Vec::new(),
                                 },
                             );
                             drop(clients);

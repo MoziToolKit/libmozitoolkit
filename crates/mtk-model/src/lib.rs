@@ -15,7 +15,7 @@ pub use baker::{
 };
 pub use block_entity::{
     banner, skull, BannerPatternLayer, BlockEntityData, PlayerProfileData, SkullKind,
-    TransformedBlockLayer,
+    TransformedBlockLayer, SUPPORTED_BLOCK_ENTITY_IDS,
 };
 pub use builtin::BuiltinModelRegistry;
 pub use error::ModelError;

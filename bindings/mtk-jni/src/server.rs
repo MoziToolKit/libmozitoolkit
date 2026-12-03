@@ -11,7 +11,7 @@ use jni::JNIEnv;
 use mtk_sync::server::{LiveSyncServer, ServerConfig};
 use mtk_sync::InstanceMetadata;
 
-use super::convert::{extract_int_array, extract_optional_string_array, extract_string_array};
+use super::convert::{extract_int_array, extract_string_array};
 use crate::handle::HandleTable;
 
 /// Live native server instances, keyed by the opaque handle handed to the JVM.
@@ -424,15 +424,18 @@ pub extern "system" fn Java_com_mozi1924_yefira_encoder_NativeSync_nativeServerS
     };
 
     let e_coords = extract_int_array(&mut env, &entity_coords).unwrap_or_default();
-    let e_payloads = extract_string_array(&mut env, &entity_payloads).unwrap_or_default();
+    let e_payloads = extract_optional_byte_arrays(&mut env, &entity_payloads);
 
     let mut block_entities = Vec::new();
     let num_entities = e_payloads.len().min(e_coords.len() / 3);
-    for i in 0..num_entities {
+    for (i, payload_opt) in e_payloads.into_iter().take(num_entities).enumerate() {
+        let Some(nbt_bytes) = payload_opt.filter(|b| !b.is_empty()) else {
+            continue;
+        };
         let rx = e_coords[i * 3] as i32;
         let ry = e_coords[i * 3 + 1] as i32;
         let rz = e_coords[i * 3 + 2] as i32;
-        block_entities.push((IVec3::new(rx, ry, rz), e_payloads[i].clone()));
+        block_entities.push((IVec3::new(rx, ry, rz), nbt_bytes));
     }
 
     match server.submit_baseline(
@@ -512,18 +515,47 @@ pub extern "system" fn Java_com_mozi1924_yefira_encoder_NativeSync_nativeServerS
     }
 
     let e_coords = extract_int_array(&mut env, &entity_coords).unwrap_or_default();
-    let e_payloads = extract_optional_string_array(&mut env, &entity_payloads).unwrap_or_default();
+    let e_payloads = extract_optional_byte_arrays(&mut env, &entity_payloads);
 
     let num_entities = e_payloads.len().min(e_coords.len() / 3);
     let mut entities = Vec::with_capacity(num_entities);
-    for i in 0..num_entities {
+    for (i, payload_opt) in e_payloads.into_iter().take(num_entities).enumerate() {
         let rx = e_coords[i * 3] as i32;
         let ry = e_coords[i * 3 + 1] as i32;
         let rz = e_coords[i * 3 + 2] as i32;
-        entities.push((IVec3::new(rx, ry, rz), e_payloads[i].clone()));
+        entities.push((
+            IVec3::new(rx, ry, rz),
+            payload_opt.filter(|b| !b.is_empty()),
+        ));
     }
 
     if let Err(err) = server.submit_deltas(&rel_positions, &state_list, &entities) {
         eprintln!("[mtk-jni] nativeServerSubmitDeltas failed: {err}");
     }
+}
+
+fn extract_optional_byte_arrays(env: &mut JNIEnv, arr: &JObjectArray) -> Vec<Option<Vec<u8>>> {
+    if arr.is_null() {
+        return Vec::new();
+    }
+    let len = match env.get_array_length(arr) {
+        Ok(n) if n > 0 => n as usize,
+        _ => return Vec::new(),
+    };
+    let mut out = Vec::with_capacity(len);
+    for i in 0..len {
+        let elem = match env.get_object_array_element(arr, i as i32) {
+            Ok(e) if !e.is_null() => e,
+            _ => {
+                out.push(None);
+                continue;
+            }
+        };
+        let byte_arr = JByteArray::from(elem);
+        match env.convert_byte_array(&byte_arr) {
+            Ok(bytes) => out.push(Some(bytes)),
+            Err(_) => out.push(None),
+        }
+    }
+    out
 }

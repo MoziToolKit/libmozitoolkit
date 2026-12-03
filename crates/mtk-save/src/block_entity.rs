@@ -3,10 +3,26 @@
 //! Converts raw MCA `block_entities` compounds into high-level typed `BlockEntityData`,
 //! supporting both pre-1.20.5 Tag structures and 1.20.5+ Data Component structures.
 
-use crate::nbt::NbtCompound;
+use crate::nbt::{Nbt, NbtCompound};
 use mtk_model::banner::BannerPatternLayer;
 use mtk_model::skull::{PlayerProfileData, SkullKind};
 use mtk_model::{BlockEntityData, TransformedBlockLayer};
+
+/// Decodes a standalone uncompressed NBT root compound (as written by Minecraft's
+/// `NbtIo.write(be.saveWithId(registries), out)`) into a typed [`BlockEntityData`].
+///
+/// Shared SSOT entry point used by `mtk-sync` clients so Live Sync and offline Anvil saves
+/// decode block entities through the exact same parser.
+pub fn decode_block_entity_nbt(nbt_bytes: &[u8], data_version: i32) -> Option<BlockEntityData> {
+    if nbt_bytes.is_empty() {
+        return None;
+    }
+    let mut cursor = std::io::Cursor::new(nbt_bytes);
+    let Nbt::Some(base) = crate::nbt::read(&mut cursor).ok()? else {
+        return None;
+    };
+    decode_block_entity(base.as_compound(), false, data_version)
+}
 
 /// Decodes an NBT Compound from a chunk's `block_entities` list into a typed `BlockEntityData`.
 ///

@@ -20,6 +20,10 @@ fn test_hello_and_welcome_codec_roundtrip() {
             "minecraft:painting".to_string(),
             "minecraft:item_frame".to_string(),
         ],
+        supported_block_entities: vec![
+            "minecraft:banner".to_string(),
+            "yuushya:showblockentity".to_string(),
+        ],
     };
 
     let encoded = encode_packet(&hello).expect("encode packet");
@@ -164,22 +168,10 @@ fn test_legacy_replay_deltas_decision_is_rejected() {
 
 #[test]
 fn test_baseline_entities_and_delta_entity_roundtrip() {
-    let pot_entity = mtk_model::BlockEntityData::DecoratedPot {
-        sherds: [
-            Some("minecraft:angler_pottery_sherd".to_string()),
-            Some("minecraft:blade_pottery_sherd".to_string()),
-            Some("minecraft:brewer_pottery_sherd".to_string()),
-            Some("minecraft:burn_pottery_sherd".to_string()),
-        ],
-    };
+    let pot_nbt = vec![10, 0, 0, 0];
     let entities = vec![
-        (IVec3::new(1, 2, 3), pot_entity.clone()),
-        (
-            IVec3::new(4, 5, 6),
-            mtk_model::BlockEntityData::DecoratedPot {
-                sherds: [None, None, None, None],
-            },
-        ),
+        (IVec3::new(1, 2, 3), pot_nbt.clone()),
+        (IVec3::new(4, 5, 6), vec![10, 0, 0, 1, 0, 1, b'x', 1, 0]),
     ];
 
     let baseline_entities = Packet::BaselineBlockEntities {
@@ -196,7 +188,7 @@ fn test_baseline_entities_and_delta_entity_roundtrip() {
         epoch: 7,
         seq_id: 1024,
         rel_pos: IVec3::new(4, 5, 6),
-        entity: Some(pot_entity),
+        nbt_payload: Some(pot_nbt),
     };
 
     let encoded_delta = encode_packet(&delta_entity).expect("encode packet");
@@ -206,14 +198,7 @@ fn test_baseline_entities_and_delta_entity_roundtrip() {
 
 #[test]
 fn test_negative_coordinates_roundtrip_entities_and_deltas() {
-    let pot_entity = mtk_model::BlockEntityData::DecoratedPot {
-        sherds: [
-            Some("minecraft:angler_pottery_sherd".to_string()),
-            None,
-            None,
-            None,
-        ],
-    };
+    let pot_nbt = vec![10, 0, 0, 0];
 
     let test_coords = vec![
         IVec3::new(-1, -1, -1),
@@ -230,7 +215,7 @@ fn test_negative_coordinates_roundtrip_entities_and_deltas() {
             epoch: 42,
             seq_id: 1001,
             rel_pos: pos,
-            entity: Some(pot_entity.clone()),
+            nbt_payload: Some(pot_nbt.clone()),
         };
         let encoded = encode_packet(&delta).expect("encode packet");
         let decoded = decode_packet(&encoded).expect("DeltaBlockEntity decode failed");
@@ -244,7 +229,7 @@ fn test_negative_coordinates_roundtrip_entities_and_deltas() {
             epoch: 42,
             seq_id: 1002,
             rel_pos: pos,
-            entity: None,
+            nbt_payload: None,
         };
         let encoded_none = encode_packet(&delta_none).expect("encode packet");
         let decoded_none =
@@ -257,9 +242,9 @@ fn test_negative_coordinates_roundtrip_entities_and_deltas() {
     }
 
     // 2. BaselineBlockEntities round-trip with all negative coordinates
-    let baseline_entries: Vec<(IVec3, mtk_model::BlockEntityData)> = test_coords
+    let baseline_entries: Vec<(IVec3, Vec<u8>)> = test_coords
         .iter()
-        .map(|&pos| (pos, pot_entity.clone()))
+        .map(|&pos| (pos, pot_nbt.clone()))
         .collect();
 
     let baseline = Packet::BaselineBlockEntities {
@@ -320,12 +305,12 @@ fn test_raw_negative_coordinate_decoding_endianness() {
             rel_pos,
             epoch,
             seq_id,
-            entity,
+            nbt_payload,
         } => {
             assert_eq!(epoch, 100);
             assert_eq!(seq_id, 200);
             assert_eq!(rel_pos, IVec3::new(-500, -64, -30_000_000));
-            assert!(entity.is_none());
+            assert!(nbt_payload.is_none());
         }
         _ => panic!("Expected DeltaBlockEntity packet"),
     }
@@ -341,10 +326,7 @@ fn test_raw_negative_coordinate_decoding_endianness() {
     raw_baseline.extend_from_slice(&(i32::MIN).to_le_bytes()); // rx
     raw_baseline.extend_from_slice(&(-1i32).to_le_bytes()); // ry
     raw_baseline.extend_from_slice(&(i32::MAX).to_le_bytes()); // rz
-    let pot = mtk_model::BlockEntityData::DecoratedPot {
-        sherds: [None, None, None, None],
-    };
-    let pot_bytes = serde_json::to_vec(&pot).unwrap();
+    let pot_bytes = vec![10, 0, 0, 0];
     raw_baseline.extend_from_slice(&(pot_bytes.len() as u32).to_le_bytes());
     raw_baseline.extend_from_slice(&pot_bytes);
 
@@ -361,14 +343,11 @@ fn test_raw_negative_coordinate_decoding_endianness() {
 
 #[test]
 fn test_sync_codec_throughput_benchmark() {
-    let pot_entity = mtk_model::BlockEntityData::DecoratedPot {
-        sherds: [None, None, None, None],
-    };
     let delta = Packet::DeltaBlockEntity {
         epoch: 1,
         seq_id: 100,
         rel_pos: IVec3::new(-16, -64, -128),
-        entity: Some(pot_entity),
+        nbt_payload: Some(vec![10, 0, 0, 0]),
     };
     let encoded = encode_packet(&delta).expect("encode packet");
 

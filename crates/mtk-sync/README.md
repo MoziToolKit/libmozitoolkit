@@ -59,7 +59,7 @@
 | **协议模型** | `Packet`, `DeltaChangeEntry` | 强类型 Protocol v6 二进制通信数据包枚举与增量修改条目。 |
 | **协议编解码** | `decode_packet`, `encode_packet` | 零拷贝二进制数据包解码与小端序封包。 |
 | **哈希校验 SSOT**| `compute_sparse_state_hash`, `compute_sparse_state_hash_for_storage`, `compute_sparse_state_hash_for_point_cloud` | 基于 xxHash64 的权威 3D 稀疏世界指纹计算，保障 0ms 重连与一致性自愈。 |
-| **协议常量与枚举**| `Opcode`, `SyncDecision`, `PROTOCOL_MAGIC`, `PROTOCOL_VERSION` | Protocol v6（`0x06`）协议规范常量与指令码。 |
+| **协议常量与枚举**| `Opcode`, `SyncDecision`, `PROTOCOL_MAGIC`, `PROTOCOL_VERSION` | Protocol v7（`0x07`）协议规范常量与指令码。 |
 
 ---
 
@@ -75,18 +75,18 @@
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
 |       Magic: 'M' (0x4D)       |       Magic: 'T' (0x54)       |
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-|     Version: 0x06 (Protocol)  |     Opcode (0x01..0x15)       |
+|     Version: 0x07 (Protocol)  |     Opcode (0x01..0x15)       |
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
 ```
 
 - **`PROTOCOL_MAGIC`**: `[0x4D, 0x54]` (ASCII `"MT"`)。
-- **`PROTOCOL_VERSION`**: `0x06`（Protocol v6）。
+- **`PROTOCOL_VERSION`**: `0x07`（Protocol v7：新增 `Hello.supported_block_entities` 能力声明与 `0x11`/`0x12` 原生 NBT 字节透传）。
 
 ### 3.2 强类型数据包与操作码 (`Opcode`)
 
 | Opcode | 标识符 | 方向 | 职责描述 |
 | :--- | :--- | :--- | :--- |
-| `0x01` | `Hello` | C $\to$ S | 客户端握手发起，携带版本范围、Capabilities、Auth Token、缓存状态指纹与 `supported_entities` 静态实体订阅名单。 |
+| `0x01` | `Hello` | C $\to$ S | 客户端握手发起，携带版本范围、Capabilities、Auth Token、缓存状态指纹与 `supported_entities` / `supported_block_entities` 订阅名单。 |
 | `0x02` | `Welcome` | S $\to$ C | 服务端握手响应，包含协商决策 (`SyncDecision`)、世界 UUID、Epoch 与选区信息。 |
 | `0x03` | `BaselineBegin` | S $\to$ C | 全量基线开始，包含包围盒、调色板、切片总量与压缩格式。 |
 | `0x04` | `BaselineChunk` | S $\to$ C | 基线体素切片数据流（含 xxHash64 校验码）。 |

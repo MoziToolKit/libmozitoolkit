@@ -98,31 +98,34 @@ public static native void nativeServerSetSelection(
 // 清空当前选区
 public static native void nativeServerClearSelection(long handle);
 
-// 全量基线流式推送（自动计算 state_hash、Zstd 分块编码与下发；包含方块实体载荷）
+// 全量基线流式推送（自动计算 state_hash、Zstd 分块编码与下发；包含方块实体原生 NBT 载荷）
 public static native boolean nativeServerSubmitBaseline(
     long handle, long clientId,
     int minX, int minY, int minZ, int sizeX, int sizeY, int sizeZ,
     String dimension,
     int[] rawStates, String[] statePalette,
     int[] rawBiomes, String[] biomePalette,
-    int[] entityCoords, String[] entityPayloads
+    int[] entityCoords, byte[][] entityPayloads
 );
 
-// 增量变动批量广播（自动注册调色板并下发 DeltaOp / DeltaBlockEntity）
+// 增量变动批量广播（自动注册调色板并下发 DeltaOp / DeltaBlockEntity 原生 NBT 载荷）
 public static native void nativeServerSubmitDeltas(
     long handle,
     int[] relCoords, String[] stateStrings,
-    int[] entityCoords, String[] entityPayloads
+    int[] entityCoords, byte[][] entityPayloads
 );
 
 // 广播预编码的原始协议帧
 public static native void nativeServerBroadcastPacket(long handle, byte[] data);
 ```
 
-### 2.4 Protocol v5 静态实体能力协商与流式推送
+### 2.4 Protocol v5–v7 静态实体与实体方块能力协商与流式推送
 ```java
 // 查询所有已连接客户端在 Hello 握手中声明的静态实体类型并集（如 minecraft:painting, minecraft:item_frame）
 public static native String[] nativeServerGetSubscribedEntities(long handle);
+
+// 查询所有已连接客户端在 Hello 握手中声明的实体方块类型并集（如 minecraft:banner, yuushya:showblockentity）
+public static native String[] nativeServerGetSubscribedBlockEntities(long handle);
 
 // 将原版实体 NBT（entity.saveWithoutId）交由 Rust 统一解码并推送全量静态实体基线（0x13）
 // clientId <= 0 时广播给所有客户端

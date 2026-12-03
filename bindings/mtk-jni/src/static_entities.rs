@@ -48,19 +48,7 @@ fn decode_nbt_entities(
     out
 }
 
-/// Returns the deduplicated union of entity type IDs advertised by all connected clients
-/// during `Packet::Hello` handshake (e.g. `["minecraft:glow_item_frame", "minecraft:item_frame", "minecraft:painting"]`).
-#[no_mangle]
-pub extern "system" fn Java_com_mozi1924_yefira_encoder_NativeSync_nativeServerGetSubscribedEntities(
-    mut env: JNIEnv,
-    _class: JClass,
-    handle: jlong,
-) -> jobjectArray {
-    let ids = SERVERS
-        .get(handle as u64)
-        .map(|s| s.subscribed_entities())
-        .unwrap_or_default();
-
+fn strings_to_jobject_array(env: &mut JNIEnv, ids: &[String]) -> jobjectArray {
     let Ok(str_class) = env.find_class("java/lang/String") else {
         return std::ptr::null_mut();
     };
@@ -77,6 +65,36 @@ pub extern "system" fn Java_com_mozi1924_yefira_encoder_NativeSync_nativeServerG
         }
     }
     arr.into_raw()
+}
+
+/// Returns the deduplicated union of entity type IDs advertised by all connected clients
+/// during `Packet::Hello` handshake (e.g. `["minecraft:glow_item_frame", "minecraft:item_frame", "minecraft:painting"]`).
+#[no_mangle]
+pub extern "system" fn Java_com_mozi1924_yefira_encoder_NativeSync_nativeServerGetSubscribedEntities(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jobjectArray {
+    let ids = SERVERS
+        .get(handle as u64)
+        .map(|s| s.subscribed_entities())
+        .unwrap_or_default();
+    strings_to_jobject_array(&mut env, &ids)
+}
+
+/// Returns the deduplicated union of block entity type IDs advertised by all connected clients
+/// during `Packet::Hello` handshake (e.g. `["minecraft:banner", "yuushya:showblockentity"]`).
+#[no_mangle]
+pub extern "system" fn Java_com_mozi1924_yefira_encoder_NativeSync_nativeServerGetSubscribedBlockEntities(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jobjectArray {
+    let ids = SERVERS
+        .get(handle as u64)
+        .map(|s| s.subscribed_block_entities())
+        .unwrap_or_default();
+    strings_to_jobject_array(&mut env, &ids)
 }
 
 /// Decodes raw Minecraft entity NBT payloads and publishes them as a baseline static entity batch.

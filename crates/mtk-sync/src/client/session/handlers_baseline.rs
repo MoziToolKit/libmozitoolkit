@@ -143,12 +143,16 @@ pub(crate) fn handle_baseline_chunk(
 pub(crate) fn handle_baseline_block_entities(
     epoch: u64,
     snapshot_uuid: [u8; 16],
-    entities: Vec<(glam::IVec3, mtk_model::BlockEntityData)>,
+    entities: Vec<(glam::IVec3, Vec<u8>)>,
     state: &mut SessionState,
 ) {
     if let Some(assembler) = state.assembler.as_mut() {
         if epoch == assembler.epoch && snapshot_uuid == assembler.snapshot_uuid {
-            assembler.block_entities.extend(entities);
+            for (rel_pos, nbt_bytes) in entities {
+                if let Some(decoded) = mtk_save::decode_block_entity_nbt(&nbt_bytes, i32::MAX) {
+                    assembler.block_entities.insert(rel_pos, decoded);
+                }
+            }
         }
     }
 }

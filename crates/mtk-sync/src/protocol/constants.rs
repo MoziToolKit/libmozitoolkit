@@ -4,10 +4,12 @@ use serde::{Deserialize, Serialize};
 /// Protocol magic header bytes: 'M' (0x4D), 'T' (0x54).
 pub const PROTOCOL_MAGIC: [u8; 2] = [0x4D, 0x54];
 
-/// Canonical protocol version number (Version 6.0, Protocol v6).
+/// Canonical protocol version number (Version 7.0, Protocol v7).
 ///
-/// 6.0 adds `MapData` (opcode 0x15) for Zstd-compressed vanilla filled map pixel sync.
-pub const PROTOCOL_VERSION: u8 = 0x06;
+/// 7.0 adds `Hello.supported_block_entities` capability negotiation and streams native raw NBT
+/// bytes for `BaselineBlockEntities` (0x11) and `DeltaBlockEntity` (0x12) so clients decode via
+/// the unified `mtk-save` SSOT decoder without hardcoding mod serializers on the server.
+pub const PROTOCOL_VERSION: u8 = 0x07;
 
 /// Standard 4-byte header size: Magic(2) + Version(1) + Opcode(1).
 pub(crate) const HEADER_SIZE: usize = 4;
