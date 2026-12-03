@@ -31,7 +31,7 @@ use mtk_voxel::{
 pub struct BlockEntityTextures {
     manager: DynamicAtlasManager,
     map_manager: DynamicAtlasManager,
-    /// FNV-1a 64-bit hashes of the last blitted RGBA8 buffer per `map_id`, enabling
+    /// xxHash64 fingerprints of the last blitted RGBA8 buffer per `map_id`, enabling
     /// in-place slot updates when a live-synced map's pixels change.
     map_hashes: HashMap<i32, u64>,
     skin_resolver: SkinResolver,
@@ -60,16 +60,6 @@ impl Default for BlockEntityTextures {
             registered: false,
         }
     }
-}
-
-#[inline]
-fn fnv1a_64(bytes: &[u8]) -> u64 {
-    let mut hash: u64 = 0xcbf29ce484222325;
-    for &b in bytes {
-        hash ^= b as u64;
-        hash = hash.wrapping_mul(0x100000001b3);
-    }
-    hash
 }
 
 impl BlockEntityTextures {
@@ -456,11 +446,11 @@ impl BlockEntityTextureProvider for BlockEntityTextures {
 
         // Register or in-place update decoded 128×128 filled maps into the dedicated map dynamic atlas (0xFFE0..=0xFFEF).
         for (&map_id, rgba8) in storage.filled_maps() {
-            if rgba8.len() != 128 * 128 * 4 {
+            if rgba8.len() != mtk_core::MAP_RGBA8_BYTE_LEN {
                 continue;
             }
             let key = mtk_core::constants::atlas::dynamic_map_texture_key(map_id);
-            let hash = fnv1a_64(rgba8);
+            let hash = xxhash_rust::xxh64::xxh64(rgba8, 0);
             if self.map_hashes.get(&map_id) == Some(&hash) && self.map_manager.contains_key(&key) {
                 continue;
             }

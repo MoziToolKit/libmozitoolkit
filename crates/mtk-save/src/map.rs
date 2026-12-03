@@ -15,9 +15,8 @@ use serde::{Deserialize, Serialize};
 use crate::error::SaveError;
 use crate::nbt::Nbt;
 
-pub use mtk_core::{
-    decode_map_color_rgba, decode_map_colors_to_rgba, MAP_DIMENSION, MAP_PIXEL_COUNT,
-    MAP_RGBA8_BYTE_LEN,
+use mtk_core::{
+    decode_map_color_rgba, decode_map_colors_to_rgba, MAP_PIXEL_COUNT, MAP_RGBA8_BYTE_LEN,
 };
 
 /// Maximum allowed size of a `map_<id>.dat` file (raw or decompressed, 8 MiB).

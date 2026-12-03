@@ -198,7 +198,7 @@ pub extern "system" fn Java_com_mozi1924_yefira_encoder_NativeSync_nativeServerP
         let Ok(bytes) = env.convert_byte_array(&byte_arr) else {
             continue;
         };
-        if bytes.len() == mtk_save::MAP_PIXEL_COUNT {
+        if !bytes.is_empty() {
             maps.push((map_id, bytes));
         }
     }

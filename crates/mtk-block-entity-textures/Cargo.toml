@@ -14,6 +14,7 @@ mtk-resource = { workspace = true, features = ["net"] }
 mtk-texture = { workspace = true }
 mtk-voxel = { workspace = true }
 glam = { workspace = true }
+xxhash-rust = { workspace = true, features = ["xxh64"] }
 rayon = { workspace = true, optional = true }
 
 [dev-dependencies]

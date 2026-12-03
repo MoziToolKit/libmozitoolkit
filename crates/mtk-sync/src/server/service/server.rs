@@ -639,10 +639,7 @@ impl LiveSyncServer {
                     continue;
                 }
                 let hash = xxhash_rust::xxh64::xxh64(&colors, 0);
-                if client_id.is_some() {
-                    hashes.entry(map_id).or_insert(hash);
-                    to_send.push((map_id, colors));
-                } else if hashes.get(&map_id) != Some(&hash) {
+                if client_id.is_some() || hashes.get(&map_id) != Some(&hash) {
                     hashes.insert(map_id, hash);
                     to_send.push((map_id, colors));
                 }

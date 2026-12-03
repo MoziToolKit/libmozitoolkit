@@ -154,7 +154,18 @@ fn test_python_live_sync_session_and_protocol() {
     Python::attach(|py| {
         // Test packet decode (Ping 0x0E)
         let pkt_bytes = [
-            0x4D, 0x54, 0x05, 0x0E, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x4D,
+            0x54,
+            mtk_sync::PROTOCOL_VERSION,
+            0x0E,
+            0x01,
+            0x00,
+            0x00,
+            0x00,
+            0x00,
+            0x00,
+            0x00,
+            0x00,
         ];
         let dict = decode_packet(py, &pkt_bytes).unwrap();
         assert_eq!(

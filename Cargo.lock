@@ -803,6 +803,7 @@ dependencies = [
  "mtk-texture",
  "mtk-voxel",
  "rayon",
+ "xxhash-rust",
 ]
 
 [[package]]

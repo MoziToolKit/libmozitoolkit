@@ -313,7 +313,7 @@ impl VoxelStorage {
     /// Registers decoded 128×128 RGBA8 pixels (`65,536` bytes) for a filled map ID and marks
     /// any section containing an item frame referencing `map_id` dirty for remeshing.
     pub fn set_filled_map(&mut self, map_id: i32, rgba8: Vec<u8>) {
-        if rgba8.len() != 128 * 128 * 4 {
+        if rgba8.len() != mtk_core::MAP_RGBA8_BYTE_LEN {
             return;
         }
         self.filled_maps.insert(map_id, rgba8);
