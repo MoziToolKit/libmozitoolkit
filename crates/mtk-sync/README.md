@@ -56,14 +56,14 @@
 | **会话状态** | `SyncLifecycle` | 会话生命周期状态枚举（`Connecting`, `ReceivingBaseline`, `ValidatingHash`, `Live`, 等）。 |
 | **事件流** | `SyncEvent` | 宿主订阅的高阶事件枚举（`WorldMeshReady`, `StreamProgress`, `DeltaApplied`, `SelectionUpdated`, 等）。 |
 | **进度归一** | `normalize_stream_progress` | 权威两阶段进度归一化算子（将 download 与 meshing 阶段平滑映射至单调 0..100%）。 |
-| **协议模型** | `Packet`, `DeltaChangeEntry` | 强类型 Protocol v5 二进制通信数据包枚举与增量修改条目。 |
+| **协议模型** | `Packet`, `DeltaChangeEntry` | 强类型 Protocol v6 二进制通信数据包枚举与增量修改条目。 |
 | **协议编解码** | `decode_packet`, `encode_packet` | 零拷贝二进制数据包解码与小端序封包。 |
 | **哈希校验 SSOT**| `compute_sparse_state_hash`, `compute_sparse_state_hash_for_storage`, `compute_sparse_state_hash_for_point_cloud` | 基于 xxHash64 的权威 3D 稀疏世界指纹计算，保障 0ms 重连与一致性自愈。 |
-| **协议常量与枚举**| `Opcode`, `SyncDecision`, `PROTOCOL_MAGIC`, `PROTOCOL_VERSION` | Protocol v5（`0x05`）协议规范常量与指令码。 |
+| **协议常量与枚举**| `Opcode`, `SyncDecision`, `PROTOCOL_MAGIC`, `PROTOCOL_VERSION` | Protocol v6（`0x06`）协议规范常量与指令码。 |
 
 ---
 
-## 3. 二进制网络协议规范 (Protocol v5)
+## 3. 二进制网络协议规范 (Protocol v6)
 
 ### 3.1 数据包头部与版本协商
 
@@ -75,12 +75,12 @@
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
 |       Magic: 'M' (0x4D)       |       Magic: 'T' (0x54)       |
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-|     Version: 0x05 (Protocol)  |     Opcode (0x01..0x14)       |
+|     Version: 0x06 (Protocol)  |     Opcode (0x01..0x15)       |
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
 ```
 
 - **`PROTOCOL_MAGIC`**: `[0x4D, 0x54]` (ASCII `"MT"`)。
-- **`PROTOCOL_VERSION`**: `0x05`（Protocol v5）。
+- **`PROTOCOL_VERSION`**: `0x06`（Protocol v6）。
 
 ### 3.2 强类型数据包与操作码 (`Opcode`)
 
@@ -103,6 +103,7 @@
 | `0x12` | `DeltaBlockEntity` | S $\to$ C | RFC v3.2 增量稀疏方块实体修改。 |
 | `0x13` | `BaselineStaticEntities`| S $\to$ C | 选区非方块静态实体（画、物品展示框等）伴生基线流。 |
 | `0x14` | `DeltaStaticEntities` | S $\to$ C | 选区静态实体增量新增/更新（`upserts`）与按 UUID 删除（`removals`）。 |
+| `0x15` | `MapData` | S $\to$ C | Zstd 压缩的原版已填地图 128×128 色彩索引批量下发与热更新。 |
 
 ---
 

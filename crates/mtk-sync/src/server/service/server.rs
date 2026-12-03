@@ -339,6 +339,8 @@ impl LiveSyncServer {
         self.inner.sequence.store(0, Ordering::Relaxed);
         *lock_unpoisoned(&self.inner.palette) = PaletteState::default();
         *lock_unpoisoned(&self.inner.selection) = None;
+        lock_unpoisoned(&self.inner.entity_map_refs).clear();
+        lock_unpoisoned(&self.inner.map_hashes).clear();
 
         if let Some(handle) = lock_unpoisoned(&self.ws_listener_thread).take() {
             let _ = handle.join();
@@ -531,6 +533,23 @@ impl LiveSyncServer {
         client_id: Option<u64>,
         entities: Vec<mtk_model::StaticEntityData>,
     ) -> Result<(), ProtocolError> {
+        {
+            let mut refs = lock_unpoisoned(&self.inner.entity_map_refs);
+            refs.clear();
+            for se in &entities {
+                if let (
+                    Some(uuid),
+                    mtk_model::StaticEntityKind::ItemFrame {
+                        item: Some(item), ..
+                    },
+                ) = (&se.entity_uuid, &se.kind)
+                {
+                    if let Some(map_id) = item.map_id {
+                        refs.insert(uuid.clone(), map_id);
+                    }
+                }
+            }
+        }
         let epoch = self.inner.epoch.load(Ordering::Relaxed);
         let pkt = Packet::BaselineStaticEntities {
             epoch,
@@ -555,6 +574,28 @@ impl LiveSyncServer {
         if upserts.is_empty() && removals.is_empty() {
             return Ok(());
         }
+        {
+            let mut refs = lock_unpoisoned(&self.inner.entity_map_refs);
+            for uuid in &removals {
+                refs.remove(uuid);
+            }
+            for se in &upserts {
+                if let Some(uuid) = &se.entity_uuid {
+                    match &se.kind {
+                        mtk_model::StaticEntityKind::ItemFrame {
+                            item: Some(item), ..
+                        } if item.map_id.is_some() => {
+                            if let Some(map_id) = item.map_id {
+                                refs.insert(uuid.clone(), map_id);
+                            }
+                        }
+                        _ => {
+                            refs.remove(uuid);
+                        }
+                    }
+                }
+            }
+        }
         let epoch = self.inner.epoch.load(Ordering::Relaxed);
         let seq_id = self.inner.sequence.fetch_add(1, Ordering::Relaxed) + 1;
         let pkt = Packet::DeltaStaticEntities {
@@ -566,6 +607,67 @@ impl LiveSyncServer {
         let bytes = encode_packet(&pkt)?;
         self.broadcast_packet_bytes(bytes);
         Ok(())
+    }
+
+    /// Returns the sorted, deduplicated list of filled `map_id`s currently referenced by
+    /// tracked `ItemFrame` entities in the active selection.
+    pub fn referenced_map_ids(&self) -> Vec<i32> {
+        let refs = lock_unpoisoned(&self.inner.entity_map_refs);
+        let mut ids: Vec<i32> = refs.values().copied().collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    }
+
+    /// Publishes filled map raw `colors` (`16,384` bytes each) to a specific client (always
+    /// sending all valid entries) or broadcasts only changed/new maps to all connected clients
+    /// when `client_id` is `None`.
+    ///
+    /// Returns the number of maps actually transmitted.
+    pub fn publish_map_data(
+        &self,
+        client_id: Option<u64>,
+        maps: Vec<(i32, Vec<u8>)>,
+    ) -> Result<usize, ProtocolError> {
+        const MAPS_PER_PACKET: usize = 16;
+
+        let mut to_send: Vec<(i32, Vec<u8>)> = Vec::new();
+        {
+            let mut hashes = lock_unpoisoned(&self.inner.map_hashes);
+            for (map_id, colors) in maps {
+                if colors.len() != mtk_core::MAP_PIXEL_COUNT {
+                    continue;
+                }
+                let hash = xxhash_rust::xxh64::xxh64(&colors, 0);
+                if client_id.is_some() {
+                    hashes.entry(map_id).or_insert(hash);
+                    to_send.push((map_id, colors));
+                } else if hashes.get(&map_id) != Some(&hash) {
+                    hashes.insert(map_id, hash);
+                    to_send.push((map_id, colors));
+                }
+            }
+        }
+
+        if to_send.is_empty() {
+            return Ok(0);
+        }
+
+        let sent = to_send.len();
+        let epoch = self.inner.epoch.load(Ordering::Relaxed);
+        for chunk in to_send.chunks(MAPS_PER_PACKET) {
+            let pkt = Packet::MapData {
+                epoch,
+                maps: chunk.to_vec(),
+            };
+            let bytes = encode_packet(&pkt)?;
+            if let Some(cid) = client_id {
+                self.send_packet_bytes(cid, bytes)?;
+            } else {
+                self.broadcast_packet_bytes(bytes);
+            }
+        }
+        Ok(sent)
     }
 
     /// Broadcasts a pre-encoded raw RFC frame to all connected clients.

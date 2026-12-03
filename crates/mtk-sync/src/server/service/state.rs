@@ -78,6 +78,10 @@ pub(crate) struct ServerInner {
     pub(crate) event_rx: Receiver<ServerEvent>,
     pub(crate) local_addr: Mutex<Option<SocketAddr>>,
     pub(crate) ipc_url: Mutex<Option<String>>,
+    /// Active static-entity UUID -> referenced `map_id` (for `ItemFrame`s holding filled maps).
+    pub(crate) entity_map_refs: Mutex<HashMap<String, i32>>,
+    /// Last broadcast xxHash64 per `map_id`, used to skip unchanged map frames in delta polls.
+    pub(crate) map_hashes: Mutex<HashMap<i32, u64>>,
 }
 
 impl ServerInner {
@@ -107,6 +111,8 @@ impl ServerInner {
             event_rx,
             local_addr: Mutex::new(None),
             ipc_url: Mutex::new(None),
+            entity_map_refs: Mutex::new(HashMap::new()),
+            map_hashes: Mutex::new(HashMap::new()),
         }
     }
 

@@ -408,3 +408,29 @@ fn test_sync_codec_throughput_benchmark() {
         "Throughput must exceed 200k packets/sec"
     );
 }
+
+#[test]
+fn test_map_data_zstd_roundtrip() {
+    let mut colors = vec![0u8; mtk_core::MAP_PIXEL_COUNT];
+    for (i, px) in colors.iter_mut().enumerate() {
+        *px = ((i % 244) + 4) as u8;
+    }
+    let pkt = Packet::MapData {
+        epoch: 7,
+        maps: vec![
+            (0, colors.clone()),
+            (42, vec![4 + 2; mtk_core::MAP_PIXEL_COUNT]),
+        ],
+    };
+    let encoded = encode_packet(&pkt).expect("encode MapData");
+    assert_eq!(encoded[2], PROTOCOL_VERSION);
+    assert_eq!(encoded[3], Opcode::MapData as u8);
+    assert!(
+        encoded.len() < 4096,
+        "expected strong zstd compression, got {} bytes",
+        encoded.len()
+    );
+
+    let decoded = decode_packet(&encoded).expect("decode MapData");
+    assert_eq!(decoded, pkt);
+}

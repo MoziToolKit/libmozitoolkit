@@ -359,6 +359,22 @@ pub fn encode_packet(packet: &Packet) -> Result<Vec<u8>, ProtocolError> {
                 write_str(&mut buf, uuid)?;
             }
         }
+
+        Packet::MapData { epoch, maps } => {
+            buf.push(Opcode::MapData as u8);
+            buf.extend_from_slice(&epoch.to_le_bytes());
+            buf.extend_from_slice(&(maps.len() as u32).to_le_bytes());
+            for (map_id, colors) in maps {
+                let slice = &colors[..colors.len().min(mtk_core::MAP_PIXEL_COUNT)];
+                let compressed =
+                    zstd::bulk::compress(slice, 3).map_err(|e| ProtocolError::InvalidPayload {
+                        detail: format!("MapData zstd compress failed for map {map_id}: {e}"),
+                    })?;
+                buf.extend_from_slice(&map_id.to_le_bytes());
+                buf.extend_from_slice(&(compressed.len() as u32).to_le_bytes());
+                buf.extend_from_slice(&compressed);
+            }
+        }
     }
 
     Ok(buf)

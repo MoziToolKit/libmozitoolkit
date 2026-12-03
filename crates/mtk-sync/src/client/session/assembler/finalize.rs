@@ -186,6 +186,11 @@ impl BaselineAssembler {
             storage.add_static_entity(se.clone());
         }
 
+        // Apply Protocol v6 Filled Maps (128x128 RGBA8 decoded buffers)
+        for (&map_id, rgba) in &self.filled_maps {
+            storage.set_filled_map(map_id, rgba.clone());
+        }
+
         // Validate state_hash SSOT
         let computed_hash = compute_sparse_state_hash_for_storage(
             &storage,

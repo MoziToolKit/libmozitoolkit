@@ -31,6 +31,9 @@ use mtk_voxel::{
 pub struct BlockEntityTextures {
     manager: DynamicAtlasManager,
     map_manager: DynamicAtlasManager,
+    /// FNV-1a 64-bit hashes of the last blitted RGBA8 buffer per `map_id`, enabling
+    /// in-place slot updates when a live-synced map's pixels change.
+    map_hashes: HashMap<i32, u64>,
     skin_resolver: SkinResolver,
     banner_baker: BannerBaker,
     on_resolved: Option<SkinResolvedCallback>,
@@ -49,6 +52,7 @@ impl Default for BlockEntityTextures {
         Self {
             manager,
             map_manager: DynamicAtlasManager::new_maps(),
+            map_hashes: HashMap::new(),
             skin_resolver: SkinResolver::default(),
             banner_baker: baker,
             on_resolved: None,
@@ -56,6 +60,16 @@ impl Default for BlockEntityTextures {
             registered: false,
         }
     }
+}
+
+#[inline]
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
 }
 
 impl BlockEntityTextures {
@@ -440,35 +454,41 @@ impl BlockEntityTextureProvider for BlockEntityTextures {
             }
         }
 
-        // Register decoded 128×128 filled maps into the dedicated map dynamic atlas (0xFFE0..=0xFFEF).
+        // Register or in-place update decoded 128×128 filled maps into the dedicated map dynamic atlas (0xFFE0..=0xFFEF).
         for (&map_id, rgba8) in storage.filled_maps() {
             if rgba8.len() != 128 * 128 * 4 {
                 continue;
             }
             let key = mtk_core::constants::atlas::dynamic_map_texture_key(map_id);
-            if !self.map_manager.contains_key(&key) {
-                let (chunk_id, slot_idx) = self.map_manager.allocate_slot(&key);
-                if self
-                    .map_manager
-                    .blit_skin_rgba(chunk_id, slot_idx, rgba8, 128, 128)
-                    .is_ok()
-                {
-                    newly_added = true;
-                    for &sec_coord in coords {
-                        let Some(section) = storage.sections.get(&sec_coord) else {
-                            continue;
-                        };
-                        let refs_map = section.static_entities.iter().any(|se| {
-                            matches!(
-                                &se.kind,
-                                mtk_model::StaticEntityKind::ItemFrame {
-                                    item: Some(item), ..
-                                } if item.map_id == Some(map_id)
-                            )
-                        });
-                        if refs_map {
-                            dirty_coords.push(sec_coord);
-                        }
+            let hash = fnv1a_64(rgba8);
+            if self.map_hashes.get(&map_id) == Some(&hash) && self.map_manager.contains_key(&key) {
+                continue;
+            }
+            let (chunk_id, slot_idx) = self
+                .map_manager
+                .get_location(&key)
+                .unwrap_or_else(|| self.map_manager.allocate_slot(&key));
+            if self
+                .map_manager
+                .blit_skin_rgba(chunk_id, slot_idx, rgba8, 128, 128)
+                .is_ok()
+            {
+                self.map_hashes.insert(map_id, hash);
+                newly_added = true;
+                for &sec_coord in coords {
+                    let Some(section) = storage.sections.get(&sec_coord) else {
+                        continue;
+                    };
+                    let refs_map = section.static_entities.iter().any(|se| {
+                        matches!(
+                            &se.kind,
+                            mtk_model::StaticEntityKind::ItemFrame {
+                                item: Some(item), ..
+                            } if item.map_id == Some(map_id)
+                        )
+                    });
+                    if refs_map {
+                        dirty_coords.push(sec_coord);
                     }
                 }
             }

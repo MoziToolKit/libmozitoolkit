@@ -462,6 +462,9 @@ pub(crate) fn handle_packet(
                 event_sender,
             );
         }
+        Packet::MapData { epoch, maps } => {
+            super::handlers_delta::handle_map_data(epoch, maps, state, world, event_sender);
+        }
         Packet::Cancel { reason, .. } => {
             super::handlers_control::handle_cancel(reason, state, event_sender);
         }

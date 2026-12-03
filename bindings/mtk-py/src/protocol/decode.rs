@@ -327,6 +327,18 @@ pub fn decode_packet<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, P
             dict.set_item("upserts", upsert_list)?;
             dict.set_item("removals", removals)?;
         }
+        Packet::MapData { epoch, maps } => {
+            dict.set_item("type", "MAP_DATA")?;
+            dict.set_item("epoch", epoch)?;
+            let map_list = pyo3::types::PyList::empty(py);
+            for (map_id, colors) in maps {
+                let entry = PyDict::new(py);
+                entry.set_item("map_id", map_id)?;
+                entry.set_item("colors", PyBytes::new(py, &colors))?;
+                map_list.append(entry)?;
+            }
+            dict.set_item("maps", map_list)?;
+        }
     }
 
     Ok(dict)

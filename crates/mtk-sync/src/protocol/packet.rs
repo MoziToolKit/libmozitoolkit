@@ -181,4 +181,14 @@ pub enum Packet {
         upserts: Vec<mtk_model::StaticEntityData>,
         removals: Vec<String>,
     },
+
+    /// 0x15: Filled Map Pixel Data Batch (Protocol v6, S -> C)
+    ///
+    /// Each entry is `(map_id, raw_colors)` where `raw_colors` contains 16,384 packed
+    /// vanilla `MapColor` indices (`128x128`, row-major North-to-South, West-to-East).
+    /// Wire-encoded with Zstd compression per map.
+    MapData {
+        epoch: u64,
+        maps: Vec<(i32, Vec<u8>)>,
+    },
 }

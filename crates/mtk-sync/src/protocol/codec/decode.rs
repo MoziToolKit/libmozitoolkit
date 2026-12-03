@@ -176,6 +176,7 @@ pub fn decode_packet(buf: &[u8]) -> Result<Packet, ProtocolError> {
         Opcode::DeltaBlockEntity => decode_delta_entity(buf, &mut offset),
         Opcode::BaselineStaticEntities => decode_baseline_static_entities(buf, &mut offset),
         Opcode::DeltaStaticEntities => decode_delta_static_entities(buf, &mut offset),
+        Opcode::MapData => decode_map_data(buf, &mut offset),
     }
 }
 
@@ -520,4 +521,28 @@ fn decode_delta_static_entities(buf: &[u8], offset: &mut usize) -> Result<Packet
         upserts,
         removals,
     })
+}
+
+fn decode_map_data(buf: &[u8], offset: &mut usize) -> Result<Packet, ProtocolError> {
+    if *offset + 12 > buf.len() {
+        return Err(ProtocolError::TruncatedPayload {
+            field: "MapData header",
+        });
+    }
+    let epoch = read_u64_le(buf, offset, "MapData epoch")?;
+    let count = read_u32_le(buf, offset, "MapData count")? as usize;
+    let mut maps = Vec::with_capacity(count.min(256));
+    for _ in 0..count {
+        let map_id = read_i32_le(buf, offset, "MapData map_id")?;
+        let compressed_len = read_u32_le(buf, offset, "MapData compressed_len")? as usize;
+        let compressed = read_slice(buf, offset, compressed_len, "MapData compressed_colors")?;
+        let raw_colors =
+            zstd::bulk::decompress(compressed, mtk_core::MAP_PIXEL_COUNT).map_err(|e| {
+                ProtocolError::InvalidPayload {
+                    detail: format!("MapData zstd decompress failed for map {map_id}: {e}"),
+                }
+            })?;
+        maps.push((map_id, raw_colors));
+    }
+    Ok(Packet::MapData { epoch, maps })
 }

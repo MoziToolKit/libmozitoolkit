@@ -4,11 +4,10 @@ use serde::{Deserialize, Serialize};
 /// Protocol magic header bytes: 'M' (0x4D), 'T' (0x54).
 pub const PROTOCOL_MAGIC: [u8; 2] = [0x4D, 0x54];
 
-/// Canonical protocol version number (Version 5.0, Protocol v5).
+/// Canonical protocol version number (Version 6.0, Protocol v6).
 ///
-/// 5.0 adds capability-driven `supported_entities` negotiation in `Hello` and
-/// `BaselineStaticEntities` / `DeltaStaticEntities` (opcodes 0x13/0x14).
-pub const PROTOCOL_VERSION: u8 = 0x05;
+/// 6.0 adds `MapData` (opcode 0x15) for Zstd-compressed vanilla filled map pixel sync.
+pub const PROTOCOL_VERSION: u8 = 0x06;
 
 /// Standard 4-byte header size: Magic(2) + Version(1) + Opcode(1).
 pub(crate) const HEADER_SIZE: usize = 4;
@@ -59,6 +58,8 @@ pub enum Opcode {
     BaselineStaticEntities = 0x13,
     /// 0x14: Incremental Static Entities Delta Update (S -> C)
     DeltaStaticEntities = 0x14,
+    /// 0x15: Filled Map Pixel Data Batch (S -> C)
+    MapData = 0x15,
 }
 
 impl Opcode {
@@ -81,6 +82,7 @@ impl Opcode {
             0x12 => Some(Opcode::DeltaBlockEntity),
             0x13 => Some(Opcode::BaselineStaticEntities),
             0x14 => Some(Opcode::DeltaStaticEntities),
+            0x15 => Some(Opcode::MapData),
             _ => None,
         }
     }

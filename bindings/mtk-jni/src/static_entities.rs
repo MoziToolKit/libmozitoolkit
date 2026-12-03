@@ -4,8 +4,8 @@
 //! entity type IDs connected clients can render, then stream raw Minecraft NBT bytes
 //! (`entity.saveWithoutId`) directly into Rust for unified decoding via `mtk_save::decode_static_entity_nbt`.
 
-use jni::objects::{JByteArray, JClass, JObjectArray};
-use jni::sys::{jboolean, jlong, jobjectArray, JNI_FALSE, JNI_TRUE};
+use jni::objects::{JByteArray, JClass, JIntArray, JObjectArray};
+use jni::sys::{jboolean, jint, jintArray, jlong, jobjectArray, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 
 use crate::convert::extract_string_array;
@@ -128,6 +128,91 @@ pub extern "system" fn Java_com_mozi1924_yefira_encoder_NativeSync_nativeServerP
         Err(err) => {
             eprintln!("[mtk-jni] nativeServerPushStaticEntityDelta failed: {err}");
             JNI_FALSE
+        }
+    }
+}
+
+/// Returns the sorted, deduplicated `map_id`s currently referenced by tracked `ItemFrame`
+/// entities in the active selection.
+#[no_mangle]
+pub extern "system" fn Java_com_mozi1924_yefira_encoder_NativeSync_nativeServerGetReferencedMapIds(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jintArray {
+    let ids = SERVERS
+        .get(handle as u64)
+        .map(|s| s.referenced_map_ids())
+        .unwrap_or_default();
+
+    let Ok(arr) = env.new_int_array(ids.len() as i32) else {
+        return std::ptr::null_mut();
+    };
+    if !ids.is_empty() && env.set_int_array_region(&arr, 0, &ids).is_err() {
+        return std::ptr::null_mut();
+    }
+    arr.into_raw()
+}
+
+/// Publishes filled map raw color indices (`byte[16384]` each) to a specific client
+/// (`client_id > 0`) or broadcasts only changed/new maps to all connected clients (`client_id <= 0`).
+/// Returns the number of maps transmitted, or `-1` on error.
+#[no_mangle]
+pub extern "system" fn Java_com_mozi1924_yefira_encoder_NativeSync_nativeServerPublishMapData(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    client_id: jlong,
+    map_ids: JIntArray,
+    colors_payloads: JObjectArray,
+) -> jint {
+    let Some(server) = SERVERS.get(handle as u64) else {
+        return -1;
+    };
+    if map_ids.is_null() || colors_payloads.is_null() {
+        return 0;
+    }
+    let ids_len = match env.get_array_length(&map_ids) {
+        Ok(n) if n > 0 => n as usize,
+        _ => return 0,
+    };
+    let payloads_len = match env.get_array_length(&colors_payloads) {
+        Ok(n) if n > 0 => n as usize,
+        _ => return 0,
+    };
+    let count = ids_len.min(payloads_len);
+    let mut ids = vec![0i32; count];
+    if env.get_int_array_region(&map_ids, 0, &mut ids).is_err() {
+        return -1;
+    }
+
+    let mut maps = Vec::with_capacity(count);
+    for (idx, map_id) in ids.into_iter().enumerate() {
+        let Ok(elem) = env.get_object_array_element(&colors_payloads, idx as i32) else {
+            continue;
+        };
+        if elem.is_null() {
+            continue;
+        }
+        let byte_arr = JByteArray::from(elem);
+        let Ok(bytes) = env.convert_byte_array(&byte_arr) else {
+            continue;
+        };
+        if bytes.len() == mtk_save::MAP_PIXEL_COUNT {
+            maps.push((map_id, bytes));
+        }
+    }
+
+    let target = if client_id > 0 {
+        Some(client_id as u64)
+    } else {
+        None
+    };
+    match server.publish_map_data(target, maps) {
+        Ok(sent) => sent as jint,
+        Err(err) => {
+            eprintln!("[mtk-jni] nativeServerPublishMapData failed: {err}");
+            -1
         }
     }
 }

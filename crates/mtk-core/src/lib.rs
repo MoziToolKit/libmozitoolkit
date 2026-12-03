@@ -8,6 +8,7 @@ pub mod constants;
 mod direction;
 mod extrude;
 mod geometry;
+mod map_colors;
 mod mesh;
 mod polygon;
 mod profile;
@@ -43,6 +44,10 @@ pub use geometry::{
 };
 
 // 5. Mesh Data & Topology Analysis
+pub use map_colors::{
+    decode_map_color_rgba, decode_map_colors_to_rgba, MAP_DIMENSION, MAP_PIXEL_COUNT,
+    MAP_RGBA8_BYTE_LEN,
+};
 pub use mesh::{
     analyze_hard_edges, greedy_mesh_2d_mask, greedy_mesh_2d_values, greedy_span_1d, GreedyRect,
     MeshData, UvLayout,

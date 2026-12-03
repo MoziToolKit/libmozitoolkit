@@ -34,6 +34,7 @@ pub struct BaselineAssembler {
     pub raw_quart_biome_indices: Vec<u16>,
     pub block_entities: HashMap<IVec3, mtk_model::BlockEntityData>,
     pub static_entities: Vec<mtk_model::StaticEntityData>,
+    pub filled_maps: HashMap<i32, Vec<u8>>,
 }
 
 impl BaselineAssembler {
@@ -136,6 +137,7 @@ impl BaselineAssembler {
             raw_quart_biome_indices: Vec::new(),
             block_entities: HashMap::new(),
             static_entities: Vec::new(),
+            filled_maps: HashMap::new(),
         })
     }
 
