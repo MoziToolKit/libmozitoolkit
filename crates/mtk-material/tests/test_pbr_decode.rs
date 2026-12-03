@@ -340,6 +340,7 @@ fn decode_baked_atlas_matches_ctm_glass_tiles_and_rules() {
         priority: 0,
         method: CtmMethod::Full,
         tiles: vec![Some(numeric_tile)],
+        tile_uv_rects: Vec::new(),
         match_blocks: vec![BlockMatch::parse_with_namespace("glass", "minecraft")],
         match_tiles: Vec::new(),
         connect_logic: mtk_resource::ConnectLogic::SameBlock,

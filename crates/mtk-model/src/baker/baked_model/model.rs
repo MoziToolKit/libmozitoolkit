@@ -136,8 +136,14 @@ impl BakedModel {
     /// Returns the number of removed faces.
     pub fn deduplicate_faces(&mut self) -> usize {
         let mut culled_count = 0usize;
-        let run_elements = !(self.elements.len() <= 1
-            && self.elements.first().map(|e| e.faces.len()).unwrap_or(0) <= 6);
+        let has_plane_element = self.elements.iter().any(|el| {
+            (el.from_pos[0] - el.to_pos[0]).abs() < 1e-4
+                || (el.from_pos[1] - el.to_pos[1]).abs() < 1e-4
+                || (el.from_pos[2] - el.to_pos[2]).abs() < 1e-4
+        });
+        let run_elements = has_plane_element
+            || !(self.elements.len() <= 1
+                && self.elements.first().map(|e| e.faces.len()).unwrap_or(0) <= 6);
 
         if run_elements {
             let mut face_list = Vec::new();
@@ -146,18 +152,21 @@ impl BakedModel {
                     || (el.from_pos[1] - el.to_pos[1]).abs() < 1e-4
                     || (el.from_pos[2] - el.to_pos[2]).abs() < 1e-4;
                 let is_inverted = el.is_inverted();
-                for (&dir, f) in &el.faces {
-                    face_list.push((
-                        (el_idx, dir, is_plane, is_inverted),
-                        f.vertices,
-                        f.normal,
-                        &f.texture,
-                        f.tint_index,
-                    ));
+                for dir in mtk_core::Direction::ALL {
+                    if let Some(f) = el.faces.get(&dir) {
+                        face_list.push((
+                            (el_idx, dir, is_plane, is_inverted),
+                            f.vertices,
+                            f.normal,
+                            &f.texture,
+                            f.tint_index,
+                        ));
+                    }
                 }
             }
 
             let mut to_remove = std::collections::HashSet::new();
+            let mut to_nudge = std::collections::HashSet::new();
             let tolerance = 1e-3;
 
             for i in 0..face_list.len() {
@@ -170,7 +179,7 @@ impl BakedModel {
                 for j in (i + 1)..face_list.len() {
                     let ((el_b, dir_b, is_plane_b, is_inverted_b), verts_b, norm_b, tex_b, tint_b) =
                         &face_list[j];
-                    if el_a == el_b || to_remove.contains(&(*el_b, *dir_b)) {
+                    if (el_a == el_b && !*is_plane_a) || to_remove.contains(&(*el_b, *dir_b)) {
                         continue;
                     }
 
@@ -193,6 +202,17 @@ impl BakedModel {
                                         to_remove.insert((*el_a, *dir_a));
                                         break;
                                     }
+                                } else if *is_plane_a && *is_plane_b {
+                                    // Zero-thickness back-to-back opposing faces (same or cross element):
+                                    // - Identical texture/tint: cull back face B (DCC shaders are double-sided).
+                                    // - Distinct front/back textures: keep both and nudge slightly along normals
+                                    //   to eliminate coplanar Z-fighting in Cycles/EEVEE.
+                                    if tex_a == tex_b && tint_a == tint_b {
+                                        to_remove.insert((*el_b, *dir_b));
+                                    } else {
+                                        to_nudge.insert((*el_a, *dir_a));
+                                        to_nudge.insert((*el_b, *dir_b));
+                                    }
                                 } else if !*is_plane_a
                                     && !*is_plane_b
                                     && !*is_inverted_a
@@ -205,27 +225,45 @@ impl BakedModel {
                                 }
                             }
                             CoplanarOverlap::ContainedInA => {
-                                // Only solid cuboid back-to-back contacting faces: Face B is completely covered by Cuboid A
-                                if rel.alignment == FaceAlignment::OppositeDirection
+                                if rel.alignment == FaceAlignment::SameDirection
+                                    && !*is_plane_a
+                                    && !*is_plane_b
+                                    && tex_a == tex_b
+                                    && tint_a == tint_b
+                                {
+                                    // Solid Face B is completely covered by coplanar same-direction solid Face A
+                                    to_remove.insert((*el_b, *dir_b));
+                                } else if rel.alignment == FaceAlignment::OppositeDirection
                                     && !*is_plane_a
                                     && !*is_plane_b
                                     && !*is_inverted_a
                                     && !*is_inverted_b
                                 {
+                                    // Solid cuboid back-to-back contacting faces: Face B is completely covered by Cuboid A
                                     to_remove.insert((*el_b, *dir_b));
                                 }
                             }
-                            CoplanarOverlap::ContainedInB
-                                // Only solid cuboid back-to-back contacting faces: Face A is completely covered by Cuboid B
-                                if rel.alignment == FaceAlignment::OppositeDirection
+                            CoplanarOverlap::ContainedInB => {
+                                if rel.alignment == FaceAlignment::SameDirection
+                                    && !*is_plane_a
+                                    && !*is_plane_b
+                                    && tex_a == tex_b
+                                    && tint_a == tint_b
+                                {
+                                    // Solid Face A is completely covered by coplanar same-direction solid Face B
+                                    to_remove.insert((*el_a, *dir_a));
+                                    break;
+                                } else if rel.alignment == FaceAlignment::OppositeDirection
                                     && !*is_plane_a
                                     && !*is_plane_b
                                     && !*is_inverted_a
                                     && !*is_inverted_b
-                                => {
+                                {
+                                    // Solid cuboid back-to-back contacting faces: Face A is completely covered by Cuboid B
                                     to_remove.insert((*el_a, *dir_a));
                                     break;
                                 }
+                            }
                             _ => {}
                         }
                     }
@@ -234,9 +272,27 @@ impl BakedModel {
 
             let elements_removed = to_remove.len();
             if elements_removed > 0 {
-                for (el_idx, dir) in to_remove {
-                    if let Some(el) = self.elements.get_mut(el_idx) {
-                        el.faces.remove(&dir);
+                for (el_idx, dir) in &to_remove {
+                    if let Some(el) = self.elements.get_mut(*el_idx) {
+                        el.faces.remove(dir);
+                    }
+                }
+            }
+            if !to_nudge.is_empty() {
+                const TWO_SIDED_NUDGE: f32 = 1e-4;
+                for (el_idx, dir) in to_nudge {
+                    if to_remove.contains(&(el_idx, dir)) {
+                        continue;
+                    }
+                    if let Some(face) = self
+                        .elements
+                        .get_mut(el_idx)
+                        .and_then(|el| el.faces.get_mut(&dir))
+                    {
+                        let offset = face.normal * TWO_SIDED_NUDGE;
+                        for v in &mut face.vertices {
+                            *v += offset;
+                        }
                     }
                 }
             }

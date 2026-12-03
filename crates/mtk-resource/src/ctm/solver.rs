@@ -1,25 +1,25 @@
 use crate::ctm::algorithms::{
-    solve_compact_ctm_with_tangents, solve_full_ctm_with_tangents,
+    solve_compact_quadrants_with_tangents, solve_full_ctm_with_tangents,
     solve_horizontal_vertical_with_tangents, solve_horizontal_with_tangents,
     solve_overlay_with_tangents, solve_random, solve_repeat_with_tangents, solve_top_with_tangents,
     solve_vertical_horizontal_with_tangents, solve_vertical_with_tangents,
 };
-use crate::ctm::types::{extract_block_name, ConnectLogic, CtmMethod, CtmRule};
+use crate::ctm::types::{extract_block_name, ConnectLogic, CtmMethod, CtmResolvedFace, CtmRule};
 use crate::identifier::{ResourceLocation, DEFAULT_NAMESPACE};
 use glam::IVec3;
 use mtk_core::Direction;
 use std::collections::HashMap;
 
 impl CtmRule {
-    /// Solves the final CTM sub-tile ResourceLocation for this face with explicit 2D face tangents `(up, left)`.
-    pub fn solve_tile_with_tangents<F, S>(
+    /// Solves the final CTM face output (single tile or 4-quadrant compact split) with explicit 2D face tangents `(up, left)`.
+    pub fn solve_face_with_tangents<F, S>(
         &self,
         state: &str,
         face: Direction,
         tangents: (Direction, Direction),
         world_pos: IVec3,
         get_block: &F,
-    ) -> Option<ResourceLocation>
+    ) -> Option<CtmResolvedFace>
     where
         F: Fn(IVec3) -> Option<S>,
         S: AsRef<str>,
@@ -70,33 +70,43 @@ impl CtmRule {
         match &self.method {
             CtmMethod::Full => {
                 let tile_idx = solve_full_ctm_with_tangents(face, tangents, &check_connect);
-                self.tiles.get(tile_idx).and_then(|t| t.clone())
+                self.tile_ref(tile_idx).map(CtmResolvedFace::Single)
             }
             CtmMethod::Compact => {
-                let tile_idx = solve_compact_ctm_with_tangents(face, tangents, &check_connect);
-                self.tiles.get(tile_idx).and_then(|t| t.clone())
+                let [q0, q1, q2, q3] =
+                    solve_compact_quadrants_with_tangents(face, tangents, &check_connect);
+                if q0 == q1 && q1 == q2 && q2 == q3 {
+                    self.tile_ref(q0).map(CtmResolvedFace::Single)
+                } else {
+                    Some(CtmResolvedFace::Quadrants([
+                        self.tile_ref(q0)?,
+                        self.tile_ref(q1)?,
+                        self.tile_ref(q2)?,
+                        self.tile_ref(q3)?,
+                    ]))
+                }
             }
             CtmMethod::Horizontal => {
                 let tile_idx = solve_horizontal_with_tangents(face, tangents, &check_connect);
-                self.tiles.get(tile_idx).and_then(|t| t.clone())
+                self.tile_ref(tile_idx).map(CtmResolvedFace::Single)
             }
             CtmMethod::Vertical => {
                 let tile_idx = solve_vertical_with_tangents(face, tangents, &check_connect);
-                self.tiles.get(tile_idx).and_then(|t| t.clone())
+                self.tile_ref(tile_idx).map(CtmResolvedFace::Single)
             }
             CtmMethod::HorizontalVertical => {
                 let tile_idx =
                     solve_horizontal_vertical_with_tangents(face, tangents, &check_connect);
-                self.tiles.get(tile_idx).and_then(|t| t.clone())
+                self.tile_ref(tile_idx).map(CtmResolvedFace::Single)
             }
             CtmMethod::VerticalHorizontal => {
                 let tile_idx =
                     solve_vertical_horizontal_with_tangents(face, tangents, &check_connect);
-                self.tiles.get(tile_idx).and_then(|t| t.clone())
+                self.tile_ref(tile_idx).map(CtmResolvedFace::Single)
             }
             CtmMethod::Top => {
                 if solve_top_with_tangents(face, tangents, &check_connect) {
-                    self.tiles.first().and_then(|t| t.clone())
+                    self.tile_ref(0).map(CtmResolvedFace::Single)
                 } else {
                     None
                 }
@@ -104,7 +114,7 @@ impl CtmRule {
             CtmMethod::Repeat { width, height } => {
                 let tile_idx =
                     solve_repeat_with_tangents(face, tangents, world_pos, *width, *height)?;
-                self.tiles.get(tile_idx).and_then(|t| t.clone())
+                self.tile_ref(tile_idx).map(CtmResolvedFace::Single)
             }
             CtmMethod::Random {
                 weights,
@@ -126,12 +136,12 @@ impl CtmRule {
                     self.tiles.len(),
                     get_block,
                 );
-                self.tiles.get(chosen_idx).and_then(|t| t.clone())
+                self.tile_ref(chosen_idx).map(CtmResolvedFace::Single)
             }
-            CtmMethod::Fixed => self.tiles.first().and_then(|t| t.clone()),
+            CtmMethod::Fixed => self.tile_ref(0).map(CtmResolvedFace::Single),
             CtmMethod::Overlay => {
                 let tile_idx = solve_overlay_with_tangents(face, tangents, &check_connect)?;
-                self.tiles.get(tile_idx).and_then(|t| t.clone())
+                self.tile_ref(tile_idx).map(CtmResolvedFace::Single)
             }
         }
     }
@@ -201,7 +211,7 @@ impl CtmSolver {
         self.rules_by_tile.contains_key(&base_tile)
     }
 
-    /// Resolves the final CTM tile for a block face given its state, orientation, position, and neighbor query closure.
+    /// Resolves the final CTM face output for a block face given its state, orientation, position, and neighbor query closure.
     /// Uses canonical face tangents.
     pub fn resolve_face<F, S>(
         &self,
@@ -211,7 +221,7 @@ impl CtmSolver {
         base_tile: Option<&ResourceLocation>,
         biome: Option<&str>,
         get_block: F,
-    ) -> Option<ResourceLocation>
+    ) -> Option<CtmResolvedFace>
     where
         F: Fn(IVec3) -> Option<S>,
         S: AsRef<str>,
@@ -227,7 +237,7 @@ impl CtmSolver {
         )
     }
 
-    /// Resolves the final CTM tile for a block face with explicit 2D face tangents `(up, left)`.
+    /// Resolves the final CTM face output for a block face with explicit 2D face tangents `(up, left)`.
     pub fn resolve_face_with_tangents<F, S>(
         &self,
         state: &str,
@@ -237,7 +247,7 @@ impl CtmSolver {
         base_tile: Option<&ResourceLocation>,
         biome: Option<&str>,
         get_block: F,
-    ) -> Option<ResourceLocation>
+    ) -> Option<CtmResolvedFace>
     where
         F: Fn(IVec3) -> Option<S>,
         S: AsRef<str>,
@@ -258,10 +268,10 @@ impl CtmSolver {
             for &idx in rule_indices {
                 let rule = &self.rules[idx];
                 if rule.matches_block(state, face, world_pos, base_tile, biome) {
-                    if let Some(tile) =
-                        rule.solve_tile_with_tangents(state, face, tangents, world_pos, &get_block)
+                    if let Some(resolved) =
+                        rule.solve_face_with_tangents(state, face, tangents, world_pos, &get_block)
                     {
-                        return Some(tile);
+                        return Some(resolved);
                     }
                 }
             }
@@ -273,10 +283,10 @@ impl CtmSolver {
                 for &idx in rule_indices {
                     let rule = &self.rules[idx];
                     if rule.matches_block(state, face, world_pos, base_tile, biome) {
-                        if let Some(tile) = rule
-                            .solve_tile_with_tangents(state, face, tangents, world_pos, &get_block)
+                        if let Some(resolved) = rule
+                            .solve_face_with_tangents(state, face, tangents, world_pos, &get_block)
                         {
-                            return Some(tile);
+                            return Some(resolved);
                         }
                     }
                 }

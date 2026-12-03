@@ -1,12 +1,20 @@
 use glam::IVec3;
 use mtk_core::Direction;
 
-/// Solves 5-tile compact CTM pattern using explicit 2D face tangents `(up, left)`.
-pub(crate) fn solve_compact_ctm_with_tangents<F>(
+/// Solves 5-tile compact CTM (OptiFine `ctm_compact` & Chisel/CTM Mod `CTM`) per quadrant
+/// using explicit 2D face tangents `(up, left)`.
+///
+/// Returns `[TL, TR, BL, BR]` tile indices in `0..=4`:
+/// - `0`: isolated corner (both H and V borders)
+/// - `1`: fully connected inner (no borders)
+/// - `2`: vertical connection only (left/right borders)
+/// - `3`: horizontal connection only (top/bottom borders)
+/// - `4`: inner corner dot (H and V connected, diagonal not connected)
+pub(crate) fn solve_compact_quadrants_with_tangents<F>(
     _face: Direction,
     tangents: (Direction, Direction),
     check_connect: &F,
-) -> usize
+) -> [usize; 4]
 where
     F: Fn(IVec3) -> bool,
 {
@@ -14,30 +22,35 @@ where
     let down = up.opposite();
     let right = left.opposite();
 
-    let up_c = check_connect(up.offset());
-    let down_c = check_connect(down.offset());
-    let left_c = check_connect(left.offset());
-    let right_c = check_connect(right.offset());
+    let u_off = up.offset();
+    let d_off = down.offset();
+    let l_off = left.offset();
+    let r_off = right.offset();
 
-    let v = up_c && down_c;
-    let h = left_c && right_c;
-    let any_v = up_c || down_c;
-    let any_h = left_c || right_c;
+    let up_c = check_connect(u_off);
+    let down_c = check_connect(d_off);
+    let left_c = check_connect(l_off);
+    let right_c = check_connect(r_off);
 
-    match (any_v, any_h) {
-        (true, true) => {
-            let ul = check_connect(up.offset() + left.offset());
-            let ur = check_connect(up.offset() + right.offset());
-            let dl = check_connect(down.offset() + left.offset());
-            let dr = check_connect(down.offset() + right.offset());
-            if v && h && ul && ur && dl && dr {
-                1
-            } else {
-                4
+    let pick = |h_conn: bool, v_conn: bool, diag_off: IVec3| -> usize {
+        match (h_conn, v_conn) {
+            (false, false) => 0,
+            (false, true) => 2,
+            (true, false) => 3,
+            (true, true) => {
+                if check_connect(diag_off) {
+                    1
+                } else {
+                    4
+                }
             }
         }
-        (true, false) => 2,
-        (false, true) => 3,
-        (false, false) => 0,
-    }
+    };
+
+    [
+        pick(left_c, up_c, u_off + l_off),    // TL
+        pick(right_c, up_c, u_off + r_off),   // TR
+        pick(left_c, down_c, d_off + l_off),  // BL
+        pick(right_c, down_c, d_off + r_off), // BR
+    ]
 }

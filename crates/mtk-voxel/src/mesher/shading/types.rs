@@ -168,3 +168,11 @@ pub struct ResolvedFaceShading<'a> {
     pub anim_frame_size: [f32; 3],
     pub average_color: [f32; 4],
 }
+
+/// Output of dynamic CTM face shading resolution: either a single quad or a 4-quadrant split
+/// (ordered by geometric sub-quad `[near v0, near v1, near v2, near v3]`).
+#[derive(Debug, Clone)]
+pub enum ResolvedFaceOutput<'a> {
+    Single(ResolvedFaceShading<'a>),
+    Quadrants(Box<[ResolvedFaceShading<'a>; 4]>),
+}

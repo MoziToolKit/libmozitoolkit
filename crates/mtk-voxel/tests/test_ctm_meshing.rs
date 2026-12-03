@@ -211,3 +211,38 @@ fn unrelated_ctm_rules_leave_the_mesh_unchanged() {
     assert_eq!(with_ctm.face_materials, without_ctm.face_materials);
     assert_eq!(with_ctm.face_tint_indices, without_ctm.face_tint_indices);
 }
+
+#[test]
+fn test_ctm_compact_emits_quadrant_subquads_only_on_connected_faces() {
+    let mut world = VoxelStorage::new();
+    world.set_bounds(0, 0, 0, 16, 16, 16);
+    // Two adjacent glass blocks along X: (2,2,2) and (3,2,2)
+    world.set_block(2, 2, 2, "minecraft:glass", None);
+    world.set_block(3, 2, 2, "minecraft:glass", None);
+
+    let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let culler = FaceCuller::default();
+    let rule = CtmRule::parse_properties(
+        "optifine/ctm/compact/glass.properties",
+        "minecraft",
+        "matchBlocks=minecraft:glass\nmethod=ctm_compact\ntiles=0-4\n",
+    )
+    .unwrap();
+
+    let config = MesherConfig {
+        ctm_solver: Some(Arc::new(CtmSolver::new(vec![rule]))),
+        enable_greedy_meshing: false,
+        ..Default::default()
+    };
+
+    let mesh = SectionMesher::mesh_section(&padded, &culler, |_| ModelSource::None, &config);
+    // Two adjacent blocks have 10 exposed outer faces:
+    // - 2 end caps (West of x=2, East of x=3): isolated (all 4 quadrants == tile 0) -> 1 quad each = 2 quads
+    // - 8 side faces (North, South, Up, Down on each of 2 blocks): connected on 1 side -> 4 sub-quads each = 32 quads
+    // Total = 34 quads!
+    assert_eq!(
+        mesh.face_count(),
+        34,
+        "Expected 2 single-quad end caps + 8*4 quadrant-split side faces = 34 quads"
+    );
+}

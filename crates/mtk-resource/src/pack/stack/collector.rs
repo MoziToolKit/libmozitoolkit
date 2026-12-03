@@ -24,36 +24,49 @@ enum PendingSprite {
 }
 
 impl ResourcePackStack {
-    /// Scan all active resource packs and load all OptiFine / Continuity CTM rules.
+    /// Scan all active resource packs and load all OptiFine / Continuity / Chisel CTM rules.
     pub fn load_ctm_rules(&self) -> Result<Vec<crate::ctm::CtmRule>, ResourceError> {
         let mut rules = Vec::new();
+        let mut chisel_entries = Vec::new();
 
         for file in self.list_asset_files("assets/") {
-            if !file.ends_with(".properties") {
-                continue;
-            }
-            if !file.contains("/optifine/ctm/") && !file.contains("/textures/") {
-                continue;
-            }
+            if file.ends_with(".properties") {
+                if !file.contains("/optifine/ctm/") && !file.contains("/textures/") {
+                    continue;
+                }
 
-            if let Some(bytes) = self.open_asset_raw(&file)? {
-                if let Ok(content) = std::str::from_utf8(&bytes) {
-                    let parts: Vec<&str> = file.split('/').collect();
-                    let namespace = if parts.len() > 1 {
-                        parts[1]
-                    } else {
-                        crate::identifier::DEFAULT_NAMESPACE
-                    };
-                    let rel_path = parts[2..].join("/");
-                    if let Some(rule) =
-                        crate::CtmRule::parse_properties(&rel_path, namespace, content)
-                    {
-                        rules.push(rule);
+                if let Some(bytes) = self.open_asset_raw(&file)? {
+                    if let Ok(content) = std::str::from_utf8(&bytes) {
+                        let parts: Vec<&str> = file.split('/').collect();
+                        let namespace = if parts.len() > 1 {
+                            parts[1]
+                        } else {
+                            crate::identifier::DEFAULT_NAMESPACE
+                        };
+                        let rel_path = parts[2..].join("/");
+                        if let Some(rule) =
+                            crate::CtmRule::parse_properties(&rel_path, namespace, content)
+                        {
+                            rules.push(rule);
+                        }
+                    }
+                }
+            } else if file.ends_with(".png.mcmeta") && file.contains("/textures/") {
+                if let Some(base_sprite) =
+                    ResourceLocation::from_asset_path(&file, "textures", "png.mcmeta")
+                {
+                    if let Some(bytes) = self.open_asset_raw(&file)? {
+                        if let Some(entry) =
+                            crate::ctm::mcmeta::parse_chisel_ctm_mcmeta(&base_sprite, &file, &bytes)
+                        {
+                            chisel_entries.push(entry);
+                        }
                     }
                 }
             }
         }
 
+        rules.extend(crate::ctm::mcmeta::finalize_chisel_entries(chisel_entries));
         rules.sort_by_key(|r| std::cmp::Reverse(r.priority));
         Ok(rules)
     }

@@ -374,3 +374,109 @@ fn test_cross_emissive_coplanar_deduplication() {
     assert_eq!(remaining_faces.len(), 1);
     assert_eq!(remaining_faces[0].texture, "minecraft:block/firefly_bush");
 }
+
+#[test]
+fn test_zero_thickness_plane_same_tex_culls_backface_and_diff_tex_nudges() {
+    use mtk_core::Direction;
+
+    // 1. Single zero-thickness plane with identical texture on front/back -> cull 1 back face
+    let mut baker = mtk_model::ModelBaker::new();
+    let same_tex_loader = |model_id: &str| {
+        if model_id == "yuushya:block/poster_same" {
+            let json = r##"{
+                "textures": { "p": "yuushya:block/poster" },
+                "elements": [{
+                    "from": [0, 0, 8],
+                    "to": [16, 16, 8],
+                    "faces": {
+                        "north": { "uv": [0, 0, 16, 16], "texture": "#p" },
+                        "south": { "uv": [0, 0, 16, 16], "texture": "#p" }
+                    }
+                }]
+            }"##;
+            serde_json::from_str::<mtk_model::BlockModelJson>(json).ok()
+        } else {
+            None
+        }
+    };
+    let mut same_model = baker
+        .bake_blockstate("yuushya:poster_same", None, same_tex_loader)
+        .unwrap();
+    same_model.deduplicate_faces();
+    let total_same: usize = same_model.elements.iter().map(|e| e.faces.len()).sum();
+    assert_eq!(
+        total_same, 1,
+        "Same-texture zero-thickness opposing faces must be culled to 1 double-sided face"
+    );
+
+    // 2. Single zero-thickness plane with distinct front/back textures -> keep both, nudged apart
+    let diff_tex_loader = |model_id: &str| {
+        if model_id == "yuushya:block/painting_dual" {
+            let json = r##"{
+                "textures": { "front": "yuushya:block/art", "back": "yuushya:block/back" },
+                "elements": [{
+                    "from": [0, 0, 8],
+                    "to": [16, 16, 8],
+                    "faces": {
+                        "north": { "uv": [0, 0, 16, 16], "texture": "#front" },
+                        "south": { "uv": [0, 0, 16, 16], "texture": "#back" }
+                    }
+                }]
+            }"##;
+            serde_json::from_str::<mtk_model::BlockModelJson>(json).ok()
+        } else {
+            None
+        }
+    };
+    let mut diff_model = baker
+        .bake_blockstate("yuushya:painting_dual", None, diff_tex_loader)
+        .unwrap();
+    diff_model.deduplicate_faces();
+    assert_eq!(diff_model.elements[0].faces.len(), 2);
+    let north_z = diff_model.elements[0].faces[&Direction::North].vertices[0].z;
+    let south_z = diff_model.elements[0].faces[&Direction::South].vertices[0].z;
+    assert!(
+        (south_z - north_z) >= 1.5e-4,
+        "Distinct-texture opposing zero-thickness faces must be nudged apart (north_z={north_z}, south_z={south_z})"
+    );
+}
+
+#[test]
+fn test_solid_coplanar_contained_same_tex_face_removed() {
+    let mut baker = mtk_model::ModelBaker::new();
+    let loader = |model_id: &str| {
+        if model_id == "yuushya:block/flush_boxes" {
+            let json = r##"{
+                "textures": { "wood": "minecraft:block/oak_planks" },
+                "elements": [
+                    {
+                        "from": [0, 0, 0],
+                        "to": [16, 16, 4],
+                        "faces": {
+                            "north": { "uv": [0, 0, 16, 16], "texture": "#wood" }
+                        }
+                    },
+                    {
+                        "from": [4, 4, 0],
+                        "to": [12, 12, 2],
+                        "faces": {
+                            "north": { "uv": [4, 4, 12, 12], "texture": "#wood" }
+                        }
+                    }
+                ]
+            }"##;
+            serde_json::from_str::<mtk_model::BlockModelJson>(json).ok()
+        } else {
+            None
+        }
+    };
+    let mut baked = baker
+        .bake_blockstate("yuushya:flush_boxes", None, loader)
+        .unwrap();
+    baked.deduplicate_faces();
+    let remaining: usize = baked.elements.iter().map(|e| e.faces.len()).sum();
+    assert_eq!(
+        remaining, 1,
+        "Smaller solid face completely covered by coplanar same-texture solid face must be removed"
+    );
+}

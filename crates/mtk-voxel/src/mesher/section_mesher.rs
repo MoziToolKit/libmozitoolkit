@@ -14,7 +14,8 @@ use crate::types::MesherConfig;
 
 use super::collector::FaceAttributesCollector;
 use super::emitter::{
-    emit_baked_face, emit_obj_quad_face, emit_obj_tri_faces, emit_unit_cube_face,
+    emit_baked_face, emit_obj_quad_face, emit_obj_tri_faces, emit_quadrant_split_face,
+    emit_unit_cube_face, unit_cube_face_vertices,
 };
 use super::grid_pool::UNIT_CUBE_CORNERS;
 use super::palette_entry::{
@@ -23,7 +24,7 @@ use super::palette_entry::{
 use super::shading::{
     resolve_model_face_shading, resolve_palette_meshing_data_for_state,
     resolve_unit_cube_face_shading, sample_quad_corner_biome_tints, ModelSource,
-    PaletteMeshingData, PreResolvedModelFace,
+    PaletteMeshingData, PreResolvedModelFace, ResolvedFaceOutput,
 };
 
 /// High-performance mesh generator for individual and batch chunk sections.
@@ -277,7 +278,7 @@ impl SectionMesher {
                                     [1.0, 1.0, 1.0, 1.0]
                                 };
 
-                                let shading = resolve_model_face_shading(
+                                let shading_out = resolve_model_face_shading(
                                     mf,
                                     state_str,
                                     block_pos,
@@ -288,52 +289,88 @@ impl SectionMesher {
 
                                 let corner_offsets = quad_corner_offsets(&face.vertices);
 
-                                let (final_tint_data, corner_tint_colors) =
-                                    sample_quad_corner_biome_tints(
-                                        padded.biome_data.as_deref(),
-                                        lx,
-                                        ly,
-                                        lz,
-                                        &corner_offsets,
-                                        shading.tint_data,
-                                        shading.tint_color,
-                                        config.colormaps.as_deref(),
-                                        config.smooth_biome_blend,
-                                    );
+                                match shading_out {
+                                    ResolvedFaceOutput::Single(shading) => {
+                                        let (final_tint_data, corner_tint_colors) =
+                                            sample_quad_corner_biome_tints(
+                                                padded.biome_data.as_deref(),
+                                                lx,
+                                                ly,
+                                                lz,
+                                                &corner_offsets,
+                                                shading.tint_data,
+                                                shading.tint_color,
+                                                config.colormaps.as_deref(),
+                                                config.smooth_biome_blend,
+                                            );
 
-                                if let (Some(g_dir), Some(acc)) = (greedy_dir, greedy_acc.as_mut())
-                                {
-                                    if acc.try_insert_baked(
-                                        g_dir,
-                                        lx,
-                                        ly,
-                                        lz,
-                                        block_pos,
-                                        face,
-                                        ao_brightness,
-                                        &shading,
-                                        final_tint_data,
-                                        corner_tint_colors,
-                                        &mut collector,
-                                    ) {
-                                        return;
+                                        if let (Some(g_dir), Some(acc)) =
+                                            (greedy_dir, greedy_acc.as_mut())
+                                        {
+                                            if acc.try_insert_baked(
+                                                g_dir,
+                                                lx,
+                                                ly,
+                                                lz,
+                                                block_pos,
+                                                face,
+                                                ao_brightness,
+                                                &shading,
+                                                final_tint_data,
+                                                corner_tint_colors,
+                                                &mut collector,
+                                            ) {
+                                                return;
+                                            }
+                                        }
+
+                                        emit_baked_face(
+                                            &mut mesh,
+                                            face,
+                                            wx + plant_offset.x,
+                                            wy + plant_offset.y,
+                                            wz + plant_offset.z,
+                                            ao_brightness,
+                                            config,
+                                            &mut collector,
+                                            &shading,
+                                            final_tint_data,
+                                            corner_tint_colors,
+                                            block_pos,
+                                        );
+                                    }
+                                    ResolvedFaceOutput::Quadrants(quads) => {
+                                        let (final_tint_data, corner_tint_colors) =
+                                            sample_quad_corner_biome_tints(
+                                                padded.biome_data.as_deref(),
+                                                lx,
+                                                ly,
+                                                lz,
+                                                &corner_offsets,
+                                                quads[0].tint_data,
+                                                quads[0].tint_color,
+                                                config.colormaps.as_deref(),
+                                                config.smooth_biome_blend,
+                                            );
+                                        emit_quadrant_split_face(
+                                            &mut mesh,
+                                            face.vertices,
+                                            face.normal,
+                                            wx + plant_offset.x,
+                                            wy + plant_offset.y,
+                                            wz + plant_offset.z,
+                                            ao_brightness,
+                                            config,
+                                            &mut collector,
+                                            &quads,
+                                            final_tint_data,
+                                            corner_tint_colors,
+                                            block_pos,
+                                            face.tint_index,
+                                            face.uv_rot,
+                                        );
                                     }
                                 }
-
-                                emit_baked_face(
-                                    &mut mesh,
-                                    face,
-                                    wx + plant_offset.x,
-                                    wy + plant_offset.y,
-                                    wz + plant_offset.z,
-                                    ao_brightness,
-                                    config,
-                                    &mut collector,
-                                    &shading,
-                                    final_tint_data,
-                                    corner_tint_colors,
-                                    block_pos,
-                                );
                             };
 
                         // 1. Process 6 cull directions (Directional Fast-Path)
@@ -542,7 +579,7 @@ impl SectionMesher {
                             };
 
                             let pre_face = &cube_faces[dir.to_index()];
-                            let shading = resolve_unit_cube_face_shading(
+                            let shading_out = resolve_unit_cube_face_shading(
                                 pre_face,
                                 dir,
                                 state_str,
@@ -554,57 +591,94 @@ impl SectionMesher {
 
                             let dir_idx = dir.to_index();
                             let corners = UNIT_CUBE_CORNERS[dir_idx];
-                            let (final_tint_data, corner_tint_colors) =
-                                sample_quad_corner_biome_tints(
-                                    padded.biome_data.as_deref(),
-                                    lx,
-                                    ly,
-                                    lz,
-                                    &corners,
-                                    shading.tint_data,
-                                    shading.tint_color,
-                                    config.colormaps.as_deref(),
-                                    config.smooth_biome_blend,
-                                );
 
-                            if let Some(acc) = greedy_acc.as_mut() {
-                                if plant_offset == glam::Vec3::ZERO
-                                    && acc.try_insert_unit_cube(
+                            match shading_out {
+                                ResolvedFaceOutput::Single(shading) => {
+                                    let (final_tint_data, corner_tint_colors) =
+                                        sample_quad_corner_biome_tints(
+                                            padded.biome_data.as_deref(),
+                                            lx,
+                                            ly,
+                                            lz,
+                                            &corners,
+                                            shading.tint_data,
+                                            shading.tint_color,
+                                            config.colormaps.as_deref(),
+                                            config.smooth_biome_blend,
+                                        );
+
+                                    if let Some(acc) = greedy_acc.as_mut() {
+                                        if plant_offset == glam::Vec3::ZERO
+                                            && acc.try_insert_unit_cube(
+                                                dir,
+                                                lx,
+                                                ly,
+                                                lz,
+                                                block_pos,
+                                                ao_brightness,
+                                                &shading,
+                                                final_tint_data,
+                                                corner_tint_colors,
+                                                &mut collector,
+                                            )
+                                        {
+                                            continue;
+                                        }
+                                    }
+
+                                    let grid_ctx = grid_pool
+                                        .as_mut()
+                                        .map(|pool| (pool, [lx, ly, lz], world_origin));
+
+                                    emit_unit_cube_face(
+                                        &mut mesh,
                                         dir,
-                                        lx,
-                                        ly,
-                                        lz,
-                                        block_pos,
+                                        wx + plant_offset.x,
+                                        wy + plant_offset.y,
+                                        wz + plant_offset.z,
                                         ao_brightness,
+                                        config,
+                                        &mut collector,
                                         &shading,
                                         final_tint_data,
                                         corner_tint_colors,
+                                        block_pos,
+                                        grid_ctx,
+                                    );
+                                }
+                                ResolvedFaceOutput::Quadrants(quads) => {
+                                    has_non_grid_geometry = true;
+                                    let (final_tint_data, corner_tint_colors) =
+                                        sample_quad_corner_biome_tints(
+                                            padded.biome_data.as_deref(),
+                                            lx,
+                                            ly,
+                                            lz,
+                                            &corners,
+                                            quads[0].tint_data,
+                                            quads[0].tint_color,
+                                            config.colormaps.as_deref(),
+                                            config.smooth_biome_blend,
+                                        );
+                                    emit_quadrant_split_face(
+                                        &mut mesh,
+                                        unit_cube_face_vertices(dir),
+                                        dir.normal(),
+                                        wx + plant_offset.x,
+                                        wy + plant_offset.y,
+                                        wz + plant_offset.z,
+                                        ao_brightness,
+                                        config,
                                         &mut collector,
-                                    )
-                                {
-                                    continue;
+                                        &quads,
+                                        final_tint_data,
+                                        corner_tint_colors,
+                                        block_pos,
+                                        -1,
+                                        0.0,
+                                    );
                                 }
                             }
-
-                            let grid_ctx = grid_pool
-                                .as_mut()
-                                .map(|pool| (pool, [lx, ly, lz], world_origin));
-
-                            emit_unit_cube_face(
-                                &mut mesh,
-                                dir,
-                                wx + plant_offset.x,
-                                wy + plant_offset.y,
-                                wz + plant_offset.z,
-                                ao_brightness,
-                                config,
-                                &mut collector,
-                                &shading,
-                                final_tint_data,
-                                corner_tint_colors,
-                                block_pos,
-                                grid_ctx,
-                            );
                         }
                     }
                 }

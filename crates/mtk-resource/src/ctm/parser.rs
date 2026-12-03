@@ -190,13 +190,8 @@ pub(crate) fn parse_ctm_properties(
     let mut match_tiles = Vec::new();
     if let Some(mt) = props.get("matchtiles") {
         for token in mt.split_whitespace() {
-            let clean = token.strip_suffix(".png").unwrap_or(token);
-            if clean.contains(':') {
-                if let Ok(loc) = ResourceLocation::parse(clean) {
-                    match_tiles.push(loc);
-                }
-            } else {
-                match_tiles.push(ResourceLocation::new(namespace, format!("block/{}", clean)));
+            if let Some(loc) = parse_ctm_tile_matcher(token, namespace) {
+                match_tiles.push(loc);
             }
         }
     }
@@ -223,15 +218,7 @@ pub(crate) fn parse_ctm_properties(
     let connect_logic = if let Some(ct) = props.get("connecttiles") {
         let list = ct
             .split_whitespace()
-            .map(|s| {
-                let clean = s.strip_suffix(".png").unwrap_or(s);
-                if clean.contains(':') {
-                    ResourceLocation::parse(clean)
-                        .unwrap_or_else(|_| ResourceLocation::new(namespace, clean))
-                } else {
-                    ResourceLocation::new(namespace, format!("block/{}", clean))
-                }
-            })
+            .filter_map(|s| parse_ctm_tile_matcher(s, namespace))
             .collect();
         ConnectLogic::Textures(list)
     } else if let Some(cb) = props.get("connectblocks") {
@@ -346,6 +333,7 @@ pub(crate) fn parse_ctm_properties(
         priority,
         method,
         tiles,
+        tile_uv_rects: Vec::new(),
         match_blocks,
         match_tiles,
         connect_logic,
@@ -357,4 +345,30 @@ pub(crate) fn parse_ctm_properties(
         tint_index,
         tint_block,
     })
+}
+
+/// Normalizes an OptiFine `matchTiles` / `connectTiles` token into a canonical atlas sprite
+/// `ResourceLocation` (stripping `.png` and any leading `textures/` prefix).
+fn parse_ctm_tile_matcher(token: &str, default_namespace: &str) -> Option<ResourceLocation> {
+    let clean = token.strip_suffix(".png").unwrap_or(token).trim();
+    if clean.is_empty() {
+        return None;
+    }
+    let (ns, raw_path) = match clean.split_once(':') {
+        Some((ns, p)) => (ns, p),
+        None => (default_namespace, clean),
+    };
+    let path = raw_path
+        .trim_start_matches('/')
+        .strip_prefix("textures/")
+        .unwrap_or_else(|| raw_path.trim_start_matches('/'));
+    if path.is_empty() {
+        return None;
+    }
+    let final_path = if !clean.contains(':') && !path.contains('/') {
+        format!("block/{path}")
+    } else {
+        path.to_string()
+    };
+    Some(ResourceLocation::new(ns, final_path))
 }

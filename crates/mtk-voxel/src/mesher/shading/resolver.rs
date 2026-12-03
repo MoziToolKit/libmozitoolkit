@@ -7,7 +7,170 @@ use crate::mesher::tint::compute_face_tint;
 use crate::types::MesherConfig;
 
 use super::anim::{extract_anim_metrics, lookup_animated_from_cache};
-use super::types::{PreResolvedFace, PreResolvedModelFace, ResolvedFaceShading};
+use super::types::{
+    PreResolvedFace, PreResolvedModelFace, ResolvedFaceOutput, ResolvedFaceShading,
+};
+
+const UNIT_CUBE_IMAGE_UVS: [Vec2; 4] = [
+    Vec2::new(0.0, 0.0),
+    Vec2::new(0.0, 1.0),
+    Vec2::new(1.0, 1.0),
+    Vec2::new(1.0, 0.0),
+];
+
+/// Builds a `ResolvedFaceShading` for a single resolved CTM tile with optional sprite-sheet
+/// `uv_rect` (`[u0, v0, u1, v1]` in top-left image space) and per-corner image-space UVs.
+fn build_ctm_tile_shading<'a>(
+    tile: &mtk_resource::CtmTileRef,
+    image_uvs: [Vec2; 4],
+    is_subquad: bool,
+    state_str: &str,
+    tint_index: i16,
+    pre_face: &'a PreResolvedFace,
+    config: &MesherConfig,
+) -> Option<ResolvedFaceShading<'a>> {
+    let [ru0, rv0, ru1, rv1] = tile.uv_rect;
+    let ru_span = ru1 - ru0;
+    let rv_span = rv1 - rv0;
+    let map_img = |uv: Vec2| -> (f32, f32) { (ru0 + uv.x * ru_span, rv0 + uv.y * rv_span) };
+
+    if let Some(atlas) = &config.atlas_address_map {
+        let mut atlas_loc = atlas.lookup(&tile.location)?;
+        if config.enable_animated_textures {
+            if let Some(anim_loc) = lookup_animated_from_cache(
+                &tile.location.as_string(),
+                config.custom_aliases.as_deref(),
+                atlas,
+            ) {
+                atlas_loc = anim_loc;
+            }
+        } else if atlas_loc.is_animated {
+            if let Some(static_loc) = atlas.lookup_static(&tile.location) {
+                atlas_loc = static_loc;
+            }
+        }
+        let u_min = atlas_loc.frame_0_uv_bounds[0];
+        let v_min = atlas_loc.frame_0_uv_bounds[1];
+        let u_span = atlas_loc.frame_0_uv_bounds[2] - u_min;
+        let v_span = atlas_loc.frame_0_uv_bounds[3] - v_min;
+        let remapped = image_uvs.map(|uv| {
+            let (su, sv) = map_img(uv);
+            Vec2::new(u_min + su * u_span, v_min + (1.0 - sv) * v_span)
+        });
+        let ctm_key = tile.location.as_string();
+        let (td, tc) = compute_face_tint(
+            &ctm_key,
+            state_str,
+            tint_index,
+            config.biome_resolver.as_deref(),
+            config.colormaps.as_deref(),
+        );
+        let (timing, fsize) = extract_anim_metrics(Some(atlas_loc));
+        let avg_col = atlas_loc
+            .average_color
+            .as_deref()
+            .map(mtk_material::hex_to_linear_rgba)
+            .unwrap_or(pre_face.average_color);
+        Some(ResolvedFaceShading {
+            texture_key: Cow::Owned(ctm_key),
+            override_uvs: Some(remapped),
+            mat_slot: atlas_loc.chunk_id,
+            chunk_id: atlas_loc.chunk_id as i32,
+            tint_data: td,
+            tint_color: tc,
+            anim_timing: timing,
+            anim_frame_size: fsize,
+            average_color: avg_col,
+        })
+    } else {
+        let ctm_key = tile.location.as_string();
+        let (td, tc) = compute_face_tint(
+            &ctm_key,
+            state_str,
+            tint_index,
+            config.biome_resolver.as_deref(),
+            config.colormaps.as_deref(),
+        );
+        let has_subrect = tile.uv_rect != [0.0, 0.0, 1.0, 1.0];
+        let override_uvs = if has_subrect || is_subquad {
+            Some(image_uvs.map(|uv| {
+                let (su, sv) = map_img(uv);
+                Vec2::new(su, 1.0 - sv)
+            }))
+        } else {
+            None
+        };
+        Some(ResolvedFaceShading {
+            texture_key: Cow::Owned(ctm_key),
+            override_uvs,
+            mat_slot: pre_face.mat_slot,
+            chunk_id: 0,
+            tint_data: td,
+            tint_color: tc,
+            anim_timing: pre_face.anim_timing,
+            anim_frame_size: pre_face.anim_frame_size,
+            average_color: pre_face.average_color,
+        })
+    }
+}
+
+/// Resolves a `CtmResolvedFace` (`Single` or 4-quadrant `Quadrants`) into `ResolvedFaceOutput`.
+fn resolve_ctm_face_output<'a>(
+    resolved: &mtk_resource::CtmResolvedFace,
+    face_image_uvs: [Vec2; 4],
+    state_str: &str,
+    tint_index: i16,
+    pre_face: &'a PreResolvedFace,
+    config: &MesherConfig,
+) -> Option<ResolvedFaceOutput<'a>> {
+    match resolved {
+        mtk_resource::CtmResolvedFace::Single(tile) => build_ctm_tile_shading(
+            tile,
+            face_image_uvs,
+            false,
+            state_str,
+            tint_index,
+            pre_face,
+            config,
+        )
+        .map(ResolvedFaceOutput::Single),
+        mtk_resource::CtmResolvedFace::Quadrants(quads) => {
+            let [u0, u1, u2, u3] = face_image_uvs;
+            let m01 = (u0 + u1) * 0.5;
+            let m12 = (u1 + u2) * 0.5;
+            let m23 = (u2 + u3) * 0.5;
+            let m30 = (u3 + u0) * 0.5;
+            let uc = (u0 + u1 + u2 + u3) * 0.25;
+
+            let sub_uvs = [
+                [u0, m01, uc, m30],
+                [m01, u1, m12, uc],
+                [uc, m12, u2, m23],
+                [m30, uc, m23, u3],
+            ];
+
+            let mut out: [Option<ResolvedFaceShading<'a>>; 4] = [None, None, None, None];
+            for (k, sub_uv) in sub_uvs.into_iter().enumerate() {
+                let centroid = (sub_uv[0] + sub_uv[1] + sub_uv[2] + sub_uv[3]) * 0.25;
+                let q_idx =
+                    (if centroid.y >= 0.5 { 2 } else { 0 }) + usize::from(centroid.x >= 0.5);
+                out[k] = build_ctm_tile_shading(
+                    &quads[q_idx],
+                    sub_uv,
+                    true,
+                    state_str,
+                    tint_index,
+                    pre_face,
+                    config,
+                );
+            }
+            let [Some(s0), Some(s1), Some(s2), Some(s3)] = out else {
+                return None;
+            };
+            Some(ResolvedFaceOutput::Quadrants(Box::new([s0, s1, s2, s3])))
+        }
+    }
+}
 
 /// Dynamically resolves CTM overrides for a BakedModel face, falling back to pre-resolved shading.
 pub fn resolve_model_face_shading<'a, 'b, F>(
@@ -17,7 +180,7 @@ pub fn resolve_model_face_shading<'a, 'b, F>(
     config: &MesherConfig,
     ctm_active: bool,
     get_neighbor_state: F,
-) -> ResolvedFaceShading<'a>
+) -> ResolvedFaceOutput<'a>
 where
     F: Fn(IVec3) -> Option<&'b str>,
 {
@@ -33,7 +196,7 @@ where
         };
         let tangents =
             mtk_core::derive_quad_face_tangents(&face.vertices, &face.uvs, face_dir, true);
-        if let Some(resolved_loc) = solver.resolve_face_with_tangents(
+        if let Some(resolved) = solver.resolve_face_with_tangents(
             state_str,
             face_dir,
             tangents,
@@ -42,94 +205,20 @@ where
             None,
             get_neighbor_state,
         ) {
-            if let Some(atlas) = &config.atlas_address_map {
-                if let Some(mut atlas_loc) = atlas.lookup(&resolved_loc) {
-                    if config.enable_animated_textures {
-                        if let Some(anim_loc) = lookup_animated_from_cache(
-                            &resolved_loc.as_string(),
-                            config.custom_aliases.as_deref(),
-                            atlas,
-                        ) {
-                            atlas_loc = anim_loc;
-                        }
-                    } else if atlas_loc.is_animated {
-                        if let Some(static_loc) = atlas.lookup_static(&resolved_loc) {
-                            atlas_loc = static_loc;
-                        }
-                    }
-                    let u_min = atlas_loc.frame_0_uv_bounds[0];
-                    let v_min = atlas_loc.frame_0_uv_bounds[1];
-                    let u_span = atlas_loc.frame_0_uv_bounds[2] - u_min;
-                    let v_span = atlas_loc.frame_0_uv_bounds[3] - v_min;
-                    let remapped = [
-                        Vec2::new(
-                            u_min + face.uvs[0].x * u_span,
-                            v_min + (1.0 - face.uvs[0].y) * v_span,
-                        ),
-                        Vec2::new(
-                            u_min + face.uvs[1].x * u_span,
-                            v_min + (1.0 - face.uvs[1].y) * v_span,
-                        ),
-                        Vec2::new(
-                            u_min + face.uvs[2].x * u_span,
-                            v_min + (1.0 - face.uvs[2].y) * v_span,
-                        ),
-                        Vec2::new(
-                            u_min + face.uvs[3].x * u_span,
-                            v_min + (1.0 - face.uvs[3].y) * v_span,
-                        ),
-                    ];
-                    let ctm_key = resolved_loc.as_string();
-                    let (td, tc) = compute_face_tint(
-                        &ctm_key,
-                        state_str,
-                        face.tint_index,
-                        config.biome_resolver.as_deref(),
-                        config.colormaps.as_deref(),
-                    );
-                    let (timing, fsize) = extract_anim_metrics(Some(atlas_loc));
-                    let avg_col = atlas_loc
-                        .average_color
-                        .as_deref()
-                        .map(mtk_material::hex_to_linear_rgba)
-                        .unwrap_or(pre_face.average_color);
-                    return ResolvedFaceShading {
-                        texture_key: Cow::Owned(ctm_key),
-                        override_uvs: Some(remapped),
-                        mat_slot: atlas_loc.chunk_id,
-                        chunk_id: atlas_loc.chunk_id as i32,
-                        tint_data: td,
-                        tint_color: tc,
-                        anim_timing: timing,
-                        anim_frame_size: fsize,
-                        average_color: avg_col,
-                    };
-                }
-            } else {
-                let ctm_key = resolved_loc.as_string();
-                let (td, tc) = compute_face_tint(
-                    &ctm_key,
-                    state_str,
-                    face.tint_index,
-                    config.biome_resolver.as_deref(),
-                    config.colormaps.as_deref(),
-                );
-                return ResolvedFaceShading {
-                    texture_key: Cow::Owned(ctm_key),
-                    override_uvs: None,
-                    mat_slot: pre_face.mat_slot,
-                    chunk_id: 0,
-                    tint_data: td,
-                    tint_color: tc,
-                    anim_timing: pre_face.anim_timing,
-                    anim_frame_size: pre_face.anim_frame_size,
-                    average_color: pre_face.average_color,
-                };
+            if let Some(output) = resolve_ctm_face_output(
+                &resolved,
+                face.uvs,
+                state_str,
+                face.tint_index,
+                pre_face,
+                config,
+            ) {
+                return output;
             }
         }
     }
 
-    ResolvedFaceShading {
+    ResolvedFaceOutput::Single(ResolvedFaceShading {
         texture_key: Cow::Borrowed(pre_face.source_texture_key.as_str()),
         override_uvs: pre_face.override_uvs,
         mat_slot: pre_face.mat_slot,
@@ -139,7 +228,7 @@ where
         anim_timing: pre_face.anim_timing,
         anim_frame_size: pre_face.anim_frame_size,
         average_color: pre_face.average_color,
-    }
+    })
 }
 
 /// Dynamically resolves CTM overrides for a unit cube face, falling back to pre-resolved shading.
@@ -151,7 +240,7 @@ pub fn resolve_unit_cube_face_shading<'a, 'b, F>(
     config: &MesherConfig,
     ctm_active: bool,
     get_neighbor_state: F,
-) -> ResolvedFaceShading<'a>
+) -> ResolvedFaceOutput<'a>
 where
     F: Fn(IVec3) -> Option<&'b str>,
 {
@@ -162,7 +251,7 @@ where
         path.push_str("block/");
         path.push_str(clean_block);
         let base_loc = mtk_resource::ResourceLocation::new("minecraft", path);
-        if let Some(resolved_loc) = solver.resolve_face(
+        if let Some(resolved) = solver.resolve_face(
             state_str,
             dir,
             block_pos,
@@ -170,82 +259,20 @@ where
             None,
             get_neighbor_state,
         ) {
-            if let Some(atlas) = &config.atlas_address_map {
-                if let Some(mut atlas_loc) = atlas.lookup(&resolved_loc) {
-                    if config.enable_animated_textures {
-                        if let Some(anim_loc) = lookup_animated_from_cache(
-                            &resolved_loc.as_string(),
-                            config.custom_aliases.as_deref(),
-                            atlas,
-                        ) {
-                            atlas_loc = anim_loc;
-                        }
-                    } else if atlas_loc.is_animated {
-                        if let Some(static_loc) = atlas.lookup_static(&resolved_loc) {
-                            atlas_loc = static_loc;
-                        }
-                    }
-                    let u_min = atlas_loc.frame_0_uv_bounds[0];
-                    let v_min = atlas_loc.frame_0_uv_bounds[1];
-                    let u_max = atlas_loc.frame_0_uv_bounds[2];
-                    let v_max = atlas_loc.frame_0_uv_bounds[3];
-                    let remapped = [
-                        Vec2::new(u_min, v_max),
-                        Vec2::new(u_min, v_min),
-                        Vec2::new(u_max, v_min),
-                        Vec2::new(u_max, v_max),
-                    ];
-                    let ctm_key = resolved_loc.as_string();
-                    let (td, tc) = compute_face_tint(
-                        &ctm_key,
-                        state_str,
-                        -1,
-                        config.biome_resolver.as_deref(),
-                        config.colormaps.as_deref(),
-                    );
-                    let (timing, fsize) = extract_anim_metrics(Some(atlas_loc));
-                    let avg_col = atlas_loc
-                        .average_color
-                        .as_deref()
-                        .map(mtk_material::hex_to_linear_rgba)
-                        .unwrap_or(pre_face.average_color);
-                    return ResolvedFaceShading {
-                        texture_key: Cow::Owned(ctm_key),
-                        override_uvs: Some(remapped),
-                        mat_slot: atlas_loc.chunk_id,
-                        chunk_id: atlas_loc.chunk_id as i32,
-                        tint_data: td,
-                        tint_color: tc,
-                        anim_timing: timing,
-                        anim_frame_size: fsize,
-                        average_color: avg_col,
-                    };
-                }
-            } else {
-                let ctm_key = resolved_loc.as_string();
-                let (td, tc) = compute_face_tint(
-                    &ctm_key,
-                    state_str,
-                    -1,
-                    config.biome_resolver.as_deref(),
-                    config.colormaps.as_deref(),
-                );
-                return ResolvedFaceShading {
-                    texture_key: Cow::Owned(ctm_key),
-                    override_uvs: None,
-                    mat_slot: pre_face.mat_slot,
-                    chunk_id: 0,
-                    tint_data: td,
-                    tint_color: tc,
-                    anim_timing: pre_face.anim_timing,
-                    anim_frame_size: pre_face.anim_frame_size,
-                    average_color: pre_face.average_color,
-                };
+            if let Some(output) = resolve_ctm_face_output(
+                &resolved,
+                UNIT_CUBE_IMAGE_UVS,
+                state_str,
+                -1,
+                pre_face,
+                config,
+            ) {
+                return output;
             }
         }
     }
 
-    ResolvedFaceShading {
+    ResolvedFaceOutput::Single(ResolvedFaceShading {
         texture_key: Cow::Borrowed(pre_face.source_texture_key.as_str()),
         override_uvs: pre_face.override_uvs,
         mat_slot: pre_face.mat_slot,
@@ -255,7 +282,7 @@ where
         anim_timing: pre_face.anim_timing,
         anim_frame_size: pre_face.anim_frame_size,
         average_color: pre_face.average_color,
-    }
+    })
 }
 
 /// Samples tint color from a single `SmoothedBiomeColumn` based on the tint type.

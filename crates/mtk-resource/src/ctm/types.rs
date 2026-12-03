@@ -141,7 +141,26 @@ impl BlockMatch {
     }
 }
 
-/// Fully parsed OptiFine / Continuity CTM rule definition.
+/// A resolved CTM texture tile together with its normalized `[u0, v0, u1, v1]` sub-rectangle
+/// in top-left image space (`[0.0, 0.0, 1.0, 1.0]` for a full texture).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CtmTileRef {
+    pub location: ResourceLocation,
+    pub uv_rect: [f32; 4],
+}
+
+/// Resolved CTM face output from [`crate::ctm::CtmSolver`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum CtmResolvedFace {
+    /// Whole face uses a single tile (with optional sprite-sheet UV sub-rectangle).
+    Single(CtmTileRef),
+    /// `ctm_compact` / Chisel `CTM` 4-quadrant split: `[TL, TR, BL, BR]`.
+    /// Each entry holds the full-tile `CtmTileRef` for that quadrant; callers sample the
+    /// quadrant's own UV quarter inside `tile.uv_rect`.
+    Quadrants([CtmTileRef; 4]),
+}
+
+/// Fully parsed OptiFine / Continuity / Chisel CTM rule definition.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CtmRule {
     pub name: String,
@@ -150,6 +169,11 @@ pub struct CtmRule {
     pub method: CtmMethod,
     /// Ordered list of referenced sprite tiles. None represents `<skip>` or `<default>`.
     pub tiles: Vec<Option<ResourceLocation>>,
+    /// Optional per-tile normalized UV sub-rectangles `[u0, v0, u1, v1]` in top-left image space,
+    /// parallel to `tiles`. Empty for standard OptiFine rules (full `[0, 0, 1, 1]` per tile);
+    /// populated for Chisel/CTM Mod sprite-sheet rules (`CTM`, `pillar`, `pattern`, `random`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tile_uv_rects: Vec<[f32; 4]>,
     pub match_blocks: Vec<BlockMatch>,
     pub match_tiles: Vec<ResourceLocation>,
     pub connect_logic: ConnectLogic,
@@ -168,6 +192,17 @@ pub struct CtmRule {
 }
 
 impl CtmRule {
+    /// Returns the tile location and normalized UV sub-rectangle for `idx`.
+    #[inline]
+    pub(crate) fn tile_ref(&self, idx: usize) -> Option<CtmTileRef> {
+        let location = self.tiles.get(idx)?.clone()?;
+        let uv_rect = self
+            .tile_uv_rects
+            .get(idx)
+            .copied()
+            .unwrap_or([0.0, 0.0, 1.0, 1.0]);
+        Some(CtmTileRef { location, uv_rect })
+    }
     /// Checks whether this rule could potentially match any of the given block states or base texture identifiers.
     pub fn applies_to_scene(
         &self,

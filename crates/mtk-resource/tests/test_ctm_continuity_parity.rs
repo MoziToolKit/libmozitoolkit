@@ -173,16 +173,16 @@ fn inner_seams_needs_the_block_behind_the_neighbour() {
     let without_seams = rule("method=ctm\nmatchTiles=stone\ntiles=0-46\n");
 
     let shell_tile = with_seams
-        .solve_tile_with_tangents("minecraft:stone", face, tangents, pos, &stone)
+        .solve_face_with_tangents("minecraft:stone", face, tangents, pos, &stone)
         .expect("tile");
     let thick_tile = with_seams
-        .solve_tile_with_tangents("minecraft:stone", face, tangents, pos, &thick_stone)
+        .solve_face_with_tangents("minecraft:stone", face, tangents, pos, &thick_stone)
         .expect("tile");
 
     assert_eq!(
         shell_tile,
         without_seams
-            .solve_tile_with_tangents("minecraft:stone", face, tangents, pos, &stone)
+            .solve_face_with_tangents("minecraft:stone", face, tangents, pos, &stone)
             .expect("tile"),
         "a one-block shell connects exactly like innerSeams=false"
     );
