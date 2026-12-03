@@ -138,7 +138,7 @@ pub(crate) fn prebake_all_models_with_preloaded(
             match stack.open_asset_raw(&path) {
                 Ok(None) => {}
                 Ok(Some(bytes)) => {
-                    if let Ok(m) = serde_json::from_slice::<BlockModelJson>(&bytes) {
+                    if let Ok(m) = BlockModelJson::from_json_slice(&bytes) {
                         return Some(m);
                     }
                 }
@@ -220,7 +220,7 @@ pub(crate) fn prebake_all_models_with_preloaded(
         let Some(bytes) = stack.open_asset_raw(&path)? else {
             continue;
         };
-        match serde_json::from_slice::<BlockStateDefinition>(&bytes) {
+        match BlockStateDefinition::from_json_slice(&bytes) {
             Ok(def) => blockstate_defs.push((loc.clone(), def)),
             Err(_) => discovery_failures.push((loc.as_string(), "invalid_blockstate_json")),
         }

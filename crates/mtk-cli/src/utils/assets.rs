@@ -121,7 +121,7 @@ impl AssetStack {
         let parsed = self
             .stack
             .open_asset_raw(&path)?
-            .and_then(|bytes| serde_json::from_slice::<BlockStateDefinition>(&bytes).ok());
+            .and_then(|bytes| BlockStateDefinition::from_json_slice(&bytes).ok());
 
         self.blockstate_cache
             .insert(blockstate_id.to_string(), parsed.clone());
@@ -137,7 +137,7 @@ impl AssetStack {
         let parsed = self
             .stack
             .open_model_raw(model_id)?
-            .and_then(|bytes| serde_json::from_slice::<BlockModelJson>(&bytes).ok());
+            .and_then(|bytes| BlockModelJson::from_json_slice(&bytes).ok());
 
         self.model_cache
             .insert(model_id.to_string(), parsed.clone());

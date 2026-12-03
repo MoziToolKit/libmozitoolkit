@@ -124,6 +124,11 @@ pub struct BlockStateDefinition {
 }
 
 impl BlockStateDefinition {
+    /// Parses a Minecraft blockstate JSON byte slice (strict fast path with Gson-like trailing-token tolerance).
+    pub fn from_json_slice(bytes: &[u8]) -> Result<Self, serde_json::Error> {
+        crate::parser::parse_minecraft_json_slice(bytes)
+    }
+
     /// Enumerates all canonical blockstate strings described by this definition.
     ///
     /// # Arguments

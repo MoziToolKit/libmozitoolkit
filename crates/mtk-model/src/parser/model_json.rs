@@ -270,6 +270,11 @@ pub struct BlockModelJson {
 }
 
 impl BlockModelJson {
+    /// Parses a Minecraft model JSON byte slice (strict fast path with Gson-like trailing-token tolerance).
+    pub fn from_json_slice(bytes: &[u8]) -> Result<Self, serde_json::Error> {
+        crate::parser::parse_minecraft_json_slice(bytes)
+    }
+
     /// Collects all `(obj_model_path, mtl_override)` pairs declared on this model and any nested composite children.
     pub fn obj_model_references(&self) -> Vec<(&str, Option<&str>)> {
         let mut out = Vec::new();

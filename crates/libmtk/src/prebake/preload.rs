@@ -81,7 +81,7 @@ pub(crate) fn preload_model_and_obj_assets(
             if bytes.iter().all(u8::is_ascii_whitespace) {
                 continue;
             }
-            match serde_json::from_slice::<BlockModelJson>(&bytes) {
+            match BlockModelJson::from_json_slice(&bytes) {
                 Ok(model) => {
                     model_cache.insert(canon.clone(), model);
                     if loc.path.starts_with("item/") && seen_items.insert(canon) {

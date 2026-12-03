@@ -289,9 +289,7 @@ impl PyModelBaker {
                         .inner
                         .open_asset_raw(&bs_path)
                         .map_err(|e| e.to_string())?
-                        .and_then(|bytes| {
-                            serde_json::from_slice::<BlockStateDefinition>(&bytes).ok()
-                        })
+                        .and_then(|bytes| BlockStateDefinition::from_json_slice(&bytes).ok())
                 };
 
                 // The parent-lookup callback cannot return an error, so the first read failure is
@@ -302,9 +300,7 @@ impl PyModelBaker {
                     .inner
                     .bake_blockstate(state_str, bs_def.as_ref(), |model_id| {
                         match stack.inner.open_model_raw(model_id) {
-                            Ok(Some(bytes)) => {
-                                serde_json::from_slice::<BlockModelJson>(&bytes).ok()
-                            }
+                            Ok(Some(bytes)) => BlockModelJson::from_json_slice(&bytes).ok(),
                             Ok(None) => None,
                             Err(err) => {
                                 read_failure
