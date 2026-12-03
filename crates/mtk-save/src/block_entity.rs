@@ -45,7 +45,7 @@ pub(crate) fn decode_block_entity(
         "decorated_pot" => decode_decorated_pot(comp),
         "banner" => decode_banner(comp, invert_legacy_banner_colors),
         "skull" => decode_skull(comp, None),
-        "shelf" => decode_shelf(comp),
+        "shelf" => decode_shelf(comp, data_version),
         "yuushya:showblockentity" => decode_yuushya_showblock(comp, data_version),
         _ => None,
     }
@@ -120,7 +120,7 @@ fn read_vec3_f32(comp: &NbtCompound, key: &str, default: [f32; 3]) -> [f32; 3] {
 
 /// Decodes a vanilla 1.21.9+ / 26.2 `minecraft:shelf` block entity (`Items` with `Slot: 0..2`
 /// and `align_items_to_bottom`). Returns `None` when all 3 slots are empty.
-pub(crate) fn decode_shelf(comp: &NbtCompound) -> Option<BlockEntityData> {
+pub(crate) fn decode_shelf(comp: &NbtCompound, data_version: i32) -> Option<BlockEntityData> {
     let align_items_to_bottom = comp.byte("align_items_to_bottom").unwrap_or(0) != 0;
     let mut items: [Option<mtk_model::FramedItemData>; 3] = [None, None, None];
 
@@ -133,7 +133,8 @@ pub(crate) fn decode_shelf(comp: &NbtCompound) -> Option<BlockEntityData> {
             let Some(slot) = slot_opt.filter(|&s| (0..3).contains(&s)) else {
                 continue;
             };
-            if let Some(framed) = crate::static_entity::decode_framed_item(item_comp) {
+            if let Some(framed) = crate::static_entity::decode_framed_item(item_comp, data_version)
+            {
                 items[slot as usize] = Some(framed);
             }
         }

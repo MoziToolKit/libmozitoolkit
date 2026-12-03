@@ -32,7 +32,7 @@ fn decodes_modern_painting_with_block_pos() {
     put(&mut comp, "facing", NbtTag::Byte(2)); // North
     put(&mut comp, "variant", str_tag("minecraft:alban"));
 
-    let ent = decode_static_entity(&comp).expect("must decode painting");
+    let ent = decode_static_entity(&comp, i32::MAX).expect("must decode painting");
     assert_eq!(ent.block_pos, [10, 65, 20]);
     assert_eq!(ent.facing, Direction::North);
     assert_eq!(
@@ -75,7 +75,7 @@ fn decodes_glow_item_frame_with_player_head_and_dyed_item() {
     put(&mut frame, "Invisible", NbtTag::Byte(1));
     put(&mut frame, "Item", NbtTag::Compound(item));
 
-    let ent = decode_static_entity(&frame).expect("must decode glow_item_frame");
+    let ent = decode_static_entity(&frame, i32::MAX).expect("must decode glow_item_frame");
     assert_eq!(ent.block_pos, [4, 70, -3]);
     assert_eq!(ent.facing, Direction::East);
     match ent.kind {
@@ -118,7 +118,8 @@ fn decodes_framed_item_block_state_component_and_legacy_tag() {
     );
     put(&mut statue_item, "components", NbtTag::Compound(comps));
 
-    let decoded = decode_framed_item(&statue_item).expect("must decode copper golem statue");
+    let decoded =
+        decode_framed_item(&statue_item, i32::MAX).expect("must decode copper golem statue");
     assert_eq!(decoded.item_id, "minecraft:weathered_copper_golem_statue");
     assert_eq!(
         decoded
@@ -144,7 +145,8 @@ fn decodes_framed_item_block_state_component_and_legacy_tag() {
     put(&mut hive_item, "id", str_tag("minecraft:bee_nest"));
     put(&mut hive_item, "tag", NbtTag::Compound(legacy_tag));
 
-    let decoded_hive = decode_framed_item(&hive_item).expect("must decode legacy bee_nest");
+    let decoded_hive =
+        decode_framed_item(&hive_item, i32::MAX).expect("must decode legacy bee_nest");
     assert_eq!(
         decoded_hive
             .block_state_properties
@@ -186,7 +188,7 @@ fn decodes_item_model_override_trim_and_custom_model_data() {
     put(&mut item, "id", str_tag("minecraft:stick"));
     put(&mut item, "components", NbtTag::Compound(comps));
 
-    let decoded = decode_framed_item(&item).expect("must decode custom item");
+    let decoded = decode_framed_item(&item, i32::MAX).expect("must decode custom item");
     assert_eq!(decoded.item_model.as_deref(), Some("mymod:wand"));
     assert_eq!(decoded.item_model_key(), "mymod:item/wand");
     assert_eq!(decoded.trim_material.as_deref(), Some("minecraft:quartz"));
@@ -195,4 +197,151 @@ fn decodes_item_model_override_trim_and_custom_model_data() {
     assert_eq!(c.flags, vec![true]);
     assert_eq!(c.strings, vec!["tier2".to_string()]);
     assert!(decoded.present_components.contains("minecraft:item_model"));
+}
+
+#[test]
+fn decodes_pre_1_13_item_frame_2d_facing_and_damage_map_id() {
+    // 1.12.2 (DataVersion = 1343 < 1456): Facing uses 2D horizontal IDs (0=South, 1=West, 2=North, 3=East),
+    // and filled_map stores its map ID in `Damage` short (ItemStackMapIdFix).
+    let mut map_item = NbtCompound::new();
+    put(&mut map_item, "id", str_tag("minecraft:filled_map"));
+    put(&mut map_item, "Damage", NbtTag::Short(42));
+
+    for (raw_facing, expected_dir) in [
+        (0i8, Direction::South),
+        (1, Direction::West),
+        (2, Direction::North),
+        (3, Direction::East),
+    ] {
+        let mut frame = NbtCompound::new();
+        put(&mut frame, "id", str_tag("minecraft:item_frame"));
+        put(&mut frame, "TileX", NbtTag::Int(10));
+        put(&mut frame, "TileY", NbtTag::Int(64));
+        put(&mut frame, "TileZ", NbtTag::Int(-5));
+        put(&mut frame, "Facing", NbtTag::Byte(raw_facing));
+        put(&mut frame, "Item", NbtTag::Compound(map_item.clone()));
+
+        let ent = decode_static_entity(&frame, 1343).expect("must decode 1.12.2 item_frame");
+        assert_eq!(ent.facing, expected_dir);
+        match ent.kind {
+            StaticEntityKind::ItemFrame {
+                item: Some(framed), ..
+            } => {
+                assert_eq!(framed.item_id, "minecraft:filled_map");
+                assert_eq!(framed.map_id, Some(42));
+            }
+            other => panic!("expected ItemFrame with map, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn decodes_pre_1_8_direction_offset_and_item_rotation_doubling() {
+    // Pre-1.8 (DataVersion = 0 < 111): `Direction` replaces `Facing`, TileX/Y/Z points to the
+    // wall block (must shift +1 along facing), and ItemRotation is 90-degree steps (must * 2).
+    let mut frame = NbtCompound::new();
+    put(&mut frame, "id", str_tag("ItemFrame"));
+    put(&mut frame, "TileX", NbtTag::Int(5));
+    put(&mut frame, "TileY", NbtTag::Int(64));
+    put(&mut frame, "TileZ", NbtTag::Int(10));
+    put(&mut frame, "Direction", NbtTag::Byte(0)); // South -> +Z
+    put(&mut frame, "ItemRotation", NbtTag::Byte(2)); // 2 * 2 = 4 (180 deg)
+
+    let ent = decode_static_entity(&frame, 0).expect("must decode 1.7.10 ItemFrame");
+    assert_eq!(ent.facing, Direction::South);
+    assert_eq!(ent.block_pos, [5, 64, 11]);
+    match ent.kind {
+        StaticEntityKind::ItemFrame { item_rotation, .. } => assert_eq!(item_rotation, 4),
+        other => panic!("expected ItemFrame, got {other:?}"),
+    }
+
+    let mut painting = NbtCompound::new();
+    put(&mut painting, "id", str_tag("Painting"));
+    put(&mut painting, "TileX", NbtTag::Int(8));
+    put(&mut painting, "TileY", NbtTag::Int(65));
+    put(&mut painting, "TileZ", NbtTag::Int(3));
+    put(&mut painting, "Direction", NbtTag::Byte(1)); // West -> -X
+    put(&mut painting, "Motive", str_tag("donkeykong"));
+
+    let p_ent = decode_static_entity(&painting, 0).expect("must decode 1.7.10 Painting");
+    assert_eq!(p_ent.facing, Direction::West);
+    assert_eq!(p_ent.block_pos, [7, 65, 3]);
+    assert_eq!(
+        p_ent.kind,
+        StaticEntityKind::Painting {
+            variant: "minecraft:donkey_kong".to_string()
+        }
+    );
+}
+
+#[test]
+fn decodes_pre_1_13_flattened_items_skull_banner_wool_and_dye() {
+    // 1. Pre-1.13 skull (Damage: 3 = player_head) with tag.SkullOwner
+    let mut owner = NbtCompound::new();
+    put(&mut owner, "Name", str_tag("Steve"));
+    let mut skull_tag = NbtCompound::new();
+    put(&mut skull_tag, "SkullOwner", NbtTag::Compound(owner));
+    let mut skull_item = NbtCompound::new();
+    put(&mut skull_item, "id", str_tag("minecraft:skull"));
+    put(&mut skull_item, "Damage", NbtTag::Short(3));
+    put(&mut skull_item, "tag", NbtTag::Compound(skull_tag));
+
+    let decoded_skull = decode_framed_item(&skull_item, 1343).expect("must decode 1.12 skull");
+    assert_eq!(decoded_skull.item_id, "minecraft:player_head");
+    match decoded_skull.block_entity {
+        Some(BlockEntityData::Skull {
+            kind: SkullKind::Player,
+            profile: Some(p),
+            ..
+        }) => assert_eq!(p.name.as_deref(), Some("Steve")),
+        other => panic!("expected Player skull with Steve profile, got {other:?}"),
+    }
+
+    // 2. Pre-1.13 banner (Damage: 1 = inverted red_banner; Patterns Color: 15 = inverted white)
+    let mut pat = NbtCompound::new();
+    put(&mut pat, "Pattern", str_tag("cs"));
+    put(&mut pat, "Color", NbtTag::Int(15)); // 15 - 15 = 0 (white)
+    let mut be_tag = NbtCompound::new();
+    put(
+        &mut be_tag,
+        "Patterns",
+        NbtTag::List(NbtList::Compound(vec![pat])),
+    );
+    let mut banner_tag = NbtCompound::new();
+    put(&mut banner_tag, "BlockEntityTag", NbtTag::Compound(be_tag));
+    let mut banner_item = NbtCompound::new();
+    put(&mut banner_item, "id", str_tag("minecraft:banner"));
+    put(&mut banner_item, "Damage", NbtTag::Short(1)); // 15 - 1 = 14 (red)
+    put(&mut banner_item, "tag", NbtTag::Compound(banner_tag));
+
+    let decoded_banner = decode_framed_item(&banner_item, 1343).expect("must decode 1.12 banner");
+    assert_eq!(decoded_banner.item_id, "minecraft:red_banner");
+    match decoded_banner.block_entity {
+        Some(BlockEntityData::Banner {
+            base_color,
+            patterns,
+        }) => {
+            assert_eq!(base_color, "red");
+            assert_eq!(patterns.len(), 1);
+            assert_eq!(patterns[0].color, "white");
+        }
+        other => panic!("expected Banner, got {other:?}"),
+    }
+
+    // 3. Pre-1.13 wool (Damage: 14 -> red_wool) & dye (Damage: 1 -> red_dye)
+    let mut wool = NbtCompound::new();
+    put(&mut wool, "id", str_tag("minecraft:wool"));
+    put(&mut wool, "Damage", NbtTag::Short(14));
+    assert_eq!(
+        decode_framed_item(&wool, 1343).unwrap().item_id,
+        "minecraft:red_wool"
+    );
+
+    let mut dye = NbtCompound::new();
+    put(&mut dye, "id", str_tag("minecraft:dye"));
+    put(&mut dye, "Damage", NbtTag::Short(1));
+    assert_eq!(
+        decode_framed_item(&dye, 1343).unwrap().item_id,
+        "minecraft:red_dye"
+    );
 }

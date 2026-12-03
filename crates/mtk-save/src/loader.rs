@@ -41,18 +41,18 @@ impl SaveLoader {
             return None;
         }
 
-        // Direct candidate
-        let direct = path.join("level.dat");
-        if direct.exists() {
-            return Some(direct);
-        }
-
-        // Check parent directory
-        if let Some(parent) = path.parent() {
-            let parent_dat = parent.join("level.dat");
-            if parent_dat.exists() {
-                return Some(parent_dat);
+        // Direct candidate and up to 4 parent levels (handles `DIM-1`, `DIM1`, and
+        // `dimensions/<ns>/<dim>` dimension directories).
+        let mut cur = Some(path);
+        for _ in 0..=4 {
+            let Some(dir) = cur else {
+                break;
+            };
+            let candidate = dir.join("level.dat");
+            if candidate.exists() {
+                return Some(candidate);
             }
+            cur = dir.parent();
         }
 
         None
@@ -288,14 +288,15 @@ impl SaveLoader {
         let loaded_sections =
             finalize_loaded_sections(storage, decoded?, &sel, &throttler, progress);
 
-        // Load static entities (paintings, item frames) from 1.17+ `entities/r.X.Z.mca` when
-        // present, or fall back to pre-1.17 `Level.Entities` inside `region/r.X.Z.mca`.
+        // Load static entities (paintings, item frames) with per-chunk fallback:
+        // prefer 1.17+ `entities/r.X.Z.mca`, falling back per-chunk to pre-1.17 `Level.Entities`
+        // inside `region/r.X.Z.mca` so partially-upgraded worlds never lose unvisited chunks.
         let entities_dir = region_dir
             .parent()
             .map(|p| p.join("entities"))
             .filter(|p| p.is_dir());
-        let entity_source_dir = entities_dir.as_deref().unwrap_or(&region_dir);
-        let static_entities = load_static_entities_in_box(entity_source_dir, &sel)?;
+        let static_entities =
+            load_static_entities_in_box(entities_dir.as_deref(), &region_dir, &sel)?;
         let mut referenced_map_ids = std::collections::HashSet::new();
         for entity in static_entities {
             if let mtk_model::StaticEntityKind::ItemFrame {
@@ -310,9 +311,15 @@ impl SaveLoader {
             storage.add_static_entity(entity);
         }
 
-        // Load referenced `data/map_<id>.dat` (or `data/minecraft/map_<id>.dat`) filled maps.
+        // Load referenced filled maps from the world root `data/` directory (even when `save_dir`
+        // points to a nested dimension directory like `DIM-1` or `dimensions/minecraft/the_nether`).
+        let map_world_root = Self::find_level_dat(save_dir)
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+            .unwrap_or_else(|| save_dir.to_path_buf());
         for map_id in referenced_map_ids {
-            if let Ok(map_data) = crate::map::FilledMapData::read_from_world(save_dir, map_id) {
+            if let Ok(map_data) =
+                crate::map::FilledMapData::read_from_world(&map_world_root, map_id)
+            {
                 storage.set_filled_map(map_id, map_data.decode_rgba8());
             }
         }
@@ -476,17 +483,30 @@ fn decode_region_reader<'a, R: Read + Seek>(
     Ok(out)
 }
 
+struct EntityRegionPlan {
+    entities_mca: Option<PathBuf>,
+    region_mca: Option<PathBuf>,
+    xs: RangeInclusive<i32>,
+    zs: RangeInclusive<i32>,
+}
+
 fn load_static_entities_in_box(
-    entities_dir: &Path,
+    entities_dir: Option<&Path>,
+    region_dir: &Path,
     sel: &BoxSelectionBounds,
 ) -> Result<Vec<mtk_model::StaticEntityData>, SaveError> {
-    let mut plans: Vec<RegionPlan> = Vec::new();
+    let mut plans: Vec<EntityRegionPlan> = Vec::new();
     for rx in sel.min_reg_x..=sel.max_reg_x {
         for rz in sel.min_reg_z..=sel.max_reg_z {
-            let mca_path = entities_dir.join(format!("r.{}.{}.mca", rx, rz));
-            if mca_path.exists() {
-                plans.push(RegionPlan {
-                    path: mca_path,
+            let filename = format!("r.{}.{}.mca", rx, rz);
+            let entities_mca = entities_dir
+                .map(|d| d.join(&filename))
+                .filter(|p| p.exists());
+            let region_mca = Some(region_dir.join(&filename)).filter(|p| p.exists());
+            if entities_mca.is_some() || region_mca.is_some() {
+                plans.push(EntityRegionPlan {
+                    entities_mca,
+                    region_mca,
                     xs: sel.region_chunk_range_x(rx),
                     zs: sel.region_chunk_range_z(rz),
                 });
@@ -498,18 +518,41 @@ fn load_static_entities_in_box(
     }
 
     let decode_entities_region =
-        |plan: &RegionPlan| -> Result<Vec<mtk_model::StaticEntityData>, SaveError> {
-            let mut region_file = match RegionFile::open(&plan.path) {
-                Ok(rf) => rf,
-                Err(_) => return Ok(Vec::new()),
-            };
+        |plan: &EntityRegionPlan| -> Result<Vec<mtk_model::StaticEntityData>, SaveError> {
+            let mut entities_rf = plan
+                .entities_mca
+                .as_deref()
+                .and_then(|p| RegionFile::open(p).ok());
+            let mut region_rf = plan
+                .region_mca
+                .as_deref()
+                .and_then(|p| RegionFile::open(p).ok());
             let mut found = Vec::new();
             for cx in plan.xs.clone() {
                 for cz in plan.zs.clone() {
-                    if !region_file.has_chunk(cx, cz) {
-                        continue;
-                    }
-                    let Some(decompressed) = region_file.read_chunk_decompressed(cx, cz)? else {
+                    let decompressed = if let Some(ref mut erf) = entities_rf {
+                        if erf.has_chunk(cx, cz) {
+                            erf.read_chunk_decompressed(cx, cz)?
+                        } else if let Some(ref mut rrf) = region_rf {
+                            if rrf.has_chunk(cx, cz) {
+                                rrf.read_chunk_decompressed(cx, cz)?
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    } else if let Some(ref mut rrf) = region_rf {
+                        if rrf.has_chunk(cx, cz) {
+                            rrf.read_chunk_decompressed(cx, cz)?
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+
+                    let Some(decompressed) = decompressed else {
                         continue;
                     };
                     for entity in parse_static_entities_from_chunk(&decompressed)? {

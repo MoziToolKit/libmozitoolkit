@@ -14,6 +14,7 @@ mod block_entity;
 mod chunk;
 mod error;
 mod legacy;
+mod legacy_item;
 mod level;
 mod loader;
 mod lz4;

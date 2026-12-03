@@ -15,7 +15,16 @@ use mtk_model::{
 
 use crate::block_entity::{decode_banner, decode_decorated_pot, decode_skull};
 use crate::error::SaveError;
+use crate::legacy_item::{upgrade_legacy_item_id, DV_ITEM_FLATTENING};
 use crate::nbt::{self, Nbt, NbtCompound, NbtList, NbtTag};
+
+/// `DataVersion` where `ItemFrame.Facing` switched from 2D horizontal indices (`0..=3`)
+/// to 3D `Direction` indices (`0..=5`) (`EntityItemFrameDirectionFix`).
+const DV_ITEM_FRAME_DIRECTION_3D: i32 = 1456;
+
+/// 2D horizontal offset steps matching `EntityPaintingItemFrameDirectionFix.DIRECTIONS`
+/// (`0=South (+Z), 1=West (-X), 2=North (-Z), 3=East (+X)`).
+const PRE_1_8_DIRECTIONS_2D: [[i32; 3]; 4] = [[0, 0, 1], [-1, 0, 0], [0, 0, -1], [1, 0, 0]];
 
 /// Decodes a single raw NBT compound payload (as written by Minecraft's `entity.saveWithoutId` +
 /// `NbtIo.write`) into a [`StaticEntityData`] when it represents a supported static entity.
@@ -27,7 +36,9 @@ pub fn decode_static_entity_nbt(nbt_bytes: &[u8]) -> Option<StaticEntityData> {
     let Nbt::Some(base) = nbt::read(&mut cursor).ok()? else {
         return None;
     };
-    decode_static_entity(base.as_compound())
+    let comp = base.as_compound();
+    let data_version = comp.int("DataVersion").unwrap_or(i32::MAX);
+    decode_static_entity(comp, data_version)
 }
 
 /// Parses all supported static entities from a decompressed entity-chunk (or legacy region-chunk) NBT payload.
@@ -39,6 +50,7 @@ pub(crate) fn parse_static_entities_from_chunk(
         return Ok(Vec::new());
     };
     let root_comp = base.as_compound();
+    let data_version = root_comp.int("DataVersion").unwrap_or(0);
 
     let entities_list = root_comp.list("Entities").or_else(|| {
         root_comp
@@ -52,7 +64,7 @@ pub(crate) fn parse_static_entities_from_chunk(
 
     let mut out = Vec::new();
     for comp in &compounds {
-        if let Some(entity) = decode_static_entity(comp) {
+        if let Some(entity) = decode_static_entity(comp, data_version) {
             out.push(entity);
         }
     }
@@ -61,15 +73,18 @@ pub(crate) fn parse_static_entities_from_chunk(
 
 /// Decodes a single entity NBT compound into a `StaticEntityData` when it is a supported
 /// vanilla static entity (`painting`, `item_frame`, `glow_item_frame`).
-pub(crate) fn decode_static_entity(comp: &NbtCompound) -> Option<StaticEntityData> {
+pub(crate) fn decode_static_entity(
+    comp: &NbtCompound,
+    data_version: i32,
+) -> Option<StaticEntityData> {
     let raw_id = comp.string("id").or_else(|| comp.string("Id"))?;
     let id_str = raw_id.as_str();
     let clean_id = id_str.strip_prefix("minecraft:").unwrap_or(id_str);
 
     match clean_id {
         "painting" | "Painting" => decode_painting(comp),
-        "item_frame" | "ItemFrame" => decode_item_frame(comp, false),
-        "glow_item_frame" => decode_item_frame(comp, true),
+        "item_frame" | "ItemFrame" => decode_item_frame(comp, false, data_version),
+        "glow_item_frame" => decode_item_frame(comp, true, data_version),
         _ => None,
     }
 }
@@ -132,36 +147,56 @@ fn direction_from_3d_id(raw: i8) -> Direction {
     }
 }
 
-/// Converts a legacy CamelCase painting motive name (e.g. `"DonkeyKong"`, `"BurningSkull"`)
-/// into a canonical namespaced identifier (`"minecraft:donkey_kong"`).
+/// Converts a legacy CamelCase or pre-1.13 lowercase painting motive name (e.g. `"DonkeyKong"`,
+/// `"donkeykong"`, `"BurningSkull"`, `"skullandroses"`) into a canonical namespaced identifier.
+/// Matches Mojang's `EntityPaintingMotiveFix`.
 fn normalize_painting_variant(raw: &str) -> String {
     if raw.contains(':') {
         return raw.to_string();
     }
-    let mut snake = String::with_capacity(raw.len() + 4);
-    for (idx, ch) in raw.chars().enumerate() {
-        if ch.is_ascii_uppercase() {
-            if idx > 0 {
-                snake.push('_');
+    let lower = raw.to_ascii_lowercase();
+    let mapped = match lower.as_str() {
+        "donkeykong" => "donkey_kong",
+        "burningskull" => "burning_skull",
+        "skullandroses" => "skull_and_roses",
+        _ => {
+            let mut snake = String::with_capacity(raw.len() + 4);
+            for (idx, ch) in raw.chars().enumerate() {
+                if ch.is_ascii_uppercase() {
+                    if idx > 0 {
+                        snake.push('_');
+                    }
+                    snake.push(ch.to_ascii_lowercase());
+                } else {
+                    snake.push(ch);
+                }
             }
-            snake.push(ch.to_ascii_lowercase());
-        } else {
-            snake.push(ch);
+            return format!("minecraft:{snake}");
         }
-    }
-    format!("minecraft:{snake}")
+    };
+    format!("minecraft:{mapped}")
 }
 
 fn decode_painting(comp: &NbtCompound) -> Option<StaticEntityData> {
-    let (pos, block_pos) = extract_pos_and_block_pos(comp)?;
+    let (pos, mut block_pos) = extract_pos_and_block_pos(comp)?;
 
-    // Painting stores `facing` (1.19+), `Facing` (1.13-1.18), or `Direction` (pre-1.13) using 2D IDs.
-    let facing_byte = comp
-        .byte("facing")
-        .or_else(|| comp.byte("Facing"))
-        .or_else(|| comp.byte("Direction"))
-        .unwrap_or(0);
-    let facing = direction_from_2d_id(facing_byte);
+    // Painting stores `facing` (1.19+), `Facing` (1.8-1.18), `Direction` (1.4.2-1.7.x, with
+    // TileX/Y/Z pointing to the wall block rather than the painting cell), or `Dir` (pre-1.4.2).
+    let facing = if let Some(b) = comp.byte("facing").or_else(|| comp.byte("Facing")) {
+        direction_from_2d_id(b)
+    } else if let Some(dir_byte) = comp.byte("Direction") {
+        // EntityPaintingItemFrameDirectionFix: shift TileX/Y/Z one block outward along facing.
+        let dir_idx = dir_byte.rem_euclid(4) as usize;
+        let step = PRE_1_8_DIRECTIONS_2D[dir_idx];
+        block_pos[0] += step[0];
+        block_pos[1] += step[1];
+        block_pos[2] += step[2];
+        direction_from_2d_id(dir_byte)
+    } else if let Some(dir_byte) = comp.byte("Dir") {
+        direction_from_2d_id(dir_byte)
+    } else {
+        Direction::South
+    };
 
     // 1.19+: `variant` string or inline compound `{ asset_id: "..." }`; pre-1.19: `Motive`.
     let variant = comp
@@ -187,21 +222,50 @@ fn decode_painting(comp: &NbtCompound) -> Option<StaticEntityData> {
     })
 }
 
-fn decode_item_frame(comp: &NbtCompound, glowing: bool) -> Option<StaticEntityData> {
-    let (pos, block_pos) = extract_pos_and_block_pos(comp)?;
+fn decode_item_frame(
+    comp: &NbtCompound,
+    glowing: bool,
+    data_version: i32,
+) -> Option<StaticEntityData> {
+    let (pos, mut block_pos) = extract_pos_and_block_pos(comp)?;
 
-    // ItemFrame stores `Facing` using 3D Direction.LEGACY_ID_CODEC (0=Down..5=East).
-    let facing_byte = comp
-        .byte("Facing")
-        .or_else(|| comp.byte("facing"))
-        .unwrap_or(2);
-    let facing = direction_from_3d_id(facing_byte);
+    // ItemFrame facing evolution:
+    // - 1.13+ (DV >= 1456): `Facing` uses 3D Direction.LEGACY_ID_CODEC (0=Down..5=East).
+    // - 1.8–1.12.2 (DV < 1456): `Facing` uses 2D horizontal IDs (0=South..3=East) (EntityItemFrameDirectionFix).
+    // - Pre-1.8: `Direction` (2D + TileX/Y/Z offset + ItemRotation * 2) or `Dir` (2D) (EntityPaintingItemFrameDirectionFix).
+    let mut pre_1_8_direction_tag = false;
+    let facing = if let Some(b) = comp.byte("Facing").or_else(|| comp.byte("facing")) {
+        if data_version < DV_ITEM_FRAME_DIRECTION_3D {
+            direction_from_2d_id(b)
+        } else {
+            direction_from_3d_id(b)
+        }
+    } else if let Some(dir_byte) = comp.byte("Direction") {
+        pre_1_8_direction_tag = true;
+        let dir_idx = dir_byte.rem_euclid(4) as usize;
+        let step = PRE_1_8_DIRECTIONS_2D[dir_idx];
+        block_pos[0] += step[0];
+        block_pos[1] += step[1];
+        block_pos[2] += step[2];
+        direction_from_2d_id(dir_byte)
+    } else if let Some(dir_byte) = comp.byte("Dir") {
+        direction_from_2d_id(dir_byte)
+    } else {
+        Direction::North
+    };
 
     let invisible = comp.byte("Invisible").is_some_and(|b| b != 0);
     let fixed = comp.byte("Fixed").is_some_and(|b| b != 0);
-    let item_rotation = (comp.byte("ItemRotation").unwrap_or(0) as u8) & 7;
+    let raw_rot = comp.byte("ItemRotation").unwrap_or(0) as u8;
+    let item_rotation = if pre_1_8_direction_tag {
+        raw_rot.wrapping_mul(2) & 7
+    } else {
+        raw_rot & 7
+    };
 
-    let item = comp.compound("Item").and_then(decode_framed_item);
+    let item = comp
+        .compound("Item")
+        .and_then(|c| decode_framed_item(c, data_version));
 
     Some(StaticEntityData {
         entity_uuid: None,
@@ -218,18 +282,23 @@ fn decode_item_frame(comp: &NbtCompound, glowing: bool) -> Option<StaticEntityDa
     })
 }
 
-pub(crate) fn decode_framed_item(item_comp: &NbtCompound) -> Option<FramedItemData> {
+pub(crate) fn decode_framed_item(
+    item_comp: &NbtCompound,
+    data_version: i32,
+) -> Option<FramedItemData> {
     let raw_id_nbt = item_comp.string("id")?;
     let raw_id = raw_id_nbt.as_str();
     if raw_id.is_empty() || raw_id == "minecraft:air" || raw_id == "air" {
         return None;
     }
-    let item_id = if raw_id.contains(':') {
-        raw_id.to_string()
-    } else {
-        format!("minecraft:{raw_id}")
+    let legacy_damage = match item_comp.get("Damage") {
+        Some(NbtTag::Short(s)) => i32::from(*s),
+        Some(NbtTag::Int(i)) => *i,
+        _ => 0,
     };
+    let item_id = upgrade_legacy_item_id(raw_id, legacy_damage, data_version);
     let clean = item_id.strip_prefix("minecraft:").unwrap_or(&item_id);
+    let invert_legacy_banner = data_version < DV_ITEM_FLATTENING;
 
     let components = item_comp.compound("components");
     let legacy_tag = item_comp.compound("tag");
@@ -237,12 +306,17 @@ pub(crate) fn decode_framed_item(item_comp: &NbtCompound) -> Option<FramedItemDa
 
     // 1. Embedded block-entity visual payload (skulls, banners, decorated pots)
     let block_entity = if is_skull_item(clean) {
-        decode_skull(item_comp, Some(&item_id))
-            .or_else(|| legacy_tag.and_then(|t| decode_skull(t, Some(&item_id))))
+        let from_root = decode_skull(item_comp, Some(&item_id));
+        match (&from_root, legacy_tag) {
+            (Some(BlockEntityData::Skull { profile: None, .. }), Some(t)) => {
+                decode_skull(t, Some(&item_id)).or(from_root)
+            }
+            _ => from_root,
+        }
     } else if let Some(base_color) = clean.strip_suffix("_banner") {
         let mut be = components
             .and_then(|c| decode_banner(c, false))
-            .or_else(|| legacy_be_tag.and_then(|t| decode_banner(t, false)))
+            .or_else(|| legacy_be_tag.and_then(|t| decode_banner(t, invert_legacy_banner)))
             .unwrap_or_else(|| BlockEntityData::Banner {
                 base_color: base_color.to_string(),
                 patterns: Vec::new(),
@@ -285,10 +359,21 @@ pub(crate) fn decode_framed_item(item_comp: &NbtCompound) -> Option<FramedItemDa
     // 7. Dyed / potion color (`minecraft:dyed_color`, `minecraft:potion_contents.custom_color`, or legacy `tag.display.color`)
     let dyed_color = extract_dyed_color(components, legacy_tag);
 
-    // 8. Filled map ID (`minecraft:map_id` or legacy `tag.map`)
+    // 8. Filled map ID (`minecraft:map_id` in 1.20.5+, `tag.map` in 1.13-1.20.4, or `Damage` in pre-1.13 via `ItemStackMapIdFix`)
     let map_id = components
         .and_then(|c| c.int("minecraft:map_id").or_else(|| c.int("map_id")))
-        .or_else(|| legacy_tag.and_then(|t| t.int("map")));
+        .or_else(|| legacy_tag.and_then(|t| t.int("map")))
+        .or_else(|| {
+            if clean == "filled_map" && data_version < DV_ITEM_FLATTENING {
+                match item_comp.get("Damage") {
+                    Some(NbtTag::Short(s)) => Some(i32::from(*s)),
+                    Some(NbtTag::Int(i)) => Some(*i),
+                    _ => None,
+                }
+            } else {
+                None
+            }
+        });
 
     Some(FramedItemData {
         item_id,
