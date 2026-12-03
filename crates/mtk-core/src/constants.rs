@@ -61,8 +61,18 @@ pub mod fluid {
 
 /// Texture atlas domain constants.
 pub mod atlas {
-    /// Starting chunk ID for dynamically generated entity atlas sheets (65520 / 0xFFF0).
+    /// Starting chunk ID for dedicated dynamic filled-map atlas sheets (65504 / 0xFFE0..=0xFFEF).
+    pub const DEFAULT_DYNAMIC_MAPS_CHUNK_ID: u16 = 0xFFE0;
+    /// Inclusive ending chunk ID for dedicated dynamic filled-map atlas sheets (65519 / 0xFFEF).
+    pub const DYNAMIC_MAPS_CHUNK_END: u16 = 0xFFEF;
+    /// Starting chunk ID for dynamically generated entity atlas sheets (65520 / 0xFFF0..=0xFFFF).
     pub const DEFAULT_DYNAMIC_ENTITIES_CHUNK_ID: u16 = 0xFFF0;
+
+    /// Canonical sprite texture key for a decoded filled map in the dedicated dynamic map atlas.
+    #[inline]
+    pub fn dynamic_map_texture_key(map_id: i32) -> String {
+        format!("minecraft:dynamic/map_{map_id}")
+    }
 }
 
 /// Canonical mesh attribute constants.

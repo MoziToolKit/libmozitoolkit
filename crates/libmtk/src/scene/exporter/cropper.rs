@@ -114,10 +114,10 @@ pub fn crop_needed_sprites(
             }
         });
 
-        // Case A: Dynamic entity sprite in chunk 0xFFF0..=0xFFFF
+        // Case A: Runtime dynamic sprite in map (0xFFE0..=0xFFEF) or entity (0xFFF0..=0xFFFF) chunks
         let mut cropped_from_dynamic = false;
         if let Some(sprite_loc) = maybe_loc {
-            if sprite_loc.chunk_id >= DYNAMIC_CHUNK_START {
+            if sprite_loc.chunk_id >= mtk_core::constants::atlas::DEFAULT_DYNAMIC_MAPS_CHUNK_ID {
                 let chunk_id = sprite_loc.chunk_id;
                 let [x, y, w, h] = sprite_loc.pixel_rect;
 

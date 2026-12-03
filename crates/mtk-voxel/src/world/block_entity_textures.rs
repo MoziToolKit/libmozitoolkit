@@ -172,12 +172,13 @@ impl VoxelWorld {
             .unwrap_or_default()
     }
 
-    /// Returns true if the assembled world mesh references any dynamic atlas chunk.
+    /// Returns true if the assembled world mesh references any runtime dynamic atlas chunk
+    /// (filled maps `0xFFE0..=0xFFEF` or entities `0xFFF0..=0xFFFF`).
     #[inline]
     pub fn has_dynamic_entity_chunks(&self) -> bool {
         self.used_chunk_ids()
             .iter()
-            .any(|&chunk| chunk >= mtk_texture::DEFAULT_DYNAMIC_ENTITIES_CHUNK_ID as u32)
+            .any(|&chunk| chunk >= mtk_core::constants::atlas::DEFAULT_DYNAMIC_MAPS_CHUNK_ID as u32)
     }
 
     /// Dynamic atlases and slots, but only when the world mesh actually references them.

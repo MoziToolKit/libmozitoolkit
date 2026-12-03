@@ -126,9 +126,9 @@
   - [x] 完整支持水平四向与天花板 (`Down`)/地板 (`Up`) 全 6 方向欧拉角与变换矩阵求解；
   - [x] 支持发光物品展示框 (`glow_item_frame`) 自发光标记与隐形展示框 (`is_invisible`) 几何剔除；
   - [x] 挂接至 `EntityRenderPlan` 与 `reconcile_entity_render_plan`，并在真实 Blender 5.x LTS 宿主中通过端到端集成测试。
-- [ ] **原版填充地图数据解码器 (`mtk-save::map`)**
-  - [ ] 解析 `data/map_<id>.dat` Gzip NBT 文件；
-  - [ ] 内置 60+ 种 `MapColor` 基础色彩表与 4 级明暗倍率，解码 128×128 RGBA8 连续像素流。
+- [x] **原版填充地图数据解码器 (`mtk-save::map`)**
+  - [x] 解析 `data/map_<id>.dat`（兼容 1.21.9+/26.x `data/minecraft/map_<id>.dat`）GZip/未压缩 NBT 文件；
+  - [x] 内置原版全部 62 种 `MapColor` 基础色彩表与 4 级明暗倍率（`180 / 220 / 255 / 135`），解码 128×128 RGBA8 连续像素流。
 
 ### 4. 高级方块实体 NBT 图元生成器 (`mtk-model::ber_nbt`) (P2)
 - [ ] **告示牌文字生成器 (Sign Text)**：解析 `front_text` / `back_text`，按原版点阵排版生成面文字图元与发光材质标记；

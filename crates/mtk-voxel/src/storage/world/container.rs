@@ -60,6 +60,12 @@ pub struct VoxelStorage {
     pub generation: AtomicU64,
     /// Indicates whether bounds were explicitly established (e.g. by set_bounds / set_full_snapshot).
     pub has_explicit_bounds: bool,
+    /// Decoded 128×128 RGBA8 filled map pixels (`map_id -> 65,536 bytes`) referenced by item frames.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "HashMap::is_empty")
+    )]
+    pub filled_maps: HashMap<i32, Vec<u8>>,
 }
 
 impl Clone for VoxelStorage {
@@ -78,6 +84,7 @@ impl Clone for VoxelStorage {
             known_empty_sections: self.known_empty_sections.clone(),
             generation: AtomicU64::new(self.generation.load(Ordering::Relaxed)),
             has_explicit_bounds: self.has_explicit_bounds,
+            filled_maps: self.filled_maps.clone(),
         }
     }
 }
@@ -98,6 +105,7 @@ impl Default for VoxelStorage {
             known_empty_sections: HashSet::new(),
             generation: AtomicU64::new(0),
             has_explicit_bounds: false,
+            filled_maps: HashMap::new(),
         }
     }
 }
@@ -300,6 +308,46 @@ impl VoxelStorage {
         self.dirty_sections.insert(sec_coord);
         self.known_empty_sections.remove(&sec_coord);
         self.advance_generation();
+    }
+
+    /// Registers decoded 128×128 RGBA8 pixels (`65,536` bytes) for a filled map ID and marks
+    /// any section containing an item frame referencing `map_id` dirty for remeshing.
+    pub fn set_filled_map(&mut self, map_id: i32, rgba8: Vec<u8>) {
+        if rgba8.len() != 128 * 128 * 4 {
+            return;
+        }
+        self.filled_maps.insert(map_id, rgba8);
+        let mut dirty = Vec::new();
+        for (&coord, section) in &self.sections {
+            let references_map = section.static_entities.iter().any(|e| {
+                matches!(
+                    &e.kind,
+                    mtk_model::StaticEntityKind::ItemFrame {
+                        item: Some(item), ..
+                    } if item.map_id == Some(map_id)
+                )
+            });
+            if references_map {
+                dirty.push(coord);
+            }
+        }
+        for coord in dirty {
+            self.dirty_sections.insert(coord);
+            self.known_empty_sections.remove(&coord);
+        }
+        self.advance_generation();
+    }
+
+    /// Returns the decoded 128×128 RGBA8 pixel buffer for `map_id`, if loaded.
+    #[inline]
+    pub fn get_filled_map(&self, map_id: i32) -> Option<&[u8]> {
+        self.filled_maps.get(&map_id).map(Vec::as_slice)
+    }
+
+    /// Returns all loaded filled map RGBA8 buffers keyed by `map_id`.
+    #[inline]
+    pub fn filled_maps(&self) -> &HashMap<i32, Vec<u8>> {
+        &self.filled_maps
     }
 
     /// Inserts or replaces a static entity identified by `entity.entity_uuid` (if present),

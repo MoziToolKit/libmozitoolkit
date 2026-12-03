@@ -538,3 +538,70 @@ fn test_mixed_profile_item_frame_and_placed_skull_share_slot_and_dirty_all_secti
         world.storage.dirty_sections
     );
 }
+
+#[test]
+fn test_filled_map_uses_dedicated_dynamic_map_atlas_separate_from_entities() {
+    use mtk_core::constants::atlas::{
+        DEFAULT_DYNAMIC_ENTITIES_CHUNK_ID, DEFAULT_DYNAMIC_MAPS_CHUNK_ID,
+    };
+    use mtk_core::Direction;
+    use mtk_model::{FramedItemData, StaticEntityData, StaticEntityKind};
+
+    let config = MesherConfig {
+        atlas_address_map: Some(std::sync::Arc::new(mtk_texture::AtlasAddressMap::new())),
+        origin_centered: false,
+        ..Default::default()
+    };
+    let mut world = VoxelWorld::new(Some(config), None, None);
+    world.set_block_entity_textures(Some(Box::new(BlockEntityTextures::default())));
+
+    // Populate a filled map (id=7) with distinct red RGBA8 pixels and mount it in an item frame.
+    let mut rgba = vec![0u8; 128 * 128 * 4];
+    for px in rgba.as_chunks_mut::<4>().0 {
+        *px = [220, 40, 30, 255];
+    }
+    world.storage.set_filled_map(7, rgba);
+    world.storage.add_static_entity(StaticEntityData {
+        entity_uuid: None,
+        pos: [2.5, 3.5, 4.03125],
+        block_pos: [2, 3, 4],
+        facing: Direction::South,
+        kind: StaticEntityKind::ItemFrame {
+            glowing: false,
+            invisible: false,
+            fixed: false,
+            item_rotation: 0,
+            item: Some(FramedItemData {
+                item_id: "minecraft:filled_map".to_string(),
+                map_id: Some(7),
+                ..Default::default()
+            }),
+        },
+    });
+
+    let mesh = world.rebuild_all().expect("rebuild_all must succeed");
+    assert_eq!(
+        mesh.quad_count(),
+        6,
+        "visible framed map must emit 6 watertight quads (1 map front + 5 birch backing/rim)"
+    );
+    assert!(
+        mesh.face_materials.contains(&DEFAULT_DYNAMIC_MAPS_CHUNK_ID),
+        "map front face must use dedicated map chunk 0xFFE0"
+    );
+    assert!(
+        !mesh
+            .face_materials
+            .contains(&DEFAULT_DYNAMIC_ENTITIES_CHUNK_ID),
+        "filled map must NOT mix into entity chunk 0xFFF0"
+    );
+
+    let atlases = world.dynamic_entity_atlases();
+    let map_buf = atlases
+        .iter()
+        .find(|(cid, _)| *cid == DEFAULT_DYNAMIC_MAPS_CHUNK_ID)
+        .map(|(_, buf)| *buf)
+        .expect("dedicated map chunk 0xFFE0 buffer must be present");
+    assert_eq!(map_buf.len(), 1024 * 1024 * 4);
+    assert_eq!(&map_buf[0..4], &[220, 40, 30, 255]);
+}

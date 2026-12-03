@@ -296,8 +296,25 @@ impl SaveLoader {
             .filter(|p| p.is_dir());
         let entity_source_dir = entities_dir.as_deref().unwrap_or(&region_dir);
         let static_entities = load_static_entities_in_box(entity_source_dir, &sel)?;
+        let mut referenced_map_ids = std::collections::HashSet::new();
         for entity in static_entities {
+            if let mtk_model::StaticEntityKind::ItemFrame {
+                item: Some(ref framed),
+                ..
+            } = entity.kind
+            {
+                if let Some(map_id) = framed.map_id {
+                    referenced_map_ids.insert(map_id);
+                }
+            }
             storage.add_static_entity(entity);
+        }
+
+        // Load referenced `data/map_<id>.dat` (or `data/minecraft/map_<id>.dat`) filled maps.
+        for map_id in referenced_map_ids {
+            if let Ok(map_data) = crate::map::FilledMapData::read_from_world(save_dir, map_id) {
+                storage.set_filled_map(map_id, map_data.decode_rgba8());
+            }
         }
 
         Ok(loaded_sections)

@@ -26,9 +26,11 @@ use mtk_voxel::{
     TextureResolveMode, VoxelStorage,
 };
 
-/// Runtime block-entity textures: dynamic atlas, skin resolver and banner baker.
+/// Runtime block-entity and filled-map textures: separate dynamic atlases (64×64 entities
+/// at `0xFFF0..=0xFFFF` and 128×128 filled maps at `0xFFE0..=0xFFEF`), skin resolver, and banner baker.
 pub struct BlockEntityTextures {
     manager: DynamicAtlasManager,
+    map_manager: DynamicAtlasManager,
     skin_resolver: SkinResolver,
     banner_baker: BannerBaker,
     on_resolved: Option<SkinResolvedCallback>,
@@ -46,6 +48,7 @@ impl Default for BlockEntityTextures {
         let _ = manager.prewarm_vanilla_banners(Some(baker.base_cloth()));
         Self {
             manager,
+            map_manager: DynamicAtlasManager::new_maps(),
             skin_resolver: SkinResolver::default(),
             banner_baker: baker,
             on_resolved: None,
@@ -142,7 +145,7 @@ fn collect_skull_aliases(key: &str, name: Option<&str>, uuid: Option<&str>) -> V
 fn is_in_static_atlas(atlas: &AtlasAddressMap, key: &str) -> bool {
     atlas
         .resolve_texture_key(key)
-        .map(|loc| loc.chunk_id < mtk_texture::DEFAULT_DYNAMIC_ENTITIES_CHUNK_ID)
+        .map(|loc| loc.chunk_id < mtk_core::constants::atlas::DEFAULT_DYNAMIC_MAPS_CHUNK_ID)
         .unwrap_or(false)
 }
 
@@ -437,6 +440,40 @@ impl BlockEntityTextureProvider for BlockEntityTextures {
             }
         }
 
+        // Register decoded 128×128 filled maps into the dedicated map dynamic atlas (0xFFE0..=0xFFEF).
+        for (&map_id, rgba8) in storage.filled_maps() {
+            if rgba8.len() != 128 * 128 * 4 {
+                continue;
+            }
+            let key = mtk_core::constants::atlas::dynamic_map_texture_key(map_id);
+            if !self.map_manager.contains_key(&key) {
+                let (chunk_id, slot_idx) = self.map_manager.allocate_slot(&key);
+                if self
+                    .map_manager
+                    .blit_skin_rgba(chunk_id, slot_idx, rgba8, 128, 128)
+                    .is_ok()
+                {
+                    newly_added = true;
+                    for &sec_coord in coords {
+                        let Some(section) = storage.sections.get(&sec_coord) else {
+                            continue;
+                        };
+                        let refs_map = section.static_entities.iter().any(|se| {
+                            matches!(
+                                &se.kind,
+                                mtk_model::StaticEntityKind::ItemFrame {
+                                    item: Some(item), ..
+                                } if item.map_id == Some(map_id)
+                            )
+                        });
+                        if refs_map {
+                            dirty_coords.push(sec_coord);
+                        }
+                    }
+                }
+            }
+        }
+
         for coord in dirty_coords {
             storage.dirty_sections.insert(coord);
         }
@@ -447,6 +484,7 @@ impl BlockEntityTextureProvider for BlockEntityTextures {
         let atlas_changed = !self.registered;
         if atlas_changed {
             self.manager.register_to_address_map(atlas);
+            self.map_manager.register_to_address_map(atlas);
             self.registered = true;
         }
         TexturePrepareOutcome {
@@ -456,11 +494,15 @@ impl BlockEntityTextureProvider for BlockEntityTextures {
     }
 
     fn atlases(&self) -> Vec<(u16, &[u8])> {
-        self.manager.all_chunk_buffers()
+        let mut out = self.manager.all_chunk_buffers();
+        out.extend(self.map_manager.all_chunk_buffers());
+        out
     }
 
     fn slots(&self) -> HashMap<String, (u16, u16)> {
-        self.manager.all_slot_locations()
+        let mut out = self.manager.all_slot_locations();
+        out.extend(self.map_manager.all_slot_locations());
+        out
     }
 
     fn set_skin_cache_dir(&mut self, cache_dir: Option<PathBuf>) {

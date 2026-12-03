@@ -17,6 +17,7 @@ mod legacy;
 mod level;
 mod loader;
 mod lz4;
+mod map;
 mod nbt;
 mod plan;
 mod region;
@@ -26,5 +27,8 @@ mod upgrade;
 pub use error::SaveError;
 pub use level::LevelData;
 pub use loader::{RegionBytes, SaveLoader};
+pub use map::{
+    decode_map_color_rgba, FilledMapData, MAP_DIMENSION, MAP_PIXEL_COUNT, MAP_RGBA8_BYTE_LEN,
+};
 pub use plan::{PlannedExternalChunk, PlannedRegionFile, RegionSelectionPlan};
 pub use static_entity::decode_static_entity_nbt;

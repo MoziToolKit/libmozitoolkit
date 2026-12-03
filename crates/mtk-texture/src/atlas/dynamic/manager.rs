@@ -3,19 +3,21 @@
 use std::collections::{HashMap, HashSet};
 
 use super::chunk::{
-    DynamicAtlasChunk, DynamicSlotInfo, DEFAULT_DYNAMIC_ENTITIES_CHUNK_ID, DYNAMIC_TOTAL_SLOTS,
-    MAX_DYNAMIC_CHUNKS,
+    DynamicAtlasChunk, DynamicSlotInfo, DEFAULT_DYNAMIC_ENTITIES_CHUNK_ID,
+    DEFAULT_DYNAMIC_MAPS_CHUNK_ID, DYNAMIC_SLOT_SIZE, MAX_DYNAMIC_CHUNKS,
 };
 use crate::atlas::address_map::AtlasAddressMap;
 use crate::error::TextureError;
 
-/// Multi-chunk manager for runtime dynamic skin atlases.
+/// Multi-chunk manager for runtime dynamic atlases (64×64 entities or 128×128 filled maps).
 ///
-/// Automatically allocates new chunks (0xFFF0, 0xFFF1, ...) as slots are exhausted (256 slots per chunk),
-/// deduplicates skin keys, tracks aliases and dirty states, and registers all active chunks to `AtlasAddressMap`.
+/// Automatically allocates new chunks as slots are exhausted, deduplicates keys,
+/// tracks aliases and dirty states, and registers all active chunks to `AtlasAddressMap`.
 #[derive(Debug, Clone)]
 pub struct DynamicAtlasManager {
     base_chunk_id: u16,
+    slot_size: u32,
+    category: String,
     chunks: Vec<DynamicAtlasChunk>,
     key_to_location: HashMap<String, (u16, u16)>,
     dirty_chunks: HashSet<u16>,
@@ -28,11 +30,28 @@ impl Default for DynamicAtlasManager {
 }
 
 impl DynamicAtlasManager {
-    /// Creates a new `DynamicAtlasManager` starting at `base_chunk_id`.
+    /// Creates a new 64×64 entity `DynamicAtlasManager` starting at `base_chunk_id`.
     pub fn new(base_chunk_id: u16) -> Self {
         Self {
             base_chunk_id,
+            slot_size: DYNAMIC_SLOT_SIZE,
+            category: "entities".to_string(),
             chunks: vec![DynamicAtlasChunk::new(base_chunk_id)],
+            key_to_location: HashMap::new(),
+            dirty_chunks: HashSet::new(),
+        }
+    }
+
+    /// Creates a dedicated lazy-allocated 128×128 filled-map `DynamicAtlasManager`
+    /// (`0xFFE0..=0xFFEF`, 64 maps per 1024×1024 chunk, category `"maps"`).
+    ///
+    /// Allocates zero chunks until the first filled map is registered.
+    pub fn new_maps() -> Self {
+        Self {
+            base_chunk_id: DEFAULT_DYNAMIC_MAPS_CHUNK_ID,
+            slot_size: 128,
+            category: "maps".to_string(),
+            chunks: Vec::new(),
             key_to_location: HashMap::new(),
             dirty_chunks: HashSet::new(),
         }
@@ -103,13 +122,25 @@ impl DynamicAtlasManager {
             return loc;
         }
 
-        let active_idx = self.chunks.len().saturating_sub(1);
-        let active_full = self.chunks[active_idx].allocated_count() >= DYNAMIC_TOTAL_SLOTS;
+        if self.chunks.is_empty() {
+            self.chunks.push(DynamicAtlasChunk::new_with_layout(
+                self.base_chunk_id,
+                self.slot_size,
+                self.category.clone(),
+            ));
+        }
+        let active_idx = self.chunks.len() - 1;
+        let active_full =
+            self.chunks[active_idx].allocated_count() >= self.chunks[active_idx].total_slots();
 
         let target_idx = if active_full {
             if self.chunks.len() < MAX_DYNAMIC_CHUNKS {
                 let next_chunk_id = self.base_chunk_id + self.chunks.len() as u16;
-                self.chunks.push(DynamicAtlasChunk::new(next_chunk_id));
+                self.chunks.push(DynamicAtlasChunk::new_with_layout(
+                    next_chunk_id,
+                    self.slot_size,
+                    self.category.clone(),
+                ));
                 self.chunks.len() - 1
             } else {
                 active_idx
@@ -211,10 +242,12 @@ impl DynamicAtlasManager {
         Ok((chunk_id, info))
     }
 
-    /// Registers all chunks and sprites into the given `AtlasAddressMap`.
+    /// Registers all populated chunks and sprites into the given `AtlasAddressMap`.
     pub fn register_to_address_map(&self, address_map: &mut AtlasAddressMap) {
         for chunk in &self.chunks {
-            chunk.register_to_address_map(address_map);
+            if chunk.allocated_count() > 0 {
+                chunk.register_to_address_map(address_map);
+            }
         }
     }
 
