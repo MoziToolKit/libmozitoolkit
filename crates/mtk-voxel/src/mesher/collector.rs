@@ -16,7 +16,6 @@ pub(crate) struct FaceAttributesCollector {
     pub source_texture_indices: Vec<i32>,
     pub atlas_chunk_ids: Vec<i32>,
     pub uv_transforms: Vec<[f32; 4]>,
-    pub uv_rotations: Vec<f32>,
     pub biome_tint_data: Vec<[f32; 4]>,
     pub biome_tint_colors: Vec<[f32; 4]>,
     pub block_xs: Vec<i32>,
@@ -36,7 +35,6 @@ impl FaceAttributesCollector {
             source_texture_indices: Vec::with_capacity(capacity),
             atlas_chunk_ids: Vec::with_capacity(capacity),
             uv_transforms: Vec::with_capacity(capacity),
-            uv_rotations: Vec::with_capacity(capacity),
             biome_tint_data: Vec::with_capacity(capacity),
             biome_tint_colors: Vec::with_capacity(capacity * 4),
             block_xs: Vec::with_capacity(capacity),
@@ -57,7 +55,6 @@ impl FaceAttributesCollector {
         source_texture_key: &str,
         atlas_chunk_id: i32,
         uv_transform: [f32; 4],
-        uv_rotation: f32,
         tint_data: [f32; 4],
         corner_tint_colors: [[f32; 4]; 4],
         block_pos: IVec3,
@@ -68,7 +65,6 @@ impl FaceAttributesCollector {
             source_texture_key,
             atlas_chunk_id,
             uv_transform,
-            uv_rotation,
             tint_data,
             &corner_tint_colors,
             block_pos,
@@ -84,7 +80,6 @@ impl FaceAttributesCollector {
         source_texture_key: &str,
         atlas_chunk_id: i32,
         uv_transform: [f32; 4],
-        uv_rotation: f32,
         tint_data: [f32; 4],
         corner_tint_colors: [[f32; 4]; 3],
         block_pos: IVec3,
@@ -95,7 +90,6 @@ impl FaceAttributesCollector {
             source_texture_key,
             atlas_chunk_id,
             uv_transform,
-            uv_rotation,
             tint_data,
             &corner_tint_colors,
             block_pos,
@@ -120,12 +114,12 @@ impl FaceAttributesCollector {
     }
 
     #[inline]
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn push_face_interned(
         &mut self,
         texture_idx: i32,
         atlas_chunk_id: i32,
         uv_transform: [f32; 4],
-        uv_rotation: f32,
         tint_data: [f32; 4],
         corner_tint_colors: [[f32; 4]; 4],
         block_pos: IVec3,
@@ -136,7 +130,6 @@ impl FaceAttributesCollector {
         self.source_texture_indices.push(texture_idx);
         self.atlas_chunk_ids.push(atlas_chunk_id);
         self.uv_transforms.push(uv_transform);
-        self.uv_rotations.push(uv_rotation);
         self.biome_tint_data.push(tint_data);
         self.biome_tint_colors
             .extend_from_slice(&corner_tint_colors);
@@ -154,7 +147,6 @@ impl FaceAttributesCollector {
         source_texture_key: &str,
         atlas_chunk_id: i32,
         uv_transform: [f32; 4],
-        uv_rotation: f32,
         tint_data: [f32; 4],
         corner_tint_colors: &[[f32; 4]],
         block_pos: IVec3,
@@ -178,7 +170,6 @@ impl FaceAttributesCollector {
         self.source_texture_indices.push(pal_idx);
         self.atlas_chunk_ids.push(atlas_chunk_id);
         self.uv_transforms.push(uv_transform);
-        self.uv_rotations.push(uv_rotation);
         self.biome_tint_data.push(tint_data);
         self.biome_tint_colors.extend_from_slice(corner_tint_colors);
         self.block_xs.push(block_pos.x);
@@ -217,11 +208,6 @@ impl FaceAttributesCollector {
             ATTR_UV_TRANSFORM,
             AttributeDomain::Face,
             AttributeData::Float4(self.uv_transforms),
-        ));
-        mesh.add_custom_attribute(MeshAttribute::new(
-            ATTR_UV_ROTATION,
-            AttributeDomain::Face,
-            AttributeData::Float(self.uv_rotations),
         ));
         mesh.add_custom_attribute(MeshAttribute::new(
             ATTR_BIOME_TINT_DATA,
@@ -284,7 +270,6 @@ mod tests {
             "minecraft:block/stone",
             0,
             [1.0, 1.0, 0.0, 0.0],
-            0.0,
             [1.0, 0.0, 0.0, 0.0],
             [[1.0, 1.0, 1.0, 1.0]; 4],
             glam::IVec3::new(1, 2, 3),
@@ -333,7 +318,6 @@ mod tests {
                 key,
                 0,
                 [1.0, 1.0, 0.0, 0.0],
-                0.0,
                 [1.0, 0.0, 0.0, 0.0],
                 [[1.0, 1.0, 1.0, 1.0]; 4],
                 glam::IVec3::ZERO,

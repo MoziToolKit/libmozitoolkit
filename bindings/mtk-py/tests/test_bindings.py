@@ -17,7 +17,7 @@ def quad_mesh():
 
 class TestLibMtkPy(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(libmtk_py.api_version(), 5)
+        self.assertEqual(libmtk_py.api_version(), 6)
         self.assertTrue(len(libmtk_py.version()) > 0)
         self.assertEqual(libmtk_py.version(), libmtk_py.__version__)
 
@@ -91,22 +91,6 @@ class TestLibMtkPy(unittest.TestCase):
         bufs = mesh.to_buffers()
         self.assertEqual(len(bufs["loop_starts"]), 1)
         self.assertEqual(len(bufs["loop_totals"]), 1)
-
-    def test_build_material_palette(self):
-        import numpy as np
-
-        palette, indices = libmtk_py.build_material_palette(
-            ["Grass", "default"],
-            [False, True],
-            ["", "minecraft:block/grass_block_top"],
-            np.array([1, 0, 1], dtype=np.int32),
-        )
-        self.assertEqual(
-            palette, ["minecraft:block/grass_block_top", "Grass"]
-        )
-        np.testing.assert_array_equal(
-            np.frombuffer(indices, dtype=np.uint32), [0, 1, 0]
-        )
 
     def test_point_cloud_palette_indices(self):
         import numpy as np

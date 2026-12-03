@@ -2,14 +2,8 @@ use mtk_resource::ResourceLocation;
 use mtk_texture::{AtlasAddressMap, AtlasSpriteLocation};
 use std::collections::HashMap;
 
-mod overrides;
-
-use crate::types::GridAtlasSpec;
-
-pub use self::overrides::{builtin_biome_suffixes, parse_overrides, ResolverOverrides};
-
 /// Generic helper to clean a raw material or texture name into a normalized identifier stem.
-pub fn clean_identifier(raw: &str) -> String {
+pub(crate) fn clean_identifier(raw: &str) -> String {
     let mut s = raw.trim().to_lowercase();
 
     // 1. Strip file extensions
@@ -57,48 +51,6 @@ pub fn clean_identifier(raw: &str) -> String {
     }
 
     s
-}
-
-/// Convert a grid atlas UV coordinate (u, v) to its local [0, 1] swatch coordinate based on GridAtlasSpec.
-#[inline]
-pub(crate) fn remap_grid_atlas_uv_to_local(u: f32, v: f32, spec: &GridAtlasSpec) -> [f32; 2] {
-    let tex_w = spec.image_width.max(1) as f32;
-    let tex_h = spec.image_height.max(1) as f32;
-
-    let px = u * tex_w;
-    let py = (1.0 - v) * tex_h;
-
-    let atlas_col = (px / spec.swatch_size).floor();
-    let atlas_row = (py / spec.swatch_size).floor();
-
-    let lu = (px - (atlas_col * spec.swatch_size + spec.border)) / spec.tile_size;
-    let lv = 1.0 - ((py - (atlas_row * spec.swatch_size + spec.border)) / spec.tile_size);
-
-    [lu, lv]
-}
-
-/// Decode a polygon UV coordinate on a grid atlas to its candidate identifiers and local [0, 1] UVs.
-pub(crate) fn decode_grid_atlas_uv(
-    u: f32,
-    v: f32,
-    spec: &GridAtlasSpec,
-) -> (Option<&Vec<String>>, [f32; 2]) {
-    let tex_w = spec.image_width.max(1) as f32;
-    let tex_h = spec.image_height.max(1) as f32;
-    let swatches_per_row = (spec.image_width as f32 / spec.swatch_size)
-        .floor()
-        .max(1.0) as usize;
-
-    let px = u * tex_w;
-    let py = (1.0 - v) * tex_h;
-
-    let atlas_col = (px / spec.swatch_size).floor() as usize;
-    let atlas_row = (py / spec.swatch_size).floor() as usize;
-    let swatch_id = atlas_col + atlas_row * swatches_per_row;
-
-    let candidates = spec.swatch_to_candidates.get(&swatch_id);
-    let local_uv = remap_grid_atlas_uv_to_local(u, v, spec);
-    (candidates, local_uv)
 }
 
 #[inline]
@@ -190,26 +142,6 @@ pub fn resolve_animated_sprite<'a>(
     }
 
     None
-}
-
-/// Resolve a face material using the caller's animation policy.
-///
-/// When `enable_animated_textures` is true, a dedicated animated sprite wins over
-/// the static Frame-0 baseline. When false, the static sprite is always preferred.
-pub(crate) fn resolve_routed_sprite<'a>(
-    raw_material_name: &str,
-    custom_aliases: Option<&HashMap<String, Vec<String>>>,
-    address_map: &'a AtlasAddressMap,
-    enable_animated_textures: bool,
-) -> Option<(ResourceLocation, &'a AtlasSpriteLocation)> {
-    if enable_animated_textures {
-        if let Some(animated) =
-            resolve_animated_sprite(raw_material_name, custom_aliases, address_map)
-        {
-            return Some(animated);
-        }
-    }
-    MaterialResolver::resolve(raw_material_name, custom_aliases, address_map)
 }
 
 /// Extract `[total_frames, frametime, interpolate]` and `[frame_width, frame_height, 0]`
@@ -479,29 +411,6 @@ impl MaterialResolver {
 
         None
     }
-
-    /// Resolve a face on a grid-based atlas to canonical sprite location and local UVs.
-    pub fn resolve_grid_atlas_face<'a>(
-        u: f32,
-        v: f32,
-        spec: &GridAtlasSpec,
-        custom_aliases: Option<&HashMap<String, Vec<String>>>,
-        address_map: &'a AtlasAddressMap,
-    ) -> Option<(ResourceLocation, &'a AtlasSpriteLocation, [f32; 2])> {
-        let (candidates_opt, local_uv) = decode_grid_atlas_uv(u, v, spec);
-
-        if let Some(candidates) = candidates_opt {
-            for cand in candidates {
-                if let Some((res_loc, sprite_loc)) =
-                    Self::resolve(cand, custom_aliases, address_map)
-                {
-                    return Some((res_loc, sprite_loc, local_uv));
-                }
-            }
-        }
-
-        None
-    }
 }
 
 #[cfg(test)]
@@ -509,35 +418,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_grid_atlas_uv_decode() {
-        let mut swatch_map = HashMap::new();
-        swatch_map.insert(
-            0,
-            vec!["grass_block_top".to_string(), "grass_top".to_string()],
+    fn test_clean_identifier() {
+        assert_eq!(clean_identifier("block/stone.png"), "stone");
+        assert_eq!(clean_identifier("minecraft:stone.001"), "stone");
+        assert_eq!(
+            clean_identifier("textures/block/grass_block_top"),
+            "grass_block_top"
         );
-
-        let spec = GridAtlasSpec {
-            swatch_size: 18.0,
-            tile_size: 16.0,
-            border: 1.0,
-            image_width: 1024,
-            image_height: 1024,
-            atlas_name_patterns: vec!["terrain".to_string()],
-            atlas_suffix_patterns: vec![],
-            swatch_to_candidates: swatch_map,
-        };
-
-        // Swatch 0 is at col 0, row 0 on 1024x1024 image
-        // Center of swatch 0: x in [1..17], y in [1..17] -> pixel (9, 9)
-        let u = 9.0 / 1024.0;
-        let v = 1.0 - (9.0 / 1024.0);
-        let (cands, local_uv) = decode_grid_atlas_uv(u, v, &spec);
-
-        assert!(cands.is_some());
-        assert_eq!(cands.unwrap()[0], "grass_block_top");
-        // Local UV should be around center (0.5, 0.5)
-        assert!((local_uv[0] - 0.5).abs() < 1e-2);
-        assert!((local_uv[1] - 0.5).abs() < 1e-2);
     }
 
     #[test]

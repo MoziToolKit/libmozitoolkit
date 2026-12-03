@@ -5,7 +5,7 @@
 [![Rayon](https://img.shields.io/badge/Rayon-Parallel-red.svg)](https://github.com/rayon-rs/rayon)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](../../LICENSE)
 
-**`mtk-material`** 是 `libmozitoolkit` (`libmtk`) 体系中的材质名称解析、外部别名映射、Mineways 网格图集反混淆、原版规范 66 生物群系调色板与线性色彩数学引擎唯一权威事实源 (SSOT)、以及基于 Rayon 的多线程图集 UV 批量重映射核心。遵循 **Host-Agnostic（宿主无关）** 原则，为上层网格处理、预编译管线与 DCC 宿主提供精确的材质与群系色彩着色属性。
+**`mtk-material`** 是 `libmozitoolkit` (`libmtk`) 体系中的原版规范 66 生物群系调色板与线性色彩数学引擎唯一权威事实源 (SSOT)、LabPBR 规范通道预解码核心、以及内部 Minecraft 贴图标识符解析器。遵循 **Host-Agnostic（宿主无关）** 原则，为上层体素网格化与预编译管线提供精确的材质与群系色彩着色属性。
 
 ---
 
@@ -36,11 +36,8 @@
 
 - **66 原版生物群系调色板唯一权威源 (Biome SSOT)**：内置 66 种 Minecraft 官方生物群系参数表（草方块、树叶、干枯植被、水体颜色、温度、湿度及 Colormap 三角形采样坐标），统一管理 sRGB 与 Linear RGBA 线性色彩转换数学。
 - **方块分层染色注册表与分类器**：精准支持原版方块染色规则（如 `pink_petals` / `wildflowers` 的花瓣不染色与茎叶染色分层、`dead_bush` / `azalea_leaves` 永不染色保护、硬编码固定色方块如云杉/白桦树叶）。
-- **多导出器材质与网格图集解混淆**：
-  - 数据驱动支持 Mineways 等网格图集 (`GridAtlasSpec`，18x18 包含 1px 保护边框像素解码)；
-  - 自动识别并纠正非正交旋转 UV（适配 `mtk_core` 旋转检测与扶正）；
-  - 自动归一化超限平铺 UV 并提取仿射变换矩阵（适配 `MC_Atlas_UV_Tiling` 着色器节点）。
-- **Rayon 并行多 UV 批量重映射**：同时输出图集 UV (`atlas_uvs`) 与局部标准 [0, 1] UV (`local_uvs`)，输出逐面 Chunk ID、Texture ID、UV 模式与 Overlay 标记。
+- **内部贴图与动画精灵解析**：为 `mtk-voxel` 和 `libmtk::prebake` 提供规范的 `AtlasAddressMap` 精灵查找与动画元数据提取。
+- **LabPBR 规范通道预解码**：将 LabPBR `_n`/`_s` 解码为标准 `MtkPackedV1`（Normal / ORM / Aux）。
 
 ---
 
@@ -117,39 +114,9 @@ pub struct MeshBiomeAttributesResult {
 
 ---
 
-### 2.3 材质解析器与网格图集规范 (`resolver/` & `types.rs`)
+### 2.3 内部贴图解析器 (`resolver/`)
 ```rust
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct GridAtlasSpec {
-    pub swatch_size: f32,
-    pub tile_size: f32,
-    pub border: f32,
-    pub image_width: u32,
-    pub image_height: u32,
-    pub atlas_name_patterns: Vec<String>,
-    pub atlas_suffix_patterns: Vec<String>,
-    pub swatch_to_candidates: HashMap<usize, Vec<String>>,
-}
-
 pub struct MaterialResolver;
-```
-
----
-
-### 2.4 多通道 UV 批量重映射结果 (`types.rs`)
-```rust
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct MeshMultiUvRemapResult {
-    pub face_count: usize,
-    pub loop_count: usize,
-    pub atlas_uvs: Vec<[f32; 2]>,
-    pub local_uvs: Vec<[f32; 2]>,
-    pub face_chunk_ids: Vec<u16>,
-    pub face_texture_ids: Vec<u32>,
-    pub face_uv_transforms: Vec<[f32; 4]>,
-    pub face_uv_rotations: Vec<f32>,
-    pub unmapped_faces: usize,
-}
 ```
 
 ---
@@ -169,15 +136,12 @@ pub struct MeshMultiUvRemapResult {
 | `compute_mesh_biome_attributes_paletted_flat(palette, indices, ...)` | palette-native 全量群系属性计算（支持统一调色板与可选 `face_biomes` 逐面群系），避免逐面 `String`。 |
 | `reapply_uniform_biome_tint_flat(base_tt, packed, old_colors, colors, flags)` | 即时统一群系重着色：并行输出扁平 tint data/color，不重新解析贴图键。 |
 
-### 3.2 材质与 UV 重映射
+### 3.2 内部贴图解析与 PBR 预解码
 | 函数签名 | 描述 |
 | :--- | :--- |
-| `MaterialResolver::resolve(mat_name, aliases, address_map)` | 多级匹配解析材质名称到 `AtlasSpriteLocation`（静态 Frame 0 优先）。 |
-| `resolve_animated_sprite(mat_name, aliases, address_map)` | 仅查找专用动画 sprite（`anim_sprites`），支持原生别名/清理名/用户别名。 |
-| `extract_animation_metrics(sprite) -> ([frames, frametime, interpolate], [w, h, 0])` | 统一提取动画调度器所需元数据；静态 sprite 返回安全默认值。 |
-| `remap_mesh_multi_uvs_paletted_with_options(...)` | 单一规范批量 UV 重映射入口：palette + u32 indices 版本；返回 source-key palette/indices 与零拷贝 id/metric buffer。 |
-| `resolve_mesh_material_routes(keys, aliases, address_map, enable_animated)` | 只解析逐面 chunk/texture/动画路由，不触碰 UV。 |
-| `reroute_mesh_animation(uvs, ranges, keys, old_chunk_ids, atlas, aliases, enable_animated)` | 将已有 Atlas UV 从旧 sprite 反解并投影到新 sprite，支持静态↔动画幂等切换。 |
+| `MaterialResolver::resolve(mat_name, aliases, address_map)` | 解析规范 Minecraft 贴图名称到 `AtlasSpriteLocation`（静态 Frame 0 优先）。 |
+| `resolve_animated_sprite(mat_name, aliases, address_map)` | 查找专用动画 sprite（`anim_sprites`）。 |
+| `extract_animation_metrics(sprite) -> ([frames, frametime, interpolate], [w, h, 0])` | 提取动画调度器所需元数据；静态 sprite 返回安全默认值。 |
 | `decode_baked_atlas(atlas: &mut BakedAtlas) -> Result<PbrDecodeSummary, MaterialError>` | 将烘焙图集中各分块的 LabPBR 伴生贴图解码为规范 MtkPackedV1 缓冲，并自动注入水体/玻璃/冰块等内置物理预设。 |
 
 

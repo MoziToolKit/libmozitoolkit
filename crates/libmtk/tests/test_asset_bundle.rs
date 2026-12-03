@@ -85,7 +85,6 @@ fn cache_and_scene_packages_expose_the_same_assets() {
         compile_atlas: true,
         compile_models: true,
         num_threads: Some(1),
-        resolver_overrides: None,
     };
     let precompiled = precompile_all_assets(&stack, &cache_dir, &config).expect("precompile");
     let cache = AssetBundle::open(&precompiled.package_path).expect("open cache");

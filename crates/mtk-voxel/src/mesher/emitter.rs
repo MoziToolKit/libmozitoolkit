@@ -91,7 +91,6 @@ pub fn emit_baked_face(
         corner_tint_colors,
         block_pos,
         face.tint_index,
-        face.uv_rot,
     );
 }
 
@@ -162,7 +161,6 @@ pub(crate) fn emit_baked_face_transformed(
         ordered_tints,
         block_pos,
         face.tint_index,
-        face.uv_rot,
     );
 }
 
@@ -177,7 +175,6 @@ pub(crate) fn emit_quad_shading_and_topology(
     corner_tint_colors: [[f32; 4]; 4],
     block_pos: IVec3,
     tint_index: i16,
-    uv_rot: f32,
 ) {
     push_corner_colors(
         mesh,
@@ -217,7 +214,6 @@ pub(crate) fn emit_quad_shading_and_topology(
         &shading.texture_key,
         shading.chunk_id,
         [1.0, 1.0, 0.0, 0.0],
-        uv_rot,
         final_tint_data,
         corner_tint_colors,
         block_pos,
@@ -289,7 +285,6 @@ pub(crate) fn emit_quadrant_split_face(
     corner_tint_colors: [[f32; 4]; 4],
     block_pos: IVec3,
     tint_index: i16,
-    uv_rot: f32,
 ) {
     let [v0, v1, v2, v3] = vertices;
     let m01 = (v0 + v1) * 0.5;
@@ -369,7 +364,6 @@ pub(crate) fn emit_quadrant_split_face(
             sub_tints[k],
             block_pos,
             tint_index,
-            uv_rot,
         );
     }
 }
@@ -475,7 +469,6 @@ pub fn emit_unit_cube_face(
         corner_tint_colors,
         block_pos,
         -1,
-        0.0,
     );
 }
 
@@ -537,7 +530,6 @@ pub(crate) fn emit_obj_quad_face(
         corner_tint_colors,
         block_pos,
         face.tint_index,
-        0.0,
     );
 }
 
@@ -600,7 +592,6 @@ pub(crate) fn emit_obj_tri_faces(
             &pre.source_texture_key,
             pre.chunk_id,
             [1.0, 1.0, 0.0, 0.0],
-            0.0,
             final_tint_data,
             corner_tint_colors,
             block_pos,

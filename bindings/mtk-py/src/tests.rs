@@ -186,7 +186,7 @@ fn test_python_live_sync_session_and_protocol() {
 
 #[test]
 fn test_python_api_version() {
-    assert_eq!(api_version(), 5);
+    assert_eq!(api_version(), 6);
 }
 
 #[test]
@@ -201,27 +201,9 @@ fn test_python_uv_functions() {
     assert_eq!(center, (0.5, 0.5));
 
     assert!(!uv::is_uv_collapsed(quad.clone(), None, None, None));
-    assert!(uv::is_orthogonal_angle(0.0, 1e-3));
-    assert!((uv::detect_uv_rotation(quad.clone(), 1e-3)).abs() < 1e-6);
 
-    let (ang, straightened, new_uvs) = uv::straighten_uv(quad.clone(), None);
-    assert!(!straightened);
-    assert_eq!(ang, 0.0);
-    assert_eq!(new_uvs.len(), 4);
-
-    let scaled = uv::scale_uv(quad.clone(), 0.5);
+    let scaled = uv::scale_uv(quad, 0.5);
     assert_eq!(scaled[0], (0.25, 0.25));
-
-    let (norm, scale, loc) = uv::normalize_uv_for_atlas_tiling(quad.clone(), 1e-6);
-    assert_eq!(norm.len(), 4);
-    assert_eq!(scale, (1.0, 1.0, 1.0));
-    assert_eq!(loc, (0.0, 0.0, 0.0));
-
-    assert!(!uv::uv_requires_atlas_tiling(quad, 1e-4));
-    assert_eq!(
-        uv::restore_atlas_tiling_uv(0.5, 0.5, (1.0, 1.0, 1.0), (0.0, 0.0, 0.0), 0.0),
-        (0.5, 0.5)
-    );
 
     let verts = vec![
         (0.0, 0.0, 1.0),

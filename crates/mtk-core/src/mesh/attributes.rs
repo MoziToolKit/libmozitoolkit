@@ -27,7 +27,6 @@ impl MeshData {
         let mut palette = Vec::new();
         let mut tex_indices = Vec::with_capacity(face_count);
         let mut uv_transforms = Vec::with_capacity(face_count);
-        let mut uv_rotations = Vec::with_capacity(face_count);
         let mut anim_timings = Vec::with_capacity(face_count);
         let mut anim_sizes = Vec::with_capacity(face_count);
         let corners_per_face = if !self.indices.is_empty() && !self.is_quad_topology() {
@@ -56,7 +55,6 @@ impl MeshData {
             };
             tex_indices.push(idx);
             uv_transforms.push(attr.uv_transform);
-            uv_rotations.push(attr.uv_rotation);
             anim_timings.push(attr.anim_timing);
             anim_sizes.push(attr.anim_frame_size);
             has_animation |= attr.anim_timing[0] > 1.0;
@@ -92,11 +90,6 @@ impl MeshData {
             ATTR_UV_TRANSFORM,
             AttributeDomain::Face,
             AttributeData::Float4(uv_transforms),
-        ));
-        self.add_custom_attribute(MeshAttribute::new(
-            ATTR_UV_ROTATION,
-            AttributeDomain::Face,
-            AttributeData::Float(uv_rotations),
         ));
         if has_animation {
             self.add_custom_attribute(MeshAttribute::new(

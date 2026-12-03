@@ -367,7 +367,6 @@ impl SectionMesher {
                                             corner_tint_colors,
                                             block_pos,
                                             face.tint_index,
-                                            face.uv_rot,
                                         );
                                     }
                                 }
@@ -675,7 +674,6 @@ impl SectionMesher {
                                         corner_tint_colors,
                                         block_pos,
                                         -1,
-                                        0.0,
                                     );
                                 }
                             }

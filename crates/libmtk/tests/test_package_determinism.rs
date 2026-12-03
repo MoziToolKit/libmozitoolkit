@@ -52,7 +52,6 @@ fn config(atlas_size: u32) -> PrecompileConfig {
         compile_atlas: true,
         compile_models: true,
         num_threads: None,
-        resolver_overrides: None,
     }
 }
 
@@ -70,9 +69,8 @@ fn bake_once(stack: &ResourcePackStack, tag: &str, atlas_size: u32) -> PathBuf {
 
 /// Chunk type tags the writers emit. `chunk_ids` asserts it found exactly `header.chunk_count`
 /// identifiers, so a new tag cannot silently shrink this list.
-const CHUNK_TAGS: [[u8; 4]; 10] = [
-    *b"META", *b"VOXL", *b"MODL", *b"ITEM", *b"ATLS", *b"BIOM", *b"CTMR", *b"ENTT", *b"COMP",
-    *b"BANR",
+const CHUNK_TAGS: [[u8; 4]; 9] = [
+    *b"META", *b"VOXL", *b"MODL", *b"ITEM", *b"ATLS", *b"BIOM", *b"CTMR", *b"ENTT", *b"BANR",
 ];
 
 /// Every chunk in the package, including payloads the host would only decode on demand.

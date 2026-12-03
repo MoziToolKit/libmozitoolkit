@@ -2,15 +2,13 @@
 
 //! # mtk-material
 //!
-//! High-performance, host-agnostic material name resolution, external alias mapping,
-//! grid-based atlas unscrambling, and multi-threaded parallel UV re-addressing to libmtk AtlasAddressMaps.
+//! Host-agnostic biome tinting, canonical PBR atlas decoding, and internal
+//! Minecraft texture identifier resolution for `libmtk`.
 
 mod biome;
 mod error;
 mod pbr;
-mod remap;
 mod resolver;
-mod types;
 
 pub use pbr::decode_baked_atlas;
 
@@ -23,12 +21,4 @@ pub use biome::{
     TINT_TYPE_HARDCODED, TINT_TYPE_NONE, TINT_TYPE_WATER,
 };
 pub use error::MaterialError;
-pub use remap::{
-    remap_mesh_multi_uvs_paletted_with_options, reroute_mesh_animation,
-    resolve_mesh_material_routes,
-};
-pub use resolver::{
-    builtin_biome_suffixes, clean_identifier, extract_animation_metrics, parse_overrides,
-    resolve_animated_sprite, MaterialResolver, ResolverOverrides,
-};
-pub use types::GridAtlasSpec;
+pub use resolver::{extract_animation_metrics, resolve_animated_sprite, MaterialResolver};

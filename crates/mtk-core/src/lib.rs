@@ -74,11 +74,7 @@ pub use subdivide::{
 };
 
 // 10. UV Geometry & Analysis
-pub use uv::{
-    calculate_uv_area, detect_uv_rotation, get_uv_bounds, get_uv_center, is_orthogonal_angle,
-    is_uv_collapsed, normalize_uv_for_atlas_tiling, restore_atlas_tiling_uv, scale_uv,
-    straighten_uv, uv_requires_atlas_tiling,
-};
+pub use uv::{calculate_uv_area, get_uv_bounds, get_uv_center, is_uv_collapsed, scale_uv};
 
 // Re-export glam types for convenience
 pub use glam::{IVec3, Vec2, Vec3};

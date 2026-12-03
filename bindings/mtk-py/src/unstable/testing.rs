@@ -299,12 +299,6 @@ pub fn register_submodule(py: Python<'_>, parent_module: &Bound<'_, PyModule>) -
     )?)?;
     sub.add_function(wrap_pyfunction!(subdivide::slice_face_by_pixel_grid, &sub)?)?;
     sub.add_function(wrap_pyfunction!(uv::is_uv_collapsed, &sub)?)?;
-    sub.add_function(wrap_pyfunction!(uv::is_orthogonal_angle, &sub)?)?;
-    sub.add_function(wrap_pyfunction!(uv::detect_uv_rotation, &sub)?)?;
-    sub.add_function(wrap_pyfunction!(uv::straighten_uv, &sub)?)?;
-    sub.add_function(wrap_pyfunction!(uv::normalize_uv_for_atlas_tiling, &sub)?)?;
-    sub.add_function(wrap_pyfunction!(uv::uv_requires_atlas_tiling, &sub)?)?;
-    sub.add_function(wrap_pyfunction!(uv::restore_atlas_tiling_uv, &sub)?)?;
     sub.add_function(wrap_pyfunction!(uv::repair_quad_fluid_uv, &sub)?)?;
     sub.add_function(wrap_pyfunction!(uv::batch_repair_fluid_uv, &sub)?)?;
     sub.add_function(wrap_pyfunction!(uv::repair_extruded_side_uv, &sub)?)?;

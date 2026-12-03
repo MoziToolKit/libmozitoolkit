@@ -40,7 +40,7 @@
 Python 模块名：`libmtk_py`
 
 - `version() -> str`：原生扩展包语义版本（如 `"0.1.0"`，同时支持属性 `__version__`）。
-- `api_version() -> int`：与 Blender 胶水层握手的整数 API 版本（当前 `5`）。
+- `api_version() -> int`：与 Blender 胶水层握手的整数 API 版本（当前 `6`）。
 - `set_thread_count(threads: int) -> None`：设置进程级线程预算；`0` 恢复默认策略
   `max(1, cores - 2)`。一次调用对**所有**并行入口生效（网格化、存档解码、图集烘焙、
   材质重映射、预烘），宿主不需要再逐个传 `num_threads`。
@@ -73,7 +73,7 @@ Python 模块名：`libmtk_py`
 - **UV 几何数学算法**：
   - `repair_mesh_fluid_uv_inplace(positions, loop_verts, face_loop_starts, face_loop_totals, uvs, ...)`：基于网格索引拓扑的高性能原地流体 UV 斜坡批量修复。
   - `calculate_uv_area(quad_uvs)`、`get_uv_bounds(quad_uvs)`、`get_uv_center(quad_uvs)`、`scale_uv(quad_uvs, factor)`、`get_fluid_top_uvs()`、`get_fluid_side_uvs()`。
-  - *底层单步 UV 算子已移至 `unstable.testing`（`is_uv_collapsed`、`detect_uv_rotation`、`straighten_uv`、`normalize_uv_for_atlas_tiling`、`restore_atlas_tiling_uv`、`repair_quad_fluid_uv`、`batch_repair_fluid_uv`）。*
+  - *底层单步 UV 算子已移至 `unstable.testing`（`is_uv_collapsed`、`repair_quad_fluid_uv`、`batch_repair_fluid_uv`）。*
 
 ### 2.5 体素存储与网格化 (`voxel` & `mesher`)
 - **`VoxelPointCloud` (`PyVoxelPointCloud`)**：全量无剔除 3D 体素点云容器，支持 Blender 点网格 attributes 往返和零拷贝内存视图。
@@ -121,18 +121,13 @@ Python 模块名：`libmtk_py`
 - **`path_provides_vanilla_client(path: str) -> bool`**：严格门禁检测路径/ZIP 是否提供原版客户端完整权威资产（核心方块模型、状态与纹理）。
 - **`evaluate_cache_status(cache_dir, stack_pack_count, has_vanilla, expected_fingerprint=None) -> str`**：缓存状态判定门禁（返回 `"NO_PACKS"` | `"NO_VANILLA"` | `"READY"` | `"STALE"` | `"MISSING"`）。
 - **`BakedAtlas`**：烘焙图集容器；测试/开发用的 `AtlasBuilder` 位于 `libmtk_py.unstable.testing`。
-- **`precompile_all_assets(..., resolver_overrides_json=None)`**：端到端一键无头预烘焙管线；可传入 Python 维护的兼容规则 JSON；返回的 `PrecompileResult.warnings` 包含超出单张图集上限而回退静态第 0 帧的动画材质告警列表。
+- **`precompile_all_assets(...)`**：端到端一键无头预烘焙管线；返回的 `PrecompileResult.warnings` 包含超出单张图集上限而回退静态第 0 帧的动画材质告警列表。
 - **像素分析**：`batch_analyze_transparent_faces_f32`；单点采样 `sample_uv_alpha_f32` 位于 `unstable.testing`。
 
-### 2.8 生物群系与材质解析 (`material`)
+### 2.8 生物群系与色彩数学 (`material`)
 - **`BiomeResolver` (`PyBiomeResolver`)**：原版 66 种生物群系调色板映射与混合器。
-- **`MaterialResolver` (`PyMaterialResolver`)**：着色器材质槽位与外部别名解算器。
 - **即时 Biome 重着色**：`reapply_uniform_biome_tint(base_tt, packed, old_colors, colors..., flags...)`
   返回两个零拷贝 memoryview（`packed_tint_data` / `tint_colors`），供 `foreach_set` 直接写入。
-  - `remap_mesh_multi_uvs_paletted(..., palette, face_indices, ...)`：palette-native、零拷贝 id/metric buffer
-  - `resolve_mesh_routes(face_texture_keys, atlas, aliases=None, enable_animated_textures=false)`
-  - `reroute_mesh_animation(uvs, face_loop_ranges, face_texture_keys, face_old_chunk_ids, atlas, aliases=None, enable_animated_textures=false)`
-- **`GridAtlasSpec` (`PyGridAtlasSpec`)**：网格图集元数据规范。
 - **缓存解析与轻量指纹**：
   - `resolve_active_cache_package(cache_dir, fingerprint=None)` 返回 active `.mtkcache` 路径。
   - `compute_stack_fingerprint_from_names(names: List[str]) -> str` 直接根据包名称/路径列表计算堆栈指纹，无需实例化或解压任何资源包（耗时 < 0.01ms）。
@@ -170,9 +165,7 @@ Python 模块名：`libmtk_py`
 ### 2.12 测试 / 开发专用 API (`unstable.testing`)
 以下低阶算子不属于稳定生产 API，仅供测试验证与开发工具调用：
 `AtlasBuilder`, `ModelBaker`, `calculate_face_target_grid`, `calculate_pixel_grid_cut_factors`,
-`slice_face_by_pixel_grid`, `is_uv_collapsed`, `is_orthogonal_angle`, `detect_uv_rotation`,
-`straighten_uv`, `normalize_uv_for_atlas_tiling`, `uv_requires_atlas_tiling`,
-`restore_atlas_tiling_uv`, `repair_quad_fluid_uv`, `batch_repair_fluid_uv`,
+`slice_face_by_pixel_grid`, `is_uv_collapsed`, `repair_quad_fluid_uv`, `batch_repair_fluid_uv`,
 `repair_extruded_side_uv`, `sample_uv_alpha_f32`, `decode_packet`, `encode_welcome`,
 `encode_baseline_begin`, `encode_baseline_chunk`, `encode_baseline_end`, `encode_delta_op`,
 `encode_palette_update`, `mesh_attribute_schema`, `retired_mesh_attributes`,

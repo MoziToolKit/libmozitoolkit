@@ -82,7 +82,6 @@ fn test_precompile_all_assets_end_to_end() {
         compile_atlas: true,
         compile_models: true,
         num_threads: None,
-        resolver_overrides: None,
     };
 
     let result = precompile_all_assets(&stack, &temp_cache_dir, &config).unwrap();
@@ -257,7 +256,6 @@ fn precompile_oversized_animated_sprite_falls_back_to_static_with_warning() {
         compile_atlas: true,
         compile_models: true,
         num_threads: None,
-        resolver_overrides: None,
     };
 
     let result = precompile_all_assets(&stack, &temp_cache_dir, &config).expect(
@@ -454,7 +452,6 @@ fn test_precompile_extensible_metadata_chunks_roundtrip() {
         compile_atlas: true,
         compile_models: true,
         num_threads: None,
-        resolver_overrides: None,
     };
     let result = precompile_all_assets(&stack, &temp_cache_dir, &config).expect("precompile");
     let reader = AssetCacheReader::open(&result.package_path).expect("open cache");

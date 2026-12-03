@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 ///      neighbour sprite; sprite rects and UVs are unchanged.
 /// v11: unified manifest (scene fields are present but defaulted).
 /// v10: chest up/down faces carry the corrected v orientation; copper/ender sheet selection.
-pub const ASSET_CACHE_FORMAT_VERSION: u32 = 19;
+pub const ASSET_CACHE_FORMAT_VERSION: u32 = 20;
 
 /// Payload revision of a scene interchange package.
 ///

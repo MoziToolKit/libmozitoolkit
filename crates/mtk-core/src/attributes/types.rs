@@ -182,10 +182,8 @@ pub struct FaceAttributes {
     pub is_overlay: bool,
     /// Atlas chunk/tile ID if mapped into a global atlas.
     pub atlas_chunk_id: Option<u32>,
-    /// Packed UV affine transform [scale_u, scale_v, offset_u, offset_v].
+    /// Packed UV bounds for greedy-meshed faces [u_min, v_min, u_size, v_size].
     pub uv_transform: [f32; 4],
-    /// UV rotation angle in radians.
-    pub uv_rotation: f32,
     /// Animation timing [total_frames, frametime, interpolate].
     pub anim_timing: [f32; 3],
     /// Animation frame size [frame_width, frame_height, 0].
@@ -207,7 +205,6 @@ impl Default for FaceAttributes {
             is_overlay: false,
             atlas_chunk_id: None,
             uv_transform: [1.0, 1.0, 0.0, 0.0],
-            uv_rotation: 0.0,
             anim_timing: [1.0, 1.0, 0.0],
             anim_frame_size: [16.0, 16.0, 0.0],
             biome_tint_color: [1.0, 1.0, 1.0, 1.0],

@@ -101,7 +101,6 @@ fn test_mesher_custom_attributes() {
         "mtk_source_texture_idx",
         "mtk_atlas_chunk_id",
         "mtk_uv_transform",
-        "mtk_uv_rotation",
         "mtk_biome_tint_data",
         "mtk_biome_tint_color",
         "mtk_block_x",

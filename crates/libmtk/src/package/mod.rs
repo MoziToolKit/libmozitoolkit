@@ -51,8 +51,6 @@ pub mod chunks {
     pub const BANNER_BASE: &str = "banner/base";
     /// Banner pattern PNGs, as JSON metadata (asset cache only).
     pub const BANNER_PATTERNS: &str = "banner/patterns";
-    /// Resolver overrides baked into the cache.
-    pub const RESOLVER_OVERRIDES: &str = "resolver/overrides";
     /// Inherited unrecognized / mod-specific model JSON fields (`model_id -> { key: value }`), as JSON.
     pub const MODEL_EXTRA_META: &str = "models/extra_meta";
     /// Raw 1.21.4+ item definitions (`assets/<ns>/items/*.json`, `item_id -> raw JSON`), as JSON.

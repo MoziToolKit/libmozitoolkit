@@ -21,10 +21,8 @@ pub mod constants {
     /// Target Atlas chunk/sheet slot index (Domain: Face, Type: Int32).
     pub const ATTR_ATLAS_CHUNK_ID: &str = "mtk_atlas_chunk_id";
 
-    /// Packed UV affine transform (Domain: Face, Type: Float4/RGBA [scale_u, scale_v, offset_u, offset_v]).
+    /// Packed UV bounds for greedy-meshed faces (Domain: Face, Type: Float4/RGBA [u_min, v_min, u_size, v_size]).
     pub const ATTR_UV_TRANSFORM: &str = "mtk_uv_transform";
-    /// Dynamic UV rotation angle in radians (Domain: Face, Type: Float32).
-    pub const ATTR_UV_ROTATION: &str = "mtk_uv_rotation";
 
     /// Animation timing parameters (Domain: Face, Type: Float3 [total_frames, frametime, interpolate]).
     pub const ATTR_ANIM_TIMING: &str = "mtk_anim_timing";
@@ -144,12 +142,6 @@ pub const MESH_ATTRIBUTE_SPECS: &[MeshAttributeSpec] = &[
         constants::ATTR_UV_TRANSFORM,
         AttributeDomain::Face,
         "float4",
-        AttributeRole::Material,
-    ),
-    MeshAttributeSpec::new(
-        constants::ATTR_UV_ROTATION,
-        AttributeDomain::Face,
-        "float",
         AttributeRole::Material,
     ),
     MeshAttributeSpec::new(
@@ -287,7 +279,8 @@ pub const RETIRED_MESH_ATTRIBUTES: &[&str] = &[
     "mtk_anim_interpolate",
     "mtk_anim_frame_width",
     "mtk_anim_frame_height",
-    // Legacy UV tiling replaced by mtk_uv_transform.
+    // Legacy UV tiling / external rotation replaced by mtk_uv_transform bounds.
+    "mtk_uv_rotation",
     "mtk_uv_tiling_scale",
     "mtk_uv_tiling_location",
     "mtk_uv_tiling_transform",

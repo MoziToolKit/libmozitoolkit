@@ -37,14 +37,16 @@ use pyo3::prelude::*;
 ///     `MeshData.materials_are_slots`.
 /// v4: added `MesherConfig.allow_network` to gate outbound HTTP skin requests.
 /// v5: replaced `MesherConfig.weld_vertices` with `weld_mode` ("manifold" | "per_vertex" | "none").
-pub const API_VERSION: u32 = 5;
+/// v6: removed external-OBJ material replacement APIs (`MaterialResolver`, `GridAtlasSpec`,
+///     `build_material_palette`, `clean_material_identifier`, `builtin_biome_suffixes`,
+///     `precompile_all_assets(..., resolver_overrides_json)`).
+pub const API_VERSION: u32 = 6;
 
 pub(crate) use ctm::PyCtmSolver;
 pub(crate) use cull::PyFaceCuller;
 pub(crate) use material::{
-    build_material_palette, compute_biome_tint_attributes_paletted,
-    compute_mesh_biome_attributes_from_storage, get_all_biomes, get_biome_meta,
-    reapply_uniform_biome_tint, PyBiomeResolver, PyGridAtlasSpec, PyMaterialResolver,
+    compute_biome_tint_attributes_paletted, compute_mesh_biome_attributes_from_storage,
+    get_all_biomes, get_biome_meta, reapply_uniform_biome_tint, PyBiomeResolver,
     PyVanillaColormaps,
 };
 pub(crate) use mesh::PyMeshData;
@@ -77,18 +79,6 @@ pub fn normalize_banner_pattern(code_or_name: &str) -> &'static str {
     mtk_resource::banner::normalize_banner_pattern(code_or_name)
 }
 
-/// Cleans a raw DCC material or texture name into a normalized identifier stem.
-#[pyfunction]
-pub fn clean_material_identifier(raw: &str) -> String {
-    mtk_material::clean_identifier(raw)
-}
-
-/// Returns the built-in list of exporter biome suffixes (Mineways / jmc2obj and similar).
-#[pyfunction]
-pub fn builtin_biome_suffixes() -> Vec<String> {
-    mtk_material::builtin_biome_suffixes().to_vec()
-}
-
 /// Main entrypoint for Python module `libmtk_py`.
 #[pymodule]
 fn libmtk_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -118,8 +108,6 @@ fn libmtk_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyAssetCache>()?;
     m.add_function(wrap_pyfunction!(precompile_all_assets, m)?)?;
     m.add_function(wrap_pyfunction!(normalize_banner_pattern, m)?)?;
-    m.add_function(wrap_pyfunction!(clean_material_identifier, m)?)?;
-    m.add_function(wrap_pyfunction!(builtin_biome_suffixes, m)?)?;
     m.add_function(wrap_pyfunction!(resolve_active_cache_package, m)?)?;
     m.add_function(wrap_pyfunction!(compute_stack_fingerprint_from_paths, m)?)?;
     m.add_function(wrap_pyfunction!(newest_cache_package, m)?)?;
@@ -133,12 +121,9 @@ fn libmtk_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m
     )?)?;
 
-    // 6. Material & UV Remapper & Biome
-    m.add_class::<PyGridAtlasSpec>()?;
-    m.add_class::<PyMaterialResolver>()?;
+    // 6. Biome & Colormap
     m.add_class::<PyBiomeResolver>()?;
     m.add_class::<PyVanillaColormaps>()?;
-    m.add_function(wrap_pyfunction!(build_material_palette, m)?)?;
     m.add_function(wrap_pyfunction!(compute_biome_tint_attributes_paletted, m)?)?;
     m.add_function(wrap_pyfunction!(
         compute_mesh_biome_attributes_from_storage,

@@ -161,7 +161,6 @@ impl BakedModel {
                         is_overlay: false,
                         atlas_chunk_id: face.atlas_chunk_id.map(|c| c as u32),
                         uv_transform: uv_trans,
-                        uv_rotation: face.uv_rot,
                         biome_tint_color: tint_color,
                         biome_tint_data: tint_data,
                         ..Default::default()
@@ -223,7 +222,6 @@ impl BakedModel {
                     is_overlay: false,
                     atlas_chunk_id: obj_f.atlas_chunk_id.map(|c| c as u32),
                     uv_transform: [1.0, 1.0, 0.0, 0.0],
-                    uv_rotation: 0.0,
                     biome_tint_color: tint_color,
                     biome_tint_data: tint_data,
                     ..Default::default()
@@ -273,7 +271,6 @@ impl BakedModel {
                     is_overlay: false,
                     atlas_chunk_id: obj_f.atlas_chunk_id.map(|c| c as u32),
                     uv_transform: [1.0, 1.0, 0.0, 0.0],
-                    uv_rotation: 0.0,
                     biome_tint_color: tint_color,
                     biome_tint_data: tint_data,
                     ..Default::default()

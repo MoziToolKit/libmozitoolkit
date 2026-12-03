@@ -328,7 +328,6 @@ where
                     &source_key,
                     chunk_id,
                     [1.0, 1.0, 0.0, 0.0],
-                    0.0,
                     f_tint_data,
                     [f_tint_color; 4],
                     glam::IVec3::new(x, y, z),
