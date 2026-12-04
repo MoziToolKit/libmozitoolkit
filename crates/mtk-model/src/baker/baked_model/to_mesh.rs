@@ -105,15 +105,6 @@ impl BakedModel {
                     }]
                 };
 
-                let scale_u = (face.uv_bounds[2] - face.uv_bounds[0]).abs();
-                let scale_v = (face.uv_bounds[3] - face.uv_bounds[1]).abs();
-                let uv_trans = [
-                    if scale_u > 0.0 { scale_u } else { 1.0 },
-                    if scale_v > 0.0 { scale_v } else { 1.0 },
-                    face.uv_bounds[0],
-                    face.uv_bounds[1],
-                ];
-
                 for piece in pieces {
                     let base_idx = mesh.positions.len() as u32;
                     let norm = [face.normal.x, face.normal.y, face.normal.z];
@@ -160,7 +151,10 @@ impl BakedModel {
                         tint_index: face.tint_index,
                         is_overlay: false,
                         atlas_chunk_id: face.atlas_chunk_id.map(|c| c as u32),
-                        uv_transform: uv_trans,
+                        // BakedModel::to_mesh already bakes final atlas UVs directly into
+                        // mesh.uvs; emit the untiled sentinel so MC_Atlas_UV_Bounds_Tiling
+                        // always bypasses these faces cleanly.
+                        uv_transform: [1.0, 1.0, 0.0, 0.0],
                         biome_tint_color: tint_color,
                         biome_tint_data: tint_data,
                         ..Default::default()
