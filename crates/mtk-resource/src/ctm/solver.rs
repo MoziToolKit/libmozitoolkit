@@ -11,6 +11,7 @@ use crate::ctm::types::{
 use crate::identifier::{ResourceLocation, DEFAULT_NAMESPACE};
 use glam::IVec3;
 use mtk_core::Direction;
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 /// Maximum number of chained CTM passes per face (mirrors Continuity `CtmBlockStateModel.PASSES`).
@@ -71,12 +72,16 @@ impl CtmRule {
                     ConnectLogic::SameState => state == n_str,
                     ConnectLogic::BlockNames(names) => {
                         let n_name = extract_block_name(n_str);
-                        let canonical = if n_name.contains(':') {
-                            n_name.to_string()
+                        if n_name.contains(':') {
+                            names.iter().any(|entry| entry == n_name)
                         } else {
-                            format!("{}:{}", DEFAULT_NAMESPACE, n_name)
-                        };
-                        names.contains(&canonical)
+                            names.iter().any(|entry| {
+                                entry
+                                    .strip_prefix(DEFAULT_NAMESPACE)
+                                    .and_then(|rest| rest.strip_prefix(':'))
+                                    == Some(n_name)
+                            })
+                        }
                     }
                     ConnectLogic::SameTile => {
                         if let (Some(tile_fn), Some(bt)) = (get_neighbor_tile, base_tile) {
@@ -239,6 +244,7 @@ pub struct CtmSolver {
     pub rules: Vec<CtmRule>,
     pub rules_by_block: HashMap<String, Vec<usize>>,
     pub rules_by_tile: HashMap<ResourceLocation, Vec<usize>>,
+    has_overlay_rules: bool,
 }
 
 impl CtmSolver {
@@ -249,8 +255,12 @@ impl CtmSolver {
 
         let mut rules_by_block: HashMap<String, Vec<usize>> = HashMap::new();
         let mut rules_by_tile: HashMap<ResourceLocation, Vec<usize>> = HashMap::new();
+        let mut has_overlay_rules = false;
 
         for (idx, rule) in rules.iter().enumerate() {
+            if rule.is_overlay {
+                has_overlay_rules = true;
+            }
             for mb in &rule.match_blocks {
                 rules_by_block
                     .entry(mb.block.clone())
@@ -266,7 +276,67 @@ impl CtmSolver {
             rules,
             rules_by_block,
             rules_by_tile,
+            has_overlay_rules,
         }
+    }
+
+    /// Returns `true` if the solver contains at least one overlay CTM rule.
+    #[inline]
+    pub fn has_overlay_rules(&self) -> bool {
+        self.has_overlay_rules
+    }
+
+    /// Returns `true` if any overlay CTM rule directly matches `state` (by block name or
+    /// unit-cube base tile), or if any base CTM rule matching `state` can output a tile targeted
+    /// by an overlay rule.
+    pub fn overlay_applies_to_state(&self, state: &str) -> bool {
+        if !self.has_overlay_rules {
+            return false;
+        }
+        let block_name = extract_block_name(state);
+        let canonical: Cow<'_, str> = if block_name.contains(':') {
+            Cow::Borrowed(block_name)
+        } else {
+            Cow::Owned(format!("{}:{}", DEFAULT_NAMESPACE, block_name))
+        };
+        if let Some(indices) = self.rules_by_block.get(canonical.as_ref()) {
+            if self.indices_can_trigger_overlay(indices) {
+                return true;
+            }
+        }
+        let clean_block = block_name.strip_prefix("minecraft:").unwrap_or(block_name);
+        let base_tile = ResourceLocation::new("minecraft", format!("block/{clean_block}"));
+        self.overlay_applies_to_tile(&base_tile)
+    }
+
+    /// Returns `true` if any overlay CTM rule matches `tile`, or if a base CTM rule matching
+    /// `tile` can output a tile targeted by an overlay rule.
+    pub fn overlay_applies_to_tile(&self, tile: &ResourceLocation) -> bool {
+        if !self.has_overlay_rules {
+            return false;
+        }
+        self.rules_by_tile
+            .get(tile)
+            .is_some_and(|indices| self.indices_can_trigger_overlay(indices))
+    }
+
+    fn indices_can_trigger_overlay(&self, indices: &[usize]) -> bool {
+        for &idx in indices {
+            let rule = &self.rules[idx];
+            if rule.is_overlay {
+                return true;
+            }
+            // A base CTM rule can swap the face tile to one of `rule.tiles`, which an overlay
+            // rule may match via `matchTiles`.
+            for out_tile in rule.tiles.iter().flatten() {
+                if let Some(ov_indices) = self.rules_by_tile.get(out_tile) {
+                    if ov_indices.iter().any(|&oi| self.rules[oi].is_overlay) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
     /// Whether any rule can match `state`, by block name or by the base tile the mesher derives
@@ -342,15 +412,15 @@ impl CtmSolver {
         }
 
         let block_name = extract_block_name(state);
-        let canonical_name = if block_name.contains(':') {
-            block_name.to_string()
+        let canonical_name: Cow<'_, str> = if block_name.contains(':') {
+            Cow::Borrowed(block_name)
         } else {
-            format!("{}:{}", DEFAULT_NAMESPACE, block_name)
+            Cow::Owned(format!("{}:{}", DEFAULT_NAMESPACE, block_name))
         };
 
         let block_candidates: &[usize] = self
             .rules_by_block
-            .get(&canonical_name)
+            .get(canonical_name.as_ref())
             .map(Vec::as_slice)
             .unwrap_or(&[]);
         let tile_candidates: &[usize] = base_tile
@@ -484,20 +554,20 @@ impl CtmSolver {
         F: Fn(IVec3) -> Option<S>,
         S: AsRef<str>,
     {
-        if self.rules.is_empty() {
+        if !self.has_overlay_rules {
             return Vec::new();
         }
 
         let block_name = extract_block_name(state);
-        let canonical_name = if block_name.contains(':') {
-            block_name.to_string()
+        let canonical_name: Cow<'_, str> = if block_name.contains(':') {
+            Cow::Borrowed(block_name)
         } else {
-            format!("{}:{}", DEFAULT_NAMESPACE, block_name)
+            Cow::Owned(format!("{}:{}", DEFAULT_NAMESPACE, block_name))
         };
 
         let block_candidates: &[usize] = self
             .rules_by_block
-            .get(&canonical_name)
+            .get(canonical_name.as_ref())
             .map(Vec::as_slice)
             .unwrap_or(&[]);
         let tile_candidates: &[usize] = base_tile

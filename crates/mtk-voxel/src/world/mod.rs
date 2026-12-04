@@ -304,6 +304,11 @@ impl VoxelWorld {
         self.world_mesh.as_ref()
     }
 
+    /// Takes ownership of the cached unified world mesh without cloning it.
+    pub fn take_world_mesh(&mut self) -> Option<MeshData> {
+        self.world_mesh.take()
+    }
+
     /// Returns a reference to the cached section meshes.
     pub fn get_section_cache(&self) -> &HashMap<IVec3, MeshData> {
         &self.section_mesh_cache

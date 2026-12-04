@@ -1,7 +1,7 @@
 //! Fluid height sampling, corner averaging, and flow vector physics.
 
 use core::f32::consts::PI;
-use mtk_cull::{is_inherently_submerged_block, parse_block_name_and_props};
+use mtk_cull::is_inherently_submerged_block;
 
 pub use mtk_core::constants::fluid::MAX_FLUID_HEIGHT;
 
@@ -314,36 +314,21 @@ where
         if n_state.is_empty() || n_state == "minecraft:air" {
             // Check block below
             let below_state = get_state(nx, y - 1, nz);
-            if !below_state.is_empty() && below_state != "minecraft:air" {
-                let (b_name, b_props) = parse_block_name_and_props(below_state);
-                let b_clean = b_name.strip_prefix("minecraft:").unwrap_or(&b_name);
-                let b_waterlogged = b_props.get("waterlogged").map(|v| v.as_str()) == Some("true");
-                let b_clean = b_clean.strip_prefix("flowing_").unwrap_or(b_clean);
-
-                if (b_clean == fluid_type.name_str())
-                    || (fluid_type == FluidType::Water && b_waterlogged)
-                {
-                    let b_h = get_fluid_base_height(below_state);
-                    let diff = own_height - (b_h - MAX_FLUID_HEIGHT);
-                    vx += dx as f32 * diff;
-                    vz += dz as f32 * diff;
-                }
-            }
-        } else {
-            let (n_name, n_props) = parse_block_name_and_props(n_state);
-            let n_clean = n_name.strip_prefix("minecraft:").unwrap_or(&n_name);
-            let n_waterlogged = n_props.get("waterlogged").map(|v| v.as_str()) == Some("true");
-            let n_clean = n_clean.strip_prefix("flowing_").unwrap_or(n_clean);
-
-            if (n_clean == fluid_type.name_str())
-                || (fluid_type == FluidType::Water && n_waterlogged)
+            if !below_state.is_empty()
+                && below_state != "minecraft:air"
+                && parse_fluid_info(below_state).0 == Some(fluid_type)
             {
-                let n_h = get_fluid_base_height(n_state);
-                let diff = own_height - n_h;
-                if diff.abs() > 1e-4 {
-                    vx += dx as f32 * diff;
-                    vz += dz as f32 * diff;
-                }
+                let b_h = get_fluid_base_height(below_state);
+                let diff = own_height - (b_h - MAX_FLUID_HEIGHT);
+                vx += dx as f32 * diff;
+                vz += dz as f32 * diff;
+            }
+        } else if parse_fluid_info(n_state).0 == Some(fluid_type) {
+            let n_h = get_fluid_base_height(n_state);
+            let diff = own_height - n_h;
+            if diff.abs() > 1e-4 {
+                vx += dx as f32 * diff;
+                vz += dz as f32 * diff;
             }
         }
     }

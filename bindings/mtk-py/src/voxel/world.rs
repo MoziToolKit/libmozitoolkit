@@ -161,9 +161,16 @@ impl PyVoxelWorld {
         let dict = pyo3::types::PyDict::new(py);
         let (dyn_atlases, dyn_slots) = self.inner.dynamic_entity_atlases_if_used();
         for (coord, mesh) in rebuilt {
+            let uses_dynamic = dyn_atlases.as_ref().is_some_and(|atlases| {
+                mesh.face_materials
+                    .iter()
+                    .any(|slot| atlases.contains_key(slot))
+            });
             let mut py_mesh = crate::mesh::PyMeshData::from_mesh(mesh);
-            py_mesh.dynamic_entity_atlases = dyn_atlases.clone();
-            py_mesh.dynamic_entity_slots = dyn_slots.clone();
+            if uses_dynamic {
+                py_mesh.dynamic_entity_atlases = dyn_atlases.clone();
+                py_mesh.dynamic_entity_slots = dyn_slots.clone();
+            }
             dict.set_item((coord.x, coord.y, coord.z), py_mesh)?;
         }
         Ok(dict)

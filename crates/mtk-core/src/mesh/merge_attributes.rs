@@ -175,13 +175,35 @@ fn merge_palette_attribute_pair(
     };
 
     let mut remap = Vec::with_capacity(other_pal.len());
-    for s in other_pal {
-        if let Some(pos) = target_pal.iter().position(|x| x == s) {
-            remap.push(pos);
-        } else {
-            let new_pos = target_pal.len();
-            target_pal.push(s.clone());
-            remap.push(new_pos);
+    if target_pal.len() > 16 && other_pal.len() > 4 {
+        let mut lookup = rustc_hash::FxHashMap::<&str, usize>::with_capacity_and_hasher(
+            target_pal.len() + other_pal.len(),
+            Default::default(),
+        );
+        for (i, s) in target_pal.iter().enumerate() {
+            lookup.insert(s.as_str(), i);
+        }
+        let mut to_append: Vec<String> = Vec::new();
+        for s in other_pal {
+            if let Some(&pos) = lookup.get(s.as_str()) {
+                remap.push(pos);
+            } else {
+                let new_pos = target_pal.len() + to_append.len();
+                lookup.insert(s.as_str(), new_pos);
+                to_append.push(s.clone());
+                remap.push(new_pos);
+            }
+        }
+        target_pal.extend(to_append);
+    } else {
+        for s in other_pal {
+            if let Some(pos) = target_pal.iter().position(|x| x == s) {
+                remap.push(pos);
+            } else {
+                let new_pos = target_pal.len();
+                target_pal.push(s.clone());
+                remap.push(new_pos);
+            }
         }
     }
 

@@ -152,6 +152,10 @@ pub(crate) struct ResolvedPaletteEntry {
     /// Whether any CTM rule can match this blockstate. Precomputed because the per-face CTM
     /// probe allocated a `ResourceLocation` and two `String`s for every face in the world.
     pub ctm_active: bool,
+    /// Whether any overlay CTM rule can match this blockstate (directly or via a base CTM rule's
+    /// output tile). Kept separate from `ctm_active` so non-overlay CTM blocks skip the overlay
+    /// pass completely.
+    pub ctm_overlay_active: bool,
     pub meta: Arc<BlockCullMeta>,
     pub is_emissive: bool,
     pub offset_type: OffsetType,
@@ -176,6 +180,46 @@ fn ctm_active_for_entry(
         ResourceLocation::parse(texture)
             .ok()
             .is_some_and(|loc| solver.rules_by_tile.contains_key(&loc))
+    };
+    let bucket_matches = |culled: &[Vec<PreResolvedModelFace>; 6],
+                          unculled: &Vec<PreResolvedModelFace>,
+                          obj_faces: &[PreResolvedObjFace]|
+     -> bool {
+        culled
+            .iter()
+            .flatten()
+            .any(|mf| tile_matches(&mf.face.texture))
+            || unculled.iter().any(|mf| tile_matches(&mf.face.texture))
+            || obj_faces.iter().any(|of| tile_matches(&of.face.texture))
+    };
+    match meshing_data {
+        PaletteMeshingData::Model {
+            culled_faces,
+            unculled_faces,
+            obj_faces,
+        } => bucket_matches(culled_faces, unculled_faces, obj_faces),
+        PaletteMeshingData::VariantModel { variants, .. } => variants
+            .iter()
+            .any(|b| bucket_matches(&b.culled_faces, &b.unculled_faces, &b.obj_faces)),
+        PaletteMeshingData::UnitCube { .. } | PaletteMeshingData::Empty => false,
+    }
+}
+
+fn ctm_overlay_active_for_entry(
+    solver: &CtmSolver,
+    state: &str,
+    meshing_data: &PaletteMeshingData,
+) -> bool {
+    if !solver.has_overlay_rules() {
+        return false;
+    }
+    if solver.overlay_applies_to_state(state) {
+        return true;
+    }
+    let tile_matches = |texture: &str| -> bool {
+        ResourceLocation::parse(texture)
+            .ok()
+            .is_some_and(|loc| solver.overlay_applies_to_tile(&loc))
     };
     let bucket_matches = |culled: &[Vec<PreResolvedModelFace>; 6],
                           unculled: &Vec<PreResolvedModelFace>,
@@ -241,13 +285,20 @@ impl ResolvedPaletteEntry {
             meta = Arc::new(empty_meta);
         }
 
+        let ctm_active = config
+            .ctm_solver
+            .as_ref()
+            .is_some_and(|solver| ctm_active_for_entry(solver, st, &meshing_data));
+        let ctm_overlay_active = config
+            .ctm_solver
+            .as_ref()
+            .is_some_and(|solver| ctm_overlay_active_for_entry(solver, st, &meshing_data));
+
         Self {
             has_model: !source.is_none(),
             is_placeholder: is_non_mesh_placeholder_block(st),
-            ctm_active: config
-                .ctm_solver
-                .as_ref()
-                .is_some_and(|solver| ctm_active_for_entry(solver, st, &meshing_data)),
+            ctm_active,
+            ctm_overlay_active,
             meta,
             is_emissive,
             offset_type,

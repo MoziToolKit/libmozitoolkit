@@ -46,69 +46,117 @@ impl MeshData {
         let per_loop = self.uv_layout == UvLayout::PerLoop;
         let match_normals = mode == WeldMode::PerVertex;
         let inv_dist = 1.0 / tolerance;
-        let mut bucket_map =
-            rustc_hash::FxHashMap::<([i32; 3], [i32; 3]), Vec<u32>>::with_capacity_and_hasher(
-                self.positions.len(),
-                Default::default(),
-            );
         let mut remap: Vec<u32> = Vec::with_capacity(self.positions.len());
         let mut new_positions: Vec<[f32; 3]> = Vec::with_capacity(self.positions.len());
         let mut new_normals: Vec<[f32; 3]> = Vec::with_capacity(self.normals.len());
-        let mut new_uvs: Vec<[f32; 2]> = Vec::with_capacity(self.uvs.len());
-        let mut new_sec_uvs: Option<Vec<[f32; 2]>> =
-            self.secondary_uvs.as_ref().map(|_| Vec::new());
-        let mut new_colors: Option<Vec<[f32; 4]>> = self.colors.as_ref().map(|_| Vec::new());
+        let mut new_uvs: Vec<[f32; 2]> = if per_loop {
+            Vec::new()
+        } else {
+            Vec::with_capacity(self.uvs.len())
+        };
+        let mut new_sec_uvs: Option<Vec<[f32; 2]>> = if per_loop {
+            None
+        } else {
+            self.secondary_uvs.as_ref().map(|_| Vec::new())
+        };
+        let mut new_colors: Option<Vec<[f32; 4]>> = if per_loop {
+            None
+        } else {
+            self.colors.as_ref().map(|_| Vec::new())
+        };
 
-        for i in 0..self.positions.len() {
-            let p = self.positions[i];
-            let norm = self.normals.get(i).copied().unwrap_or([0.0, 0.0, 1.0]);
-            let pos_key = [
-                (p[0] * inv_dist).round() as i32,
-                (p[1] * inv_dist).round() as i32,
-                (p[2] * inv_dist).round() as i32,
-            ];
-            let norm_key = if match_normals {
-                quantize_normal(norm)
-            } else {
-                [0, 0, 0]
-            };
-
-            let bucket = bucket_map.entry((pos_key, norm_key)).or_default();
-            let matched = bucket.iter().copied().find(|&existing_idx| {
-                if per_loop {
-                    return true;
-                }
-                let e = existing_idx as usize;
-                let uv_ok = self.uvs.is_empty() || pair_matches_2(new_uvs.get(e), self.uvs.get(i));
-                if !uv_ok {
-                    return false;
-                }
-                if !match_normals {
-                    return true;
-                }
-                let sec_ok = match (&self.secondary_uvs, &new_sec_uvs) {
-                    (Some(sec_in), Some(sec_out)) => pair_matches_2(sec_out.get(e), sec_in.get(i)),
-                    _ => true,
+        if per_loop {
+            // In PerLoop layout every quantized (pos, norm) key maps to at most one welded vertex,
+            // so we store `u32` directly without per-vertex `Vec<u32>` heap allocations.
+            let mut single_map =
+                rustc_hash::FxHashMap::<([i32; 3], [i32; 3]), u32>::with_capacity_and_hasher(
+                    self.positions.len(),
+                    Default::default(),
+                );
+            for i in 0..self.positions.len() {
+                let p = self.positions[i];
+                let norm = self.normals.get(i).copied().unwrap_or([0.0, 0.0, 1.0]);
+                let pos_key = [
+                    (p[0] * inv_dist).round() as i32,
+                    (p[1] * inv_dist).round() as i32,
+                    (p[2] * inv_dist).round() as i32,
+                ];
+                let norm_key = if match_normals {
+                    quantize_normal(norm)
+                } else {
+                    [0, 0, 0]
                 };
-                let col_ok = match (&self.colors, &new_colors) {
-                    (Some(col_in), Some(col_out)) => pair_matches_4(col_out.get(e), col_in.get(i)),
-                    _ => true,
-                };
-                sec_ok && col_ok
-            });
 
-            if let Some(existing_idx) = matched {
-                remap.push(existing_idx);
-                continue;
+                match single_map.entry((pos_key, norm_key)) {
+                    std::collections::hash_map::Entry::Occupied(occ) => {
+                        remap.push(*occ.get());
+                    }
+                    std::collections::hash_map::Entry::Vacant(vac) => {
+                        let new_idx = new_positions.len() as u32;
+                        vac.insert(new_idx);
+                        remap.push(new_idx);
+                        new_positions.push(p);
+                        new_normals.push(norm);
+                    }
+                }
             }
+        } else {
+            let mut bucket_map =
+                rustc_hash::FxHashMap::<([i32; 3], [i32; 3]), Vec<u32>>::with_capacity_and_hasher(
+                    self.positions.len(),
+                    Default::default(),
+                );
+            for i in 0..self.positions.len() {
+                let p = self.positions[i];
+                let norm = self.normals.get(i).copied().unwrap_or([0.0, 0.0, 1.0]);
+                let pos_key = [
+                    (p[0] * inv_dist).round() as i32,
+                    (p[1] * inv_dist).round() as i32,
+                    (p[2] * inv_dist).round() as i32,
+                ];
+                let norm_key = if match_normals {
+                    quantize_normal(norm)
+                } else {
+                    [0, 0, 0]
+                };
 
-            let new_idx = new_positions.len() as u32;
-            bucket.push(new_idx);
-            remap.push(new_idx);
-            new_positions.push(p);
-            new_normals.push(norm);
+                let bucket = bucket_map.entry((pos_key, norm_key)).or_default();
+                let matched = bucket.iter().copied().find(|&existing_idx| {
+                    let e = existing_idx as usize;
+                    let uv_ok =
+                        self.uvs.is_empty() || pair_matches_2(new_uvs.get(e), self.uvs.get(i));
+                    if !uv_ok {
+                        return false;
+                    }
+                    if !match_normals {
+                        return true;
+                    }
+                    let sec_ok = match (&self.secondary_uvs, &new_sec_uvs) {
+                        (Some(sec_in), Some(sec_out)) => {
+                            pair_matches_2(sec_out.get(e), sec_in.get(i))
+                        }
+                        _ => true,
+                    };
+                    let col_ok = match (&self.colors, &new_colors) {
+                        (Some(col_in), Some(col_out)) => {
+                            pair_matches_4(col_out.get(e), col_in.get(i))
+                        }
+                        _ => true,
+                    };
+                    sec_ok && col_ok
+                });
 
-            if !per_loop {
+                if let Some(existing_idx) = matched {
+                    remap.push(existing_idx);
+                    continue;
+                }
+
+                let new_idx = new_positions.len() as u32;
+                bucket.push(new_idx);
+                remap.push(new_idx);
+                new_positions.push(p);
+                new_normals.push(norm);
+
                 if let Some(uv) = self.uvs.get(i) {
                     new_uvs.push(*uv);
                 }
@@ -126,7 +174,10 @@ impl MeshData {
         }
 
         #[cfg(feature = "parallel")]
-        {
+        const PARALLEL_REMAP_THRESHOLD: usize = 65_536;
+
+        #[cfg(feature = "parallel")]
+        if self.indices.len() >= PARALLEL_REMAP_THRESHOLD {
             use rayon::prelude::*;
             crate::threading::install(|| {
                 self.indices.par_iter_mut().for_each(|idx| {
@@ -142,6 +193,19 @@ impl MeshData {
                     });
                 }
             });
+        } else {
+            for idx in &mut self.indices {
+                if let Some(&new_i) = remap.get(*idx as usize) {
+                    *idx = new_i;
+                }
+            }
+            if let Some(ref mut quads) = self.quad_indices {
+                for idx in quads {
+                    if let Some(&new_i) = remap.get(*idx as usize) {
+                        *idx = new_i;
+                    }
+                }
+            }
         }
 
         #[cfg(not(feature = "parallel"))]
@@ -219,8 +283,11 @@ impl MeshData {
         };
 
         if let Some(quads) = quad_indices {
-            let mut seen = rustc_hash::FxHashSet::<[u32; 4]>::default();
             let quad_count = quads.len() / 4;
+            let mut seen = rustc_hash::FxHashSet::<[u32; 4]>::with_capacity_and_hasher(
+                quad_count,
+                Default::default(),
+            );
             let sync_tris = indices.len() == quad_count * 6;
             for q in 0..quad_count {
                 let q_base = q * 4;
@@ -249,7 +316,10 @@ impl MeshData {
                 }
             }
         } else {
-            let mut seen = rustc_hash::FxHashSet::<[u32; 3]>::default();
+            let mut seen = rustc_hash::FxHashSet::<[u32; 3]>::with_capacity_and_hasher(
+                indices.len() / 3,
+                Default::default(),
+            );
             for tri in indices.as_chunks_mut::<3>().0 {
                 let mut key = [tri[0], tri[1], tri[2]];
                 key.sort_unstable();

@@ -274,12 +274,15 @@ impl BlockMatch {
     /// Tests if a block state string (e.g. `minecraft:grass_block[snowy=false]`) satisfies this match condition.
     pub fn matches(&self, state: &str) -> bool {
         let block_name = extract_block_name(state);
-        let canonical_name = if block_name.contains(':') {
-            block_name.to_string()
+        let name_matches = if block_name.contains(':') {
+            self.block == block_name
         } else {
-            format!("{}:{}", DEFAULT_NAMESPACE, block_name)
+            self.block
+                .strip_prefix(DEFAULT_NAMESPACE)
+                .and_then(|rest| rest.strip_prefix(':'))
+                == Some(block_name)
         };
-        if self.block != canonical_name {
+        if !name_matches {
             return false;
         }
         if self.properties.is_empty() {
@@ -465,12 +468,16 @@ impl CtmRule {
         }
         if let Some(ref biomes) = self.biomes {
             let listed = biome.is_some_and(|b| {
-                let canonical = if b.contains(':') {
-                    b.to_string()
+                if b.contains(':') {
+                    biomes.iter().any(|entry| entry == b)
                 } else {
-                    format!("{}:{}", DEFAULT_NAMESPACE, b)
-                };
-                biomes.contains(&canonical)
+                    biomes.iter().any(|entry| {
+                        entry
+                            .strip_prefix(DEFAULT_NAMESPACE)
+                            .and_then(|rest| rest.strip_prefix(':'))
+                            == Some(b)
+                    })
+                }
             });
             // `biomes=!a b` excludes the listed biomes; a plain list selects them.
             if listed == self.biomes_negated {

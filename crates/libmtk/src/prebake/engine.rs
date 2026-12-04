@@ -171,7 +171,7 @@ fn precompile_all_assets_inner(
 
     let mut chunk_count = 0;
     let mut baked_count = 0;
-    let mut baked_atlas_opt = None;
+    let mut atlas_address_map_opt: Option<mtk_texture::AtlasAddressMap> = None;
     let mut warnings = Vec::new();
 
     let base_version_label = stack
@@ -201,7 +201,25 @@ fn precompile_all_assets_inner(
     }
 
     let preloaded_opt = if config.compile_atlas || config.compile_models {
-        Some(profiler.measure("models", "preload", |_| preload_model_and_obj_assets(stack))?)
+        if let Some(cb) = progress_callback {
+            cb(ProgressReport::new(
+                "prebake_preload",
+                0,
+                1,
+                "Scanning model definitions and OBJ assets...",
+            ));
+        }
+        let preloaded =
+            profiler.measure("models", "preload", |_| preload_model_and_obj_assets(stack))?;
+        if let Some(cb) = progress_callback {
+            cb(ProgressReport::new(
+                "prebake_preload",
+                1,
+                1,
+                "Scanned model definitions and OBJ assets",
+            ));
+        }
+        Some(preloaded)
     } else {
         None
     };
@@ -217,133 +235,128 @@ fn precompile_all_assets_inner(
             ));
         }
 
-        let baked_atlas = profiler.measure("atlas", "bake", |p| -> Result<_, MtkError> {
-            let mut def_list: Vec<(String, mtk_resource::AtlasDefinition)> = Vec::new();
-            let mut seen_cats = std::collections::HashSet::new();
+        let (atlas_address_map, baked_chunk_count, skipped_animations) =
+            profiler.measure("atlas", "bake", |p| -> Result<_, MtkError> {
+                let mut def_list: Vec<(String, mtk_resource::AtlasDefinition)> = Vec::new();
+                let mut seen_cats = std::collections::HashSet::new();
 
-            if config.atlas_category != "all"
-                && config.atlas_category != "blocks"
-                && !config.atlas_category.is_empty()
-            {
-                let cat = AtlasCategory::parse(&config.atlas_category);
-                let def = stack.load_atlas_category(&cat)?;
-                def_list.push((cat.as_str().to_string(), def));
-            } else {
-                // Canonical priority: standard categories are always processed first in canonical
-                // order, guaranteeing Blocks is Chunk 0 and mozi:fallback is pinned at (0, 0).
-                for standard_cat in &AtlasCategory::ALL_STANDARD {
-                    let cat_name = standard_cat.as_str().to_string();
-                    if seen_cats.insert(cat_name.clone()) {
-                        let def = stack.load_atlas_category(standard_cat)?;
-                        def_list.push((cat_name, def));
-                    }
-                }
-
-                // Additional custom/modded atlases discovered across packs:
-                for loc in stack.list_all_atlas_locations() {
-                    let cat_name = loc.path.clone();
-                    if seen_cats.insert(cat_name.clone()) {
-                        if let Ok(mut def) = stack.load_atlas_definition(&loc) {
-                            // Banner patterns are synthesized dynamically into the Dynamic Entity Atlas;
-                            // for the static atlas, we only bake the basic banner stand/pole pattern ("banner_base").
-                            if cat_name == "banner_patterns" {
-                                def = mtk_resource::AtlasDefinition {
-                                    sources: vec![
-                                        mtk_resource::AtlasSource::Single {
-                                            resource: mtk_resource::ResourceLocation::new(
-                                                "minecraft",
-                                                "entity/banner/banner_base",
-                                            ),
-                                            sprite: Some(mtk_resource::ResourceLocation::new(
-                                                "minecraft",
-                                                "entity/banner/banner_base",
-                                            )),
-                                        },
-                                        mtk_resource::AtlasSource::Single {
-                                            resource: mtk_resource::ResourceLocation::new(
-                                                "minecraft",
-                                                "entity/banner_base",
-                                            ),
-                                            sprite: Some(mtk_resource::ResourceLocation::new(
-                                                "minecraft",
-                                                "entity/banner_base",
-                                            )),
-                                        },
-                                    ],
-                                };
-                            }
+                if config.atlas_category != "all"
+                    && config.atlas_category != "blocks"
+                    && !config.atlas_category.is_empty()
+                {
+                    let cat = AtlasCategory::parse(&config.atlas_category);
+                    let def = stack.load_atlas_category(&cat)?;
+                    def_list.push((cat.as_str().to_string(), def));
+                } else {
+                    // Canonical priority: standard categories are always processed first in canonical
+                    // order, guaranteeing Blocks is Chunk 0 and mozi:fallback is pinned at (0, 0).
+                    for standard_cat in &AtlasCategory::ALL_STANDARD {
+                        let cat_name = standard_cat.as_str().to_string();
+                        if seen_cats.insert(cat_name.clone()) {
+                            let def = stack.load_atlas_category(standard_cat)?;
                             def_list.push((cat_name, def));
                         }
                     }
-                }
-            }
 
-            if let Some((_, blocks_def)) = def_list.iter_mut().find(|(cat, _)| cat == "blocks") {
-                // Modpacks (e.g. Yuushya) sometimes inject catch-all non-block directories
-                // (`entity`, `misc`, `item`, `gui`, etc.) into `atlases/blocks.json`.
-                // Those belong to their own dedicated atlases; keep only block/custom sources and
-                // specific block-entity directories (e.g. `entity/conduit`), while `preload`
-                // injects any exact non-block textures actually referenced by block/OBJ models.
-                blocks_def.sources.retain(|src| match src {
-                    mtk_resource::AtlasSource::Directory { source, .. } => {
-                        !is_non_block_catchall_directory(source)
-                    }
-                    _ => true,
-                });
-
-                if let Some(ref preloaded) = preloaded_opt {
-                    for loc in &preloaded.extra_atlas_textures {
-                        blocks_def.sources.push(mtk_resource::AtlasSource::Single {
-                            resource: loc.clone(),
-                            sprite: None,
-                        });
-                    }
-                }
-            }
-
-            if let Some((_, items_def)) = def_list.iter_mut().find(|(cat, _)| cat == "items") {
-                if let Some(ref preloaded) = preloaded_opt {
-                    for loc in &preloaded.extra_item_atlas_textures {
-                        items_def.sources.push(mtk_resource::AtlasSource::Single {
-                            resource: loc.clone(),
-                            sprite: None,
-                        });
-                    }
-                }
-            }
-
-            let atlas_cfg =
-                AtlasBuilderConfig::production(config.max_atlas_width, config.max_atlas_height, 0);
-            let atlas_builder = AtlasBuilder::new(atlas_cfg);
-            let mut baked_atlas = p.measure("atlas_stitch", "bake", |_| {
-                atlas_builder.build_categories(stack, &def_list)
-            })?;
-
-            // Decode raw LabPBR companions into canonical MtkPackedV1 channels before the
-            // address map is serialized, so has_orm/has_aux/pbr metadata is authoritative.
-            p.measure("labpbr_decode", "bake", |_| {
-                mtk_material::decode_baked_atlas(&mut baked_atlas)
-            })?;
-
-            // Determine authoritative has_tint for each chunk
-            p.measure("tint_flags", "bake", |_| {
-                for chunk_meta in &mut baked_atlas.address_map.chunks {
-                    if chunk_meta.category != "blocks" {
-                        chunk_meta.has_tint = false;
-                        continue;
-                    }
-                    let mut chunk_has_tint = false;
-                    for (res, loc) in &baked_atlas.address_map.sprites {
-                        if loc.chunk_id == chunk_meta.chunk_id {
-                            let tint_info = biome_resolver.get_tint_info(&res.path, None, None);
-                            if tint_info.tint_type != mtk_material::TINT_TYPE_NONE {
-                                chunk_has_tint = true;
-                                break;
+                    // Additional custom/modded atlases discovered across packs:
+                    for loc in stack.list_all_atlas_locations() {
+                        let cat_name = loc.path.clone();
+                        if seen_cats.insert(cat_name.clone()) {
+                            if let Ok(mut def) = stack.load_atlas_definition(&loc) {
+                                // Banner patterns are synthesized dynamically into the Dynamic Entity Atlas;
+                                // for the static atlas, we only bake the basic banner stand/pole pattern ("banner_base").
+                                if cat_name == "banner_patterns" {
+                                    def = mtk_resource::AtlasDefinition {
+                                        sources: vec![
+                                            mtk_resource::AtlasSource::Single {
+                                                resource: mtk_resource::ResourceLocation::new(
+                                                    "minecraft",
+                                                    "entity/banner/banner_base",
+                                                ),
+                                                sprite: Some(mtk_resource::ResourceLocation::new(
+                                                    "minecraft",
+                                                    "entity/banner/banner_base",
+                                                )),
+                                            },
+                                            mtk_resource::AtlasSource::Single {
+                                                resource: mtk_resource::ResourceLocation::new(
+                                                    "minecraft",
+                                                    "entity/banner_base",
+                                                ),
+                                                sprite: Some(mtk_resource::ResourceLocation::new(
+                                                    "minecraft",
+                                                    "entity/banner_base",
+                                                )),
+                                            },
+                                        ],
+                                    };
+                                }
+                                def_list.push((cat_name, def));
                             }
                         }
                     }
-                    if !chunk_has_tint {
-                        for (res, loc) in &baked_atlas.address_map.anim_sprites {
+                }
+
+                if let Some((_, blocks_def)) = def_list.iter_mut().find(|(cat, _)| cat == "blocks")
+                {
+                    // Modpacks (e.g. Yuushya) sometimes inject catch-all non-block directories
+                    // (`entity`, `misc`, `item`, `gui`, etc.) into `atlases/blocks.json`.
+                    // Those belong to their own dedicated atlases; keep only block/custom sources and
+                    // specific block-entity directories (e.g. `entity/conduit`), while `preload`
+                    // injects any exact non-block textures actually referenced by block/OBJ models.
+                    blocks_def.sources.retain(|src| match src {
+                        mtk_resource::AtlasSource::Directory { source, .. } => {
+                            !is_non_block_catchall_directory(source)
+                        }
+                        _ => true,
+                    });
+
+                    if let Some(ref preloaded) = preloaded_opt {
+                        for loc in &preloaded.extra_atlas_textures {
+                            blocks_def.sources.push(mtk_resource::AtlasSource::Single {
+                                resource: loc.clone(),
+                                sprite: None,
+                            });
+                        }
+                    }
+                }
+
+                if let Some((_, items_def)) = def_list.iter_mut().find(|(cat, _)| cat == "items") {
+                    if let Some(ref preloaded) = preloaded_opt {
+                        for loc in &preloaded.extra_item_atlas_textures {
+                            items_def.sources.push(mtk_resource::AtlasSource::Single {
+                                resource: loc.clone(),
+                                sprite: None,
+                            });
+                        }
+                    }
+                }
+
+                let atlas_cfg = AtlasBuilderConfig::production(
+                    config.max_atlas_width,
+                    config.max_atlas_height,
+                    0,
+                );
+                let atlas_builder = AtlasBuilder::new(atlas_cfg);
+                let mut baked_atlas = p.measure("atlas_stitch", "bake", |_| {
+                    atlas_builder.build_categories(stack, &def_list)
+                })?;
+
+                // Decode raw LabPBR companions into canonical MtkPackedV1 channels before the
+                // address map is serialized, so has_orm/has_aux/pbr metadata is authoritative.
+                p.measure("labpbr_decode", "bake", |_| {
+                    mtk_material::decode_baked_atlas(&mut baked_atlas)
+                })?;
+
+                // Determine authoritative has_tint for each chunk
+                p.measure("tint_flags", "bake", |_| {
+                    for chunk_meta in &mut baked_atlas.address_map.chunks {
+                        if chunk_meta.category != "blocks" {
+                            chunk_meta.has_tint = false;
+                            continue;
+                        }
+                        let mut chunk_has_tint = false;
+                        for (res, loc) in &baked_atlas.address_map.sprites {
                             if loc.chunk_id == chunk_meta.chunk_id {
                                 let tint_info = biome_resolver.get_tint_info(&res.path, None, None);
                                 if tint_info.tint_type != mtk_material::TINT_TYPE_NONE {
@@ -352,78 +365,110 @@ fn precompile_all_assets_inner(
                                 }
                             }
                         }
+                        if !chunk_has_tint {
+                            for (res, loc) in &baked_atlas.address_map.anim_sprites {
+                                if loc.chunk_id == chunk_meta.chunk_id {
+                                    let tint_info =
+                                        biome_resolver.get_tint_info(&res.path, None, None);
+                                    if tint_info.tint_type != mtk_material::TINT_TYPE_NONE {
+                                        chunk_has_tint = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        chunk_meta.has_tint = chunk_has_tint;
                     }
-                    chunk_meta.has_tint = chunk_has_tint;
+                });
+
+                let total_chunks = baked_atlas.chunks.len();
+
+                let mapping_json = baked_atlas.address_map.to_json()?;
+                writer.add_str_chunk(
+                    *b"ATLS",
+                    "atlas/mapping",
+                    &mapping_json,
+                    &ChunkWriteOptions::zstd_fast(),
+                )?;
+
+                let mut texture_tasks = Vec::new();
+                for chunk in &baked_atlas.chunks {
+                    let stem = chunk.file_stem();
+                    texture_tasks.push((format!("atlas/textures/{}.png", stem), &chunk.albedo));
+                    if let Some(ref normal) = chunk.normal_gl {
+                        texture_tasks.push((format!("atlas/textures/{}_n.png", stem), normal));
+                    }
+                    if let Some(ref orm) = chunk.orm {
+                        texture_tasks.push((format!("atlas/textures/{}_orm.png", stem), orm));
+                    }
+                    if let Some(ref aux) = chunk.aux {
+                        texture_tasks.push((format!("atlas/textures/{}_aux.png", stem), aux));
+                    }
+                    if let Some(ref overlay) = chunk.overlay {
+                        texture_tasks
+                            .push((format!("atlas/textures/{}_overlay.png", stem), overlay));
+                    }
                 }
-            });
 
-            let total_chunks = baked_atlas.chunks.len();
+                let atlas_throttler = ProgressThrottler::new(
+                    "prebake_atlas",
+                    texture_tasks.len().max(1),
+                    progress_callback,
+                )
+                .with_step(1)
+                .with_prefix("Packaging atlas chunk textures");
 
-            let mapping_json = baked_atlas.address_map.to_json()?;
-            writer.add_str_chunk(
-                *b"ATLS",
-                "atlas/mapping",
-                &mapping_json,
-                &ChunkWriteOptions::zstd_fast(),
-            )?;
+                let encoded_textures =
+                    p.measure("png_encode", "bake", |_| -> Result<_, MtkError> {
+                        #[cfg(feature = "parallel")]
+                        let encoded_results: Result<
+                            Vec<(String, Vec<u8>)>,
+                            MtkError,
+                        > = texture_tasks
+                            .into_par_iter()
+                            .map(|(path, buf)| {
+                                let bytes = buf.to_png_bytes().map_err(MtkError::Texture)?;
+                                Ok((path, bytes))
+                            })
+                            .collect();
 
-            let atlas_throttler =
-                ProgressThrottler::new("prebake_atlas", total_chunks.max(1), progress_callback)
-                    .with_step(1)
-                    .with_prefix("Packaging atlas chunk textures");
+                        #[cfg(not(feature = "parallel"))]
+                        let encoded_results: Result<
+                            Vec<(String, Vec<u8>)>,
+                            MtkError,
+                        > = texture_tasks
+                            .into_iter()
+                            .map(|(path, buf)| {
+                                let bytes = buf.to_png_bytes().map_err(MtkError::Texture)?;
+                                Ok((path, bytes))
+                            })
+                            .collect();
 
-            let mut texture_tasks = Vec::new();
-            for chunk in &baked_atlas.chunks {
-                let stem = chunk.file_stem();
-                texture_tasks.push((format!("atlas/textures/{}.png", stem), &chunk.albedo));
-                if let Some(ref normal) = chunk.normal_gl {
-                    texture_tasks.push((format!("atlas/textures/{}_n.png", stem), normal));
-                }
-                if let Some(ref orm) = chunk.orm {
-                    texture_tasks.push((format!("atlas/textures/{}_orm.png", stem), orm));
-                }
-                if let Some(ref aux) = chunk.aux {
-                    texture_tasks.push((format!("atlas/textures/{}_aux.png", stem), aux));
-                }
-                if let Some(ref overlay) = chunk.overlay {
-                    texture_tasks.push((format!("atlas/textures/{}_overlay.png", stem), overlay));
-                }
-            }
+                        encoded_results
+                    })?;
 
-            let encoded_textures = p.measure("png_encode", "bake", |_| -> Result<_, MtkError> {
-                #[cfg(feature = "parallel")]
-                let encoded_results: Result<Vec<(String, Vec<u8>)>, MtkError> = texture_tasks
-                    .into_par_iter()
-                    .map(|(path, buf)| {
-                        let bytes = buf.to_png_bytes().map_err(MtkError::Texture)?;
-                        Ok((path, bytes))
-                    })
-                    .collect();
+                p.measure("atlas_write", "bake", |_| -> Result<_, MtkError> {
+                    for (path, bytes) in encoded_textures {
+                        writer.add_chunk(*b"ATLS", path, &bytes, &ChunkWriteOptions::raw())?;
+                        atlas_throttler.inc();
+                    }
+                    Ok(())
+                })?;
 
-                #[cfg(not(feature = "parallel"))]
-                let encoded_results: Result<Vec<(String, Vec<u8>)>, MtkError> = texture_tasks
-                    .into_iter()
-                    .map(|(path, buf)| {
-                        let bytes = buf.to_png_bytes().map_err(MtkError::Texture)?;
-                        Ok((path, bytes))
-                    })
-                    .collect();
+                // Explicitly drop all raw RGBA atlas chunk buffers before returning so multi-GiB
+                // pixel memory does not overlap with Model Baking.
+                let mtk_texture::BakedAtlas {
+                    address_map,
+                    chunks,
+                    skipped_animations,
+                    ..
+                } = baked_atlas;
+                drop(chunks);
 
-                encoded_results
+                Ok((address_map, total_chunks, skipped_animations))
             })?;
 
-            p.measure("atlas_write", "bake", |_| -> Result<_, MtkError> {
-                for (path, bytes) in encoded_textures {
-                    writer.add_chunk(*b"ATLS", path, &bytes, &ChunkWriteOptions::raw())?;
-                    atlas_throttler.inc();
-                }
-                Ok(())
-            })?;
-
-            Ok(baked_atlas)
-        })?;
-
-        for skipped in &baked_atlas.skipped_animations {
+        for skipped in &skipped_animations {
             let png_path = skipped.sprite_id.to_asset_path("textures", "png");
             let mcmeta_path = skipped.sprite_id.to_mcmeta_asset_path("textures", "png");
             let png_pack = stack.find_asset_pack_name(&png_path);
@@ -449,13 +494,13 @@ fn precompile_all_assets_inner(
             ));
         }
 
-        chunk_count = baked_atlas.chunks.len();
-        baked_atlas_opt = Some(baked_atlas);
+        chunk_count = baked_chunk_count;
+        atlas_address_map_opt = Some(atlas_address_map);
     }
 
     // 2. Full-Scale Model Baking & Postcard Packaging (Zstd compressed)
     if config.compile_models {
-        let atlas_map = baked_atlas_opt.as_ref().map(|a| &a.address_map);
+        let atlas_map = atlas_address_map_opt.as_ref();
         let preloaded = match preloaded_opt {
             Some(p) => p,
             None => preload_model_and_obj_assets(stack)?,
@@ -465,6 +510,14 @@ fn precompile_all_assets_inner(
             prebake_all_models_with_preloaded(stack, preloaded, atlas_map, progress_callback)
         })?;
         baked_count = prebaked.database.len();
+        if let Some(cb) = progress_callback {
+            cb(ProgressReport::new(
+                "prebake_manifest",
+                0,
+                1,
+                "Serializing baked model database and finalizing package...",
+            ));
+        }
         let bin_bytes = prebaked.database.to_binary()?;
         writer.add_chunk(
             *b"MODL",

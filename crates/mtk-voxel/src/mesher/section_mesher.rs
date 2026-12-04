@@ -289,10 +289,13 @@ impl SectionMesher {
                             (false, false)
                         }
                     };
-                    let block_biome = padded.biome_name_at(lx, ly, lz);
+                    let block_biome = if entry.ctm_active || entry.ctm_overlay_active {
+                        padded.biome_name_at(lx, ly, lz)
+                    } else {
+                        None
+                    };
 
                     if entity_data.is_some() || entry.has_model {
-                        has_non_grid_geometry = true;
                         let (culled_faces, unculled_faces, obj_faces) = if let Some(emd) =
                             entity_data
                         {
@@ -374,7 +377,7 @@ impl SectionMesher {
                                 let mut resolved_overlay_tex: Option<String> = None;
                                 match shading_out {
                                     ResolvedFaceOutput::Single(shading) => {
-                                        if entry.ctm_active {
+                                        if entry.ctm_overlay_active {
                                             resolved_overlay_tex =
                                                 Some(shading.texture_key.to_string());
                                         }
@@ -413,6 +416,7 @@ impl SectionMesher {
                                         }
 
                                         if !merged {
+                                            has_non_grid_geometry = true;
                                             emit_baked_face(
                                                 &mut mesh,
                                                 face,
@@ -430,6 +434,7 @@ impl SectionMesher {
                                         }
                                     }
                                     ResolvedFaceOutput::SubQuads(subquads) => {
+                                        has_non_grid_geometry = true;
                                         let (final_tint_data, corner_tint_colors) =
                                             sample_quad_corner_biome_tints(
                                                 padded.biome_data.as_deref(),
@@ -461,7 +466,7 @@ impl SectionMesher {
                                     }
                                 }
 
-                                if entry.ctm_active {
+                                if entry.ctm_overlay_active {
                                     let overlays = resolve_model_face_overlays(
                                         mf,
                                         resolved_overlay_tex.as_deref(),
@@ -474,6 +479,9 @@ impl SectionMesher {
                                         Some(&get_padded_neighbor_tile),
                                         Some(&get_padded_neighbor_solid),
                                     );
+                                    if !overlays.is_empty() {
+                                        has_non_grid_geometry = true;
+                                    }
                                     for (layer_idx, overlay_shading) in
                                         overlays.into_iter().enumerate()
                                     {
@@ -554,6 +562,9 @@ impl SectionMesher {
                         }
 
                         // 3. Process declarative Wavefront OBJ faces (quads -> quad buffer, tris/N-gons -> triangle buffer)
+                        if !obj_faces.is_empty() {
+                            has_non_grid_geometry = true;
+                        }
                         for of in obj_faces {
                             let n_verts = of.face.vertices.len();
                             if n_verts < 3 {
@@ -732,7 +743,7 @@ impl SectionMesher {
                             let mut resolved_unit_overlay_tex: Option<String> = None;
                             match shading_out {
                                 ResolvedFaceOutput::Single(shading) => {
-                                    if entry.ctm_active {
+                                    if entry.ctm_overlay_active {
                                         resolved_unit_overlay_tex =
                                             Some(shading.texture_key.to_string());
                                     }
@@ -824,7 +835,7 @@ impl SectionMesher {
                                 }
                             }
 
-                            if entry.ctm_active {
+                            if entry.ctm_overlay_active {
                                 let overlays = resolve_unit_cube_face_overlays(
                                     pre_face,
                                     resolved_unit_overlay_tex.as_deref(),

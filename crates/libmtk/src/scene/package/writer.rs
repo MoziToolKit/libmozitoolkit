@@ -82,7 +82,7 @@ pub(crate) fn write_scene_package(
             *b"MODL",
             "models/database",
             &db_bytes,
-            &ChunkWriteOptions::zstd_fast(),
+            &ChunkWriteOptions::raw(),
         )?;
     }
 

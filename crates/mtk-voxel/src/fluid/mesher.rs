@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use glam::Vec3;
 use mtk_core::{Direction, MeshData, UvLayout};
-use mtk_cull::{parse_block_name_and_props, BlockCullMeta, CullCategory, FaceCuller};
+use mtk_cull::{BlockCullMeta, CullCategory, FaceCuller};
 
 use crate::fluid::uv::{get_fluid_side_uvs, get_fluid_top_uvs};
 use crate::types::MesherConfig;
@@ -17,6 +17,19 @@ fn resolve_fluid_cull_meta(
     resolved: Option<Arc<BlockCullMeta>>,
     culler: &FaceCuller,
 ) -> Arc<BlockCullMeta> {
+    // Fast path: reuse pre-resolved section palette metadata without acquiring `FaceCuller`'s
+    // shared RwLock for pure fluids and non-waterlogged full opaque cubes. Never fast-path
+    // `Air` (empty-model blocks like `bubble_column` or `light[waterlogged=true]` overwrite
+    // `meta.category = Air`) or `is_waterlogged` blocks (which may have parametric shapes).
+    if let Some(ref meta) = resolved {
+        if !meta.is_air
+            && !meta.is_waterlogged
+            && (meta.category == CullCategory::Fluid
+                || (meta.category == CullCategory::SolidOpaque && meta.is_full_cube))
+        {
+            return Arc::clone(meta);
+        }
+    }
     let fallback = culler.get_meta(state_str, None, None);
     // Preserve vanilla parametric occlusion (e.g. slabs/stairs) when `culler` has a dedicated rule,
     // but let real baked non-cube/OBJ models override the blind `SolidOpaque` fallback for modded blocks.
@@ -78,36 +91,75 @@ where
     F: FnMut(i32, i32, i32) -> &'a str,
     M: FnMut(i32, i32, i32) -> Option<Arc<BlockCullMeta>>,
 {
-    let (_, props) = parse_block_name_and_props(state_str);
-    let is_waterlogged = props.get("waterlogged").map(|v| v.as_str()) == Some("true");
+    let (fluid_type_opt, is_waterlogged, level_int) = parse_fluid_info(state_str);
+    let Some(fluid_type) = fluid_type_opt else {
+        return 0;
+    };
 
-    let fluid_type = match FluidType::from_name(state_str) {
-        Some(ft) => ft,
-        None => {
-            if is_waterlogged {
-                FluidType::Water
-            } else {
-                return 0;
+    // Fast early-exit for completely submerged fluid blocks (80-95% of ocean/river voxels):
+    // if the block above is the same fluid and all 5 other direct neighbors are either the same
+    // fluid or a full-cube opaque block, zero faces can be visible.
+    let up_state = get_state(x, y + 1, z);
+    if parse_fluid_info(up_state).0 == Some(fluid_type) {
+        let mut all_occluded = true;
+        for (nx, ny, nz) in [
+            (x, y - 1, z),
+            (x, y, z - 1),
+            (x, y, z + 1),
+            (x - 1, y, z),
+            (x + 1, y, z),
+        ] {
+            let n_state = get_state(nx, ny, nz);
+            if parse_fluid_info(n_state).0 == Some(fluid_type) {
+                continue;
+            }
+            let solid_full = get_meta(nx, ny, nz)
+                .is_some_and(|m| m.category == CullCategory::SolidOpaque && m.is_full_cube);
+            if !solid_full {
+                all_occluded = false;
+                break;
             }
         }
-    };
+        if all_occluded {
+            return 0;
+        }
+    }
 
     let (c_nw, c_ne, c_se, c_sw) =
         calculate_fluid_corner_heights(&mut get_state, x, y, z, fluid_type);
     let own_height = get_fluid_base_height(state_str);
     let (flow_vx, flow_vz, flow_angle) =
         calculate_fluid_flow_vector(&mut get_state, x, y, z, fluid_type, own_height);
-    let level_int: u32 = props.get("level").and_then(|l| l.parse().ok()).unwrap_or(0);
     let is_flowing = (level_int > 0 && !is_waterlogged)
         || flow_vx.abs() > 1e-4
         || flow_vz.abs() > 1e-4
         || state_str.contains("flowing_");
 
-    let fluid_state_str = match fluid_type {
-        FluidType::Water => "minecraft:water[level=0]",
-        FluidType::Lava => "minecraft:lava[level=0]",
+    let fluid_meta = if !is_waterlogged {
+        if let Some(meta) = get_meta(x, y, z) {
+            if meta.category == CullCategory::Fluid {
+                meta
+            } else {
+                let fluid_state_str = match fluid_type {
+                    FluidType::Water => "minecraft:water[level=0]",
+                    FluidType::Lava => "minecraft:lava[level=0]",
+                };
+                culler.get_meta(fluid_state_str, None, None)
+            }
+        } else {
+            let fluid_state_str = match fluid_type {
+                FluidType::Water => "minecraft:water[level=0]",
+                FluidType::Lava => "minecraft:lava[level=0]",
+            };
+            culler.get_meta(fluid_state_str, None, None)
+        }
+    } else {
+        let fluid_state_str = match fluid_type {
+            FluidType::Water => "minecraft:water[level=0]",
+            FluidType::Lava => "minecraft:lava[level=0]",
+        };
+        culler.get_meta(fluid_state_str, None, None)
     };
-    let fluid_meta = culler.get_meta(fluid_state_str, None, None);
     // Vanilla self-occlusion only matters for the solid host state of waterlogged blocks.
     let self_meta =
         is_waterlogged.then(|| resolve_fluid_cull_meta(state_str, get_meta(x, y, z), culler));
@@ -243,7 +295,14 @@ where
                             v_min + (1.0 - raw_uvs[3][1]) * v_span,
                         ],
                     ];
-                    (*cid, mapped, *cid as i32, res_name.clone(), *timing, *fsize)
+                    (
+                        *cid,
+                        mapped,
+                        *cid as i32,
+                        res_name.as_str(),
+                        *timing,
+                        *fsize,
+                    )
                 } else {
                     let default_name = match fluid_type {
                         FluidType::Water => {
@@ -271,7 +330,7 @@ where
                         material_slot,
                         mapped_fallback,
                         0,
-                        default_name.to_string(),
+                        default_name,
                         [1.0, 1.0, 0.0],
                         [16.0, 16.0, 0.0],
                     )
@@ -325,7 +384,7 @@ where
                     ([1.0, 1.0, 0.0, 0.0], [1.0, 1.0, 1.0, 1.0])
                 };
                 col.push_face(
-                    &source_key,
+                    source_key,
                     chunk_id,
                     [1.0, 1.0, 0.0, 0.0],
                     f_tint_data,

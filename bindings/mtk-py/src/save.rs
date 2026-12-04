@@ -240,21 +240,21 @@ pub fn load_and_mesh_minecraft_save(
     let cul = culler.map(|c| c.inner.clone());
     let mdb = model_db.map(|db| db.inner.clone());
     let threads = num_threads.or_else(|| config.and_then(|c| c.num_threads));
-    let mut world = VoxelWorld::from_storage(storage.clone(), cfg, cul, mdb);
+    // Move `storage` directly into `VoxelWorld` (avoiding a full `VoxelStorage::clone()`);
+    // we move `world.storage` back out after meshing completes.
+    let mut world = VoxelWorld::from_storage(storage, cfg, cul, mdb);
     world.num_threads = threads;
     crate::voxel::world::attach_block_entity_textures(&mut world, config);
     if let Some(ref dir) = skin_cache_dir {
         world.set_skin_cache_dir(Some(std::path::PathBuf::from(dir)));
     }
-    if let Some(ref pkg_path) = cache_package_path {
-        if let Ok(reader) = libmtk::AssetCacheReader::open(pkg_path) {
-            if let Ok(baker) = reader.load_banner_baker() {
-                world.set_banner_baker(baker);
-            }
-            if world.config.painting_variants.is_none() {
-                if let Ok(Some(variants)) = reader.load_painting_variants() {
-                    world.config.painting_variants = Some(std::sync::Arc::new(variants));
-                }
+    if let Some(ref reader) = cache_reader {
+        if let Ok(baker) = reader.load_banner_baker() {
+            world.set_banner_baker(baker);
+        }
+        if world.config.painting_variants.is_none() {
+            if let Ok(Some(variants)) = reader.load_painting_variants() {
+                world.config.painting_variants = Some(std::sync::Arc::new(variants));
             }
         }
     }
@@ -263,7 +263,8 @@ pub fn load_and_mesh_minecraft_save(
         profiler.measure("mesh_voxel_world", "mesh", |p| {
             let res = run_detached(py, || {
                 world.ensure_dynamic_entities_resolved_sync_with_progress(progress_ref);
-                let m = world.rebuild_all_with_progress(progress_ref)?.clone();
+                world.rebuild_all_with_progress(progress_ref)?;
+                let m = world.take_world_mesh().unwrap_or_default();
                 let prof = world.last_profile.clone();
                 let (dyn_atlases, dyn_slots) = world.dynamic_entity_atlases_if_used();
                 Ok::<_, mtk_voxel::VoxelError>((
@@ -283,6 +284,7 @@ pub fn load_and_mesh_minecraft_save(
             Ok::<_, PyErr>(res)
         })?;
 
+    let storage = world.storage;
     let final_profile = profiler.finish();
 
     Ok((

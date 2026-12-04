@@ -1,7 +1,8 @@
 //! Streaming package builder and writer.
 
+use std::borrow::Cow;
 use std::fs::{self, File};
-use std::io::{Seek, SeekFrom, Write};
+use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -116,24 +117,25 @@ impl<W: Write + Seek> MtkPackageWriter<W> {
         let checksum = crc32fast::hash(decompressed_data) as u64;
 
         // 3. Compress data according to options
-        let (compressed_bytes, actual_compression) = match options.compression {
-            CompressionType::None => (decompressed_data.to_vec(), CompressionType::None),
-            CompressionType::Zstd => {
-                let compressed =
-                    crate::codec::compress_zstd(decompressed_data, options.zstd_level, &id)?;
-                // If compressed size is larger than uncompressed, fallback to raw
-                if compressed.len() >= decompressed_data.len() {
-                    (decompressed_data.to_vec(), CompressionType::None)
-                } else {
-                    (compressed, CompressionType::Zstd)
+        let (payload, actual_compression): (Cow<'_, [u8]>, CompressionType) =
+            match options.compression {
+                CompressionType::None => (Cow::Borrowed(decompressed_data), CompressionType::None),
+                CompressionType::Zstd => {
+                    let compressed =
+                        crate::codec::compress_zstd(decompressed_data, options.zstd_level, &id)?;
+                    // If compressed size is larger than uncompressed, fallback to raw
+                    if compressed.len() >= decompressed_data.len() {
+                        (Cow::Borrowed(decompressed_data), CompressionType::None)
+                    } else {
+                        (Cow::Owned(compressed), CompressionType::Zstd)
+                    }
                 }
-            }
-        };
+            };
 
-        let compressed_size = compressed_bytes.len() as u64;
+        let compressed_size = payload.len() as u64;
 
         // 4. Write payload
-        self.writer.write_all(&compressed_bytes)?;
+        self.writer.write_all(&payload)?;
         self.current_offset += compressed_size;
 
         // 5. Record TOC entry
@@ -230,7 +232,7 @@ impl<W: Write + Seek> MtkPackageWriter<W> {
 /// A writer that is dropped without reaching `finish` removes its temporary
 /// file, leaving any previous package untouched.
 pub struct MtkPackageFileWriter {
-    inner: Option<MtkPackageWriter<File>>,
+    inner: Option<MtkPackageWriter<BufWriter<File>>>,
     sync_file: Option<File>,
     temp_path: PathBuf,
     final_path: PathBuf,
@@ -260,7 +262,8 @@ impl MtkPackageFileWriter {
 
         let file = File::create(&temp_path)?;
         let sync_file = file.try_clone().ok();
-        let inner = match MtkPackageWriter::new(file, profile, fingerprint) {
+        let buffered = BufWriter::with_capacity(256 * 1024, file);
+        let inner = match MtkPackageWriter::new(buffered, profile, fingerprint) {
             Ok(writer) => writer,
             Err(err) => {
                 let _ = fs::remove_file(&temp_path);
@@ -277,7 +280,7 @@ impl MtkPackageFileWriter {
         })
     }
 
-    fn inner_mut(&mut self) -> PackageResult<&mut MtkPackageWriter<File>> {
+    fn inner_mut(&mut self) -> PackageResult<&mut MtkPackageWriter<BufWriter<File>>> {
         self.inner.as_mut().ok_or(PackageError::WriterClosed)
     }
 
