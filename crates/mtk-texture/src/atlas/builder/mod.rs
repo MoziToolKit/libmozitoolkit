@@ -110,6 +110,10 @@ impl AtlasBuilder {
                 &mut address_map,
             )?;
 
+            if category_name == "blocks" && !address_map.ctm_rules.is_empty() {
+                apply_ctm_spritesheet_default_frames(&mut address_map);
+            }
+
             // 6. Build Dedicated Animated Atlas Chunks (Full Strips + PBR Tiling)
             build_anim_atlas_chunks(
                 anim_sprites,
@@ -415,6 +419,44 @@ fn separate_static_and_anim_sprites(
     }
 
     (static_sprites, anim_sprites)
+}
+
+/// For sprite-sheet CTM textures (e.g. Fusion `pieced` 5x1, `horizontal` 4x1, `vertical` 1x4,
+/// `simple` 2x2, `full` 8x8, or Chisel `2x2` sheets), narrow `frame_0_uv_bounds` to tile 0
+/// (the isolated single-block cell) while keeping `uv_bounds` as the full sheet.
+///
+/// That way, when CTM is disabled or the texture is sampled directly (e.g. item icons or non-CTM
+/// fallback), it renders the clean isolated tile instead of squishing the entire strip onto one face,
+/// while active CTM rules still slice sub-rects from the full `uv_bounds`.
+fn apply_ctm_spritesheet_default_frames(address_map: &mut AtlasAddressMap) {
+    let mut updates: Vec<(mtk_resource::ResourceLocation, [f32; 4])> = Vec::new();
+    for rule in &address_map.ctm_rules {
+        let Some(&[ru0, rv0, ru1, rv1]) = rule.tile_uv_rects.first() else {
+            continue;
+        };
+        if [ru0, rv0, ru1, rv1] == [0.0, 0.0, 1.0, 1.0] {
+            continue;
+        }
+        let Some(Some(tile_loc)) = rule.tiles.first() else {
+            continue;
+        };
+        updates.push((tile_loc.clone(), [ru0, rv0, ru1, rv1]));
+    }
+    for (tile_loc, [ru0, rv0, ru1, rv1]) in updates {
+        if let Some(sprite_loc) = address_map.sprites.get_mut(&tile_loc) {
+            if !sprite_loc.is_animated {
+                let [u_min, v_min, u_max, v_max] = sprite_loc.uv_bounds;
+                let u_span = u_max - u_min;
+                let v_span = v_max - v_min;
+                sprite_loc.frame_0_uv_bounds = [
+                    u_min + ru0 * u_span,
+                    v_min + (1.0 - rv1) * v_span,
+                    u_min + ru1 * u_span,
+                    v_min + (1.0 - rv0) * v_span,
+                ];
+            }
+        }
+    }
 }
 
 /// Helper to blit and apply edge-clamping padding to an optional layer buffer.

@@ -11,6 +11,14 @@ const CHISEL_CTM_DEFAULT_PRIORITY: i32 = -1;
 #[derive(Debug, Deserialize)]
 struct McmetaRoot {
     ctm: Option<ChiselCtmMeta>,
+    fusion: Option<FusionCtmMeta>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FusionCtmMeta {
+    #[serde(rename = "type")]
+    fusion_type: Option<String>,
+    layout: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -96,6 +104,7 @@ fn make_rule(
         priority: CHISEL_CTM_DEFAULT_PRIORITY,
         pack_priority: 0,
         prioritized: true,
+        is_overlay: false,
         method,
         tiles,
         tile_uv_rects,
@@ -303,4 +312,102 @@ pub(crate) fn finalize_chisel_entries(entries: Vec<ChiselParsedEntry>) -> Vec<Ct
     }
 
     out
+}
+
+/// Parses a Fusion Mod `.png.mcmeta` payload if it contains `"fusion": { "type": "connecting", ... }`.
+///
+/// Supported Fusion connecting layouts:
+/// - `pieced` / `compact`: 5x1 horizontal strip (`80x16`) matching `CtmMethod::Compact`
+///   (`0=isolated, 1=inner, 2=vertical, 3=horizontal, 4=inner_corner`).
+/// - `horizontal`: 4x1 horizontal strip (`64x16`) (`[isolated, right, both, left]`).
+/// - `vertical`: 1x4 vertical strip (`16x64`) (`[isolated, down, both, up]`).
+/// - `simple`: 2x2 grid (`[isolated, inner, vertical, horizontal]`).
+/// - `full` (or omitted): 8x8 sheet (47 tiles).
+pub(crate) fn parse_fusion_ctm_mcmeta(
+    base_sprite: &ResourceLocation,
+    source_path: &str,
+    json_bytes: &[u8],
+) -> Option<CtmRule> {
+    let root: McmetaRoot = serde_json::from_slice(json_bytes).ok()?;
+    let fusion = root.fusion?;
+    let ftype = fusion
+        .fusion_type
+        .as_deref()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if ftype != "connecting" && ftype != "fusion:connecting" {
+        return None;
+    }
+
+    let layout = fusion
+        .layout
+        .as_deref()
+        .unwrap_or("full")
+        .trim()
+        .to_ascii_lowercase();
+
+    match layout.as_str() {
+        "pieced" | "compact" => {
+            let tiles = vec![Some(base_sprite.clone()); 5];
+            let rects = grid_uv_rects(5, 1);
+            Some(make_rule(
+                base_sprite,
+                source_path,
+                CtmMethod::Compact,
+                tiles,
+                rects,
+            ))
+        }
+        "horizontal" => {
+            let r = grid_uv_rects(4, 1);
+            let tiles = vec![Some(base_sprite.clone()); 4];
+            let rects = vec![r[1], r[2], r[3], r[0]];
+            Some(make_rule(
+                base_sprite,
+                source_path,
+                CtmMethod::Horizontal,
+                tiles,
+                rects,
+            ))
+        }
+        "vertical" => {
+            let r = grid_uv_rects(1, 4);
+            let tiles = vec![Some(base_sprite.clone()); 4];
+            let rects = vec![r[3], r[2], r[1], r[0]];
+            Some(make_rule(
+                base_sprite,
+                source_path,
+                CtmMethod::Vertical,
+                tiles,
+                rects,
+            ))
+        }
+        "simple" => {
+            let r = grid_uv_rects(2, 2);
+            let tiles = vec![Some(base_sprite.clone()); 5];
+            // 2x2 simple sheet: [isolated, inner, vertical, horizontal] + inner for inner_corner
+            let rects = vec![r[0], r[1], r[2], r[3], r[1]];
+            Some(make_rule(
+                base_sprite,
+                source_path,
+                CtmMethod::Compact,
+                tiles,
+                rects,
+            ))
+        }
+        "full" => {
+            let tiles = vec![Some(base_sprite.clone()); 47];
+            let mut rects = grid_uv_rects(8, 8);
+            rects.truncate(47);
+            Some(make_rule(
+                base_sprite,
+                source_path,
+                CtmMethod::Full,
+                tiles,
+                rects,
+            ))
+        }
+        _ => None,
+    }
 }

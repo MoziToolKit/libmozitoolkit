@@ -38,7 +38,7 @@
 - **多源 VFS 抽象**：统一抽象物理目录 (`DirectoryPack`)、内存文件表 (`MemoryPack`) 以及 ZIP/JAR 压缩包 (`ZipPack`)，支持多层资源包自顶向下按优先级覆盖叠加 (`ResourcePackStack`)。
 - **细粒度 PBR 伴随贴图解算**：支持按通道独立探测并合并法线贴图 (`_n.png`, `_N.png`)、高光粗糙度贴图 (`_s.png`, `_S.png`)、草方块侧面叠加层 (`grass_block_side_overlay.png`, `grass_side_overlay.png`) 与同包作用域动画元数据 (`.png.mcmeta`)。
 - **原版图集配置解析**：完整支持 Minecraft 1.20+ 数据驱动的 `atlases/*.json` 规范（`directory`, `single`, `filter`, `unstitch`, `paletted_permutations`）以及内置默认图集模板。
-- **CTM 连接纹理规则引擎**：解析 OptiFine 与 Continuity 规范的 `.properties` 文件，提供 CTM 47、CTM 17、水平/垂直连接、重复模式与加权伪随机变体解算。
+- **CTM 连接纹理规则引擎**：解析 OptiFine、Continuity（含全部 `overlay` / `overlay_*` 叠加层方法）与 Fusion（`pack.mcmeta` `fusion.overrides_folder` + `.png.mcmeta` `pieced`/`compact`/`horizontal`/`vertical`/`simple`/`full`）规范，提供 CTM 47、CTM 17、水平/垂直连接、重复模式、加权伪随机变体与多通道叠加层解算。
 - **纯数据无头设计**：零宿主依赖，纯数据输入输出，全面支持 Rayon 多线程与 `serde` 序列化。
 
 ---
@@ -237,7 +237,7 @@ pub struct CtmSolver {
 | `resolve_pbr_companions(loc: &ResourceLocation) -> Result<PbrCompanions, ResourceError>` | 跨包细粒度聚合 Albedo/Normal/Specular/Overlay/MCMETA。 |
 | `collect_sprites_for_atlas(def: &AtlasDefinition) -> Result<Vec<DiscoveredSprite>, ResourceError>` | 展开图集定义并提取所有待缝合精灵数据。 |
 | `collect_sprites_including_ctm(def: &AtlasDefinition) -> Result<Vec<DiscoveredSprite>, ResourceError>` | 展开图集定义并自动注入所有关联 CTM 子贴图精灵数据。 |
-| `load_ctm_rules() -> Result<Vec<CtmRule>, ResourceError>` | 扫描并解析活跃包中的所有 OptiFine/Continuity CTM 规则。 |
+| `load_ctm_rules() -> Result<Vec<CtmRule>, ResourceError>` | 扫描并解析活跃包中的所有 OptiFine/Continuity `.properties` 与 Fusion `.png.mcmeta` CTM 规则。 |
 | `build_ctm_solver() -> Result<CtmSolver, ResourceError>` | 自动从活跃包解析规则构建 CTM 解算器。 |
 | `compute_stack_fingerprint() -> String` | 计算当前资源包栈拓扑与顺序的唯一哈希指纹。 |
 | `compute_fingerprint_from_names(names) -> String` | 静态方法：直接从名称/路径列表计算指纹，无需实例化或解压资源包。 |
@@ -254,6 +254,7 @@ pub struct CtmSolver {
 | `CtmSolver::from_json(json: &str) -> Result<Self, serde_json::Error>` | 从 JSON 规则字符串现场重建解算器。 |
 | `solver.resolve_face(state, face, pos, base_tile, biome, get_block) -> Option<CtmResolvedFace>` | 根据邻域方块状态与基础贴图解算目标面替换贴图（支持最多 4 轮 Multipass 链式解析，使用标准静态切线）。 |
 | `solver.resolve_face_with_tangents(state, face, tangents, pos, base_tile, biome, get_block, get_neighbor_tile) -> Option<CtmResolvedFace>` | 支持显式动态 2D 切线基底 `(up, left)`、Multipass 链式解析及 `connect=tile`/`connectTiles` 邻域贴图查询的规范解算入口。 |
+| `solver.resolve_overlays_with_tangents(state, face, tangents, pos, base_tile, biome, get_block, get_neighbor_tile) -> Vec<CtmResolvedFace>` | 解算作用于目标面之上的所有 Overlay CTM 叠加层（`method=overlay` 17-tile 边角多四边形及 `overlay_ctm`/`overlay_random`/`overlay_repeat` 等变体）。 |
 
 ### 3.3 资源包嗅探与原版权威校验 (`probe.rs`)
 | 方法签名 | 描述 |

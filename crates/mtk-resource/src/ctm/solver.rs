@@ -1,8 +1,9 @@
 use crate::ctm::algorithms::{
     solve_compact_quadrants_with_tangents, solve_full_ctm_with_tangents,
     solve_horizontal_vertical_with_tangents, solve_horizontal_with_tangents,
-    solve_overlay_with_tangents, solve_random, solve_repeat_with_tangents, solve_top_with_tangents,
-    solve_vertical_horizontal_with_tangents, solve_vertical_with_tangents,
+    solve_overlay_with_tangents, solve_random, solve_repeat_with_tangents,
+    solve_standard_overlay_tiles, solve_top_with_tangents, solve_vertical_horizontal_with_tangents,
+    solve_vertical_with_tangents,
 };
 use crate::ctm::types::{
     extract_block_name, ConnectLogic, CtmMethod, CtmResolvedFace, CtmRule, CtmTileRef,
@@ -347,6 +348,9 @@ impl CtmSolver {
             };
 
             let rule = &self.rules[idx];
+            if rule.is_overlay {
+                continue;
+            }
             if rule.matches_block(state, face, world_pos, base_tile, biome) {
                 if let Some(resolved) = rule.solve_face_inner(
                     state,
@@ -384,6 +388,9 @@ impl CtmSolver {
                     continue;
                 }
                 let rule = &self.rules[idx];
+                if rule.is_overlay {
+                    continue;
+                }
                 if !rule.matches_block(state, face, world_pos, Some(&prev_tile.location), biome) {
                     continue;
                 }
@@ -410,6 +417,110 @@ impl CtmSolver {
         }
 
         Some(resolved)
+    }
+
+    /// Resolves all matching overlay CTM layers (`method=overlay` and `overlay_*`) to be emitted
+    /// on top of the base face (in Continuity precedence order, without replacing the base quad).
+    #[allow(clippy::too_many_arguments)]
+    pub fn resolve_overlays_with_tangents<F, S>(
+        &self,
+        state: &str,
+        face: Direction,
+        tangents: (Direction, Direction),
+        world_pos: IVec3,
+        base_tile: Option<&ResourceLocation>,
+        biome: Option<&str>,
+        get_block: F,
+        get_neighbor_tile: Option<NeighborTileLookup<'_>>,
+    ) -> Vec<CtmTileRef>
+    where
+        F: Fn(IVec3) -> Option<S>,
+        S: AsRef<str>,
+    {
+        if self.rules.is_empty() {
+            return Vec::new();
+        }
+
+        let block_name = extract_block_name(state);
+        let canonical_name = if block_name.contains(':') {
+            block_name.to_string()
+        } else {
+            format!("{}:{}", DEFAULT_NAMESPACE, block_name)
+        };
+
+        let block_candidates: &[usize] = self
+            .rules_by_block
+            .get(&canonical_name)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let tile_candidates: &[usize] = base_tile
+            .and_then(|t| self.rules_by_tile.get(t))
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+
+        let mut overlays = Vec::new();
+        let mut bi = 0usize;
+        let mut ti = 0usize;
+        while bi < block_candidates.len() || ti < tile_candidates.len() {
+            let idx = match (block_candidates.get(bi), tile_candidates.get(ti)) {
+                (Some(&b), Some(&t)) if b < t => {
+                    bi += 1;
+                    b
+                }
+                (Some(&b), Some(&t)) if t < b => {
+                    ti += 1;
+                    t
+                }
+                (Some(&b), Some(_)) => {
+                    bi += 1;
+                    ti += 1;
+                    b
+                }
+                (Some(&b), None) => {
+                    bi += 1;
+                    b
+                }
+                (None, Some(&t)) => {
+                    ti += 1;
+                    t
+                }
+                (None, None) => break,
+            };
+
+            let rule = &self.rules[idx];
+            if !rule.is_overlay || !rule.matches_block(state, face, world_pos, base_tile, biome) {
+                continue;
+            }
+
+            if matches!(rule.method, CtmMethod::Overlay) {
+                for tile_idx in solve_standard_overlay_tiles(
+                    rule,
+                    state,
+                    face,
+                    tangents,
+                    world_pos,
+                    base_tile,
+                    &get_block,
+                    get_neighbor_tile,
+                ) {
+                    if let Some(tile_ref) = rule.tile_ref(tile_idx) {
+                        overlays.push(tile_ref);
+                    }
+                }
+            } else if let Some(CtmResolvedFace::Single(tile_ref)) = rule.solve_face_inner(
+                state,
+                face,
+                tangents,
+                world_pos,
+                base_tile,
+                &get_block,
+                get_neighbor_tile,
+            ) {
+                overlays.push(tile_ref);
+            }
+        }
+
+        overlays
     }
 
     /// Serializes internal rules list to a JSON string.

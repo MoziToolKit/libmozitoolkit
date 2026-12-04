@@ -199,6 +199,16 @@ pub struct PackMetaFile {
     /// `filter.block`: locations this pack hides from itself and everything below it.
     #[serde(default)]
     pub filter: Option<ResourceFilterSection>,
+    /// Fusion Mod `fusion` section (`overrides_folder` acts as an overlay shadowing the pack root).
+    #[serde(default)]
+    pub fusion: Option<FusionPackSection>,
+}
+
+/// `pack.mcmeta` -> `fusion`.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct FusionPackSection {
+    #[serde(default)]
+    pub overrides_folder: Option<String>,
 }
 
 /// `pack.mcmeta` -> `pack`.
@@ -348,7 +358,8 @@ impl PackMetaFile {
     /// [`crate::pack::source::DirectoryPack`] / `ZipPack` give later entries the higher priority
     /// (`CompositePackResources` stacks `reverse(overlays)` in front of the pack root).
     pub fn applicable_overlays(&self, target: PackFormat) -> Vec<String> {
-        self.overlays
+        let mut out: Vec<String> = self
+            .overlays
             .as_ref()
             .map(|overlays| {
                 overlays
@@ -359,7 +370,17 @@ impl PackMetaFile {
                     .filter(|directory| is_valid_overlay_dir(directory))
                     .collect()
             })
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if let Some(folder) = self
+            .fusion
+            .as_ref()
+            .and_then(|f| f.overrides_folder.as_deref())
+        {
+            if is_valid_overlay_dir(folder) && !out.iter().any(|d| d == folder) {
+                out.push(folder.to_string());
+            }
+        }
+        out
     }
 }
 

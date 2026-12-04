@@ -50,23 +50,26 @@ pub(crate) fn parse_ctm_properties_with_condition(
         .map(|s| s.eq_ignore_ascii_case("true"))
         .unwrap_or(false);
 
-    let method = match method_str {
-        "ctm" | "glass" => CtmMethod::Full,
-        "ctm_compact" => CtmMethod::Compact,
-        "horizontal" | "bookshelf" => CtmMethod::Horizontal,
-        "vertical" => CtmMethod::Vertical,
-        "horizontal+vertical" | "h+v" => CtmMethod::HorizontalVertical,
-        "vertical+horizontal" | "v+h" => CtmMethod::VerticalHorizontal,
-        "top" => CtmMethod::Top,
-        "repeat" => {
+    let (method, is_overlay) = match method_str {
+        "ctm" | "glass" => (CtmMethod::Full, false),
+        "ctm_compact" => (CtmMethod::Compact, false),
+        "horizontal" | "bookshelf" => (CtmMethod::Horizontal, false),
+        "vertical" => (CtmMethod::Vertical, false),
+        "horizontal+vertical" | "h+v" => (CtmMethod::HorizontalVertical, false),
+        "vertical+horizontal" | "v+h" => (CtmMethod::VerticalHorizontal, false),
+        "top" => (CtmMethod::Top, false),
+        "repeat" | "overlay_repeat" => {
             let width = props.get("width").and_then(|w| w.parse().ok()).unwrap_or(2);
             let height = props
                 .get("height")
                 .and_then(|h| h.parse().ok())
                 .unwrap_or(2);
-            CtmMethod::Repeat { width, height }
+            (
+                CtmMethod::Repeat { width, height },
+                method_str == "overlay_repeat",
+            )
         }
-        "random" => {
+        "random" | "overlay_random" => {
             let symmetry = props
                 .get("symmetry")
                 .map(|s| CtmSymmetry::parse(s))
@@ -102,16 +105,24 @@ pub(crate) fn parse_ctm_properties_with_condition(
                     }
                 }
             }
-            CtmMethod::Random {
-                weights,
-                total_weight,
-                symmetry,
-                linked,
-            }
+            (
+                CtmMethod::Random {
+                    weights,
+                    total_weight,
+                    symmetry,
+                    linked,
+                },
+                method_str == "overlay_random",
+            )
         }
-        "fixed" => CtmMethod::Fixed,
-        // Overlay methods need an extra blended layer, which this decoder does not emit yet
-        // (backlog C-11). Treating them as their base method silently *replaces* the texture.
+        "fixed" => (CtmMethod::Fixed, false),
+        "overlay" => (CtmMethod::Overlay, true),
+        "overlay_ctm" => (CtmMethod::Full, true),
+        "overlay_fixed" => (CtmMethod::Fixed, true),
+        "overlay_horizontal" => (CtmMethod::Horizontal, true),
+        "overlay_vertical" => (CtmMethod::Vertical, true),
+        "overlay_horizontal+vertical" | "overlay_h+v" => (CtmMethod::HorizontalVertical, true),
+        "overlay_vertical+horizontal" | "overlay_v+h" => (CtmMethod::VerticalHorizontal, true),
         _ => return None,
     };
 
@@ -383,6 +394,7 @@ pub(crate) fn parse_ctm_properties_with_condition(
             priority,
             pack_priority: 0,
             prioritized,
+            is_overlay,
             method,
             tiles,
             tile_uv_rects: Vec::new(),

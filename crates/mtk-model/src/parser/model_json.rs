@@ -389,11 +389,17 @@ impl BlockModelJson {
                 }
             }
 
-            // 2. Inherit geometry (elements, OBJ spec, or composite children) if child defines none
+            // 2. Inherit geometry (elements, OBJ spec, or composite children) if child defines none.
+            // Wrapper/CTM loaders such as `fusion:model` supply no local geometry of their own and
+            // must inherit `elements` from their `parent` (e.g. `minecraft:block/cube_all`).
+            let has_custom_geom_loader = loader_name
+                .as_deref()
+                .map(|l| is_obj_loader(l) || is_composite_loader(l))
+                .unwrap_or(false);
             let has_local_geom = elements.is_some()
                 || obj_model.is_some()
                 || children.is_some()
-                || loader_name.is_some();
+                || has_custom_geom_loader;
             if !has_local_geom {
                 if let Some(ref p_elems) = parent_model.elements {
                     elements = Some(p_elems.clone());
@@ -406,7 +412,9 @@ impl BlockModelJson {
                     || parent_model.model.is_some()
                     || parent_model.children.is_some()
                 {
-                    loader_name = p_loader;
+                    if p_loader.is_some() {
+                        loader_name = p_loader;
+                    }
                     obj_model = parent_model.model.clone();
                     if mtl_override.is_none() {
                         mtl_override = parent_model.mtl_override.clone();

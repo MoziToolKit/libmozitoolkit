@@ -22,7 +22,8 @@ use super::palette_entry::{
     emit_fluid_at, quad_corner_offsets, select_variant_faces, ResolvedPaletteEntry,
 };
 use super::shading::{
-    resolve_model_face_shading, resolve_palette_meshing_data_for_state,
+    resolve_model_face_overlays, resolve_model_face_shading,
+    resolve_palette_meshing_data_for_state, resolve_unit_cube_face_overlays,
     resolve_unit_cube_face_shading, sample_quad_corner_biome_tints, ModelSource,
     PaletteMeshingData, PreResolvedModelFace, ResolvedFaceOutput,
 };
@@ -354,6 +355,7 @@ impl SectionMesher {
                                                 config.smooth_biome_blend,
                                             );
 
+                                        let mut merged = false;
                                         if let (Some(g_dir), Some(acc)) =
                                             (greedy_dir, greedy_acc.as_mut())
                                         {
@@ -370,24 +372,26 @@ impl SectionMesher {
                                                 corner_tint_colors,
                                                 &mut collector,
                                             ) {
-                                                return;
+                                                merged = true;
                                             }
                                         }
 
-                                        emit_baked_face(
-                                            &mut mesh,
-                                            face,
-                                            wx + plant_offset.x,
-                                            wy + plant_offset.y,
-                                            wz + plant_offset.z,
-                                            ao_brightness,
-                                            config,
-                                            &mut collector,
-                                            &shading,
-                                            final_tint_data,
-                                            corner_tint_colors,
-                                            block_pos,
-                                        );
+                                        if !merged {
+                                            emit_baked_face(
+                                                &mut mesh,
+                                                face,
+                                                wx + plant_offset.x,
+                                                wy + plant_offset.y,
+                                                wz + plant_offset.z,
+                                                ao_brightness,
+                                                config,
+                                                &mut collector,
+                                                &shading,
+                                                final_tint_data,
+                                                corner_tint_colors,
+                                                block_pos,
+                                            );
+                                        }
                                     }
                                     ResolvedFaceOutput::Quadrants(quads) => {
                                         let (final_tint_data, corner_tint_colors) =
@@ -417,6 +421,50 @@ impl SectionMesher {
                                             corner_tint_colors,
                                             block_pos,
                                             face.tint_index,
+                                        );
+                                    }
+                                }
+
+                                if entry.ctm_active {
+                                    let overlays = resolve_model_face_overlays(
+                                        mf,
+                                        state_str,
+                                        block_pos,
+                                        block_biome,
+                                        config,
+                                        true,
+                                        get_padded_neighbor_state,
+                                        Some(&get_padded_neighbor_tile),
+                                    );
+                                    for (layer_idx, overlay_shading) in
+                                        overlays.into_iter().enumerate()
+                                    {
+                                        let (ov_tint_data, ov_corner_tints) =
+                                            sample_quad_corner_biome_tints(
+                                                padded.biome_data.as_deref(),
+                                                lx,
+                                                ly,
+                                                lz,
+                                                &corner_offsets,
+                                                overlay_shading.tint_data,
+                                                overlay_shading.tint_color,
+                                                config.colormaps.as_deref(),
+                                                config.smooth_biome_blend,
+                                            );
+                                        let eps = 0.0005 * (layer_idx + 1) as f32;
+                                        emit_baked_face(
+                                            &mut mesh,
+                                            face,
+                                            wx + plant_offset.x + face.normal.x * eps,
+                                            wy + plant_offset.y + face.normal.y * eps,
+                                            wz + plant_offset.z + face.normal.z * eps,
+                                            ao_brightness,
+                                            config,
+                                            &mut collector,
+                                            &overlay_shading,
+                                            ov_tint_data,
+                                            ov_corner_tints,
+                                            block_pos,
                                         );
                                     }
                                 }
@@ -658,6 +706,7 @@ impl SectionMesher {
                                             config.smooth_biome_blend,
                                         );
 
+                                    let mut merged = false;
                                     if let Some(acc) = greedy_acc.as_mut() {
                                         if plant_offset == glam::Vec3::ZERO
                                             && acc.try_insert_unit_cube(
@@ -673,29 +722,31 @@ impl SectionMesher {
                                                 &mut collector,
                                             )
                                         {
-                                            continue;
+                                            merged = true;
                                         }
                                     }
 
-                                    let grid_ctx = grid_pool
-                                        .as_mut()
-                                        .map(|pool| (pool, [lx, ly, lz], world_origin));
+                                    if !merged {
+                                        let grid_ctx = grid_pool
+                                            .as_mut()
+                                            .map(|pool| (pool, [lx, ly, lz], world_origin));
 
-                                    emit_unit_cube_face(
-                                        &mut mesh,
-                                        dir,
-                                        wx + plant_offset.x,
-                                        wy + plant_offset.y,
-                                        wz + plant_offset.z,
-                                        ao_brightness,
-                                        config,
-                                        &mut collector,
-                                        &shading,
-                                        final_tint_data,
-                                        corner_tint_colors,
-                                        block_pos,
-                                        grid_ctx,
-                                    );
+                                        emit_unit_cube_face(
+                                            &mut mesh,
+                                            dir,
+                                            wx + plant_offset.x,
+                                            wy + plant_offset.y,
+                                            wz + plant_offset.z,
+                                            ao_brightness,
+                                            config,
+                                            &mut collector,
+                                            &shading,
+                                            final_tint_data,
+                                            corner_tint_colors,
+                                            block_pos,
+                                            grid_ctx,
+                                        );
+                                    }
                                 }
                                 ResolvedFaceOutput::Quadrants(quads) => {
                                     has_non_grid_geometry = true;
@@ -727,6 +778,56 @@ impl SectionMesher {
                                         block_pos,
                                         -1,
                                     );
+                                }
+                            }
+
+                            if entry.ctm_active {
+                                let overlays = resolve_unit_cube_face_overlays(
+                                    pre_face,
+                                    dir,
+                                    state_str,
+                                    block_pos,
+                                    block_biome,
+                                    config,
+                                    true,
+                                    get_padded_neighbor_state,
+                                    Some(&get_padded_neighbor_tile),
+                                );
+                                if !overlays.is_empty() {
+                                    has_non_grid_geometry = true;
+                                    let n = dir.normal();
+                                    for (layer_idx, overlay_shading) in
+                                        overlays.into_iter().enumerate()
+                                    {
+                                        let (ov_tint_data, ov_corner_tints) =
+                                            sample_quad_corner_biome_tints(
+                                                padded.biome_data.as_deref(),
+                                                lx,
+                                                ly,
+                                                lz,
+                                                &corners,
+                                                overlay_shading.tint_data,
+                                                overlay_shading.tint_color,
+                                                config.colormaps.as_deref(),
+                                                config.smooth_biome_blend,
+                                            );
+                                        let eps = 0.0005 * (layer_idx + 1) as f32;
+                                        emit_unit_cube_face(
+                                            &mut mesh,
+                                            dir,
+                                            wx + plant_offset.x + n.x * eps,
+                                            wy + plant_offset.y + n.y * eps,
+                                            wz + plant_offset.z + n.z * eps,
+                                            ao_brightness,
+                                            config,
+                                            &mut collector,
+                                            &overlay_shading,
+                                            ov_tint_data,
+                                            ov_corner_tints,
+                                            block_pos,
+                                            None,
+                                        );
+                                    }
                                 }
                             }
                         }

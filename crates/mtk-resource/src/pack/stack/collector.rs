@@ -106,6 +106,15 @@ impl ResourcePackStack {
                                 &bytes,
                             ) {
                                 chisel_entries.push((pack_priority, entry));
+                            } else if let Some(mut fusion_rule) =
+                                crate::ctm::mcmeta::parse_fusion_ctm_mcmeta(
+                                    &base_sprite,
+                                    &file,
+                                    &bytes,
+                                )
+                            {
+                                fusion_rule.pack_priority = pack_priority;
+                                rules.push(fusion_rule);
                             }
                         }
                     }

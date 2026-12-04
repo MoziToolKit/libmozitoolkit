@@ -423,3 +423,57 @@ fn test_obj_only_baked_model_cull_meta_is_partial_and_non_opaque() {
     assert_eq!(meta.full_face_mask, DirMask::empty());
     assert_eq!(meta.empty_face_mask, DirMask::ALL);
 }
+
+#[test]
+fn fusion_wrapper_loader_inherits_parent_elements() {
+    let cube_all: BlockModelJson = serde_json::from_str(
+        r##"{
+            "elements": [
+                {
+                    "from": [0, 0, 0],
+                    "to": [16, 16, 16],
+                    "faces": {
+                        "north": { "texture": "#all" },
+                        "south": { "texture": "#all" },
+                        "east":  { "texture": "#all" },
+                        "west":  { "texture": "#all" },
+                        "up":    { "texture": "#all" },
+                        "down":  { "texture": "#all" }
+                    }
+                }
+            ]
+        }"##,
+    )
+    .unwrap();
+
+    let fusion_glass: BlockModelJson = serde_json::from_str(
+        r##"{
+            "loader": "fusion:model",
+            "type": "connecting",
+            "connections": { "all": { "type": "is_same_block" } },
+            "parent": "minecraft:block/cube_all",
+            "textures": {
+                "all": "minecraft:block/mt-ct/glass"
+            }
+        }"##,
+    )
+    .unwrap();
+
+    let mut models = HashMap::new();
+    models.insert("minecraft:block/cube_all", cube_all);
+
+    let resolved = fusion_glass
+        .resolve_hierarchy("minecraft:block/glass", |id| models.get(id).cloned())
+        .expect("fusion:model should inherit parent cube_all elements");
+
+    assert_eq!(
+        resolved.elements.len(),
+        1,
+        "fusion:model must inherit parent elements instead of baking to empty geometry"
+    );
+    assert_eq!(resolved.elements[0].faces.len(), 6);
+    assert_eq!(
+        resolved.elements[0].faces["north"].texture,
+        "minecraft:block/mt-ct/glass"
+    );
+}

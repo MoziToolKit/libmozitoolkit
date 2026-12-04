@@ -291,3 +291,46 @@ fn test_ctm_biome_filter_and_tint_block_override_in_mesher() {
         mesh.colors.as_ref().map(|c| &c[..c.len().min(8)])
     );
 }
+
+#[test]
+fn test_ctm_overlay_emits_extra_offset_quads_on_top_of_base_face() {
+    let mut world = VoxelStorage::new();
+    world.set_bounds(0, 0, 0, 16, 16, 16);
+    world.set_block(2, 2, 2, "minecraft:dirt", Some("minecraft:plains"));
+    world.set_block(3, 2, 2, "minecraft:grass_block", Some("minecraft:plains"));
+
+    let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let culler = FaceCuller::default();
+    let rule = CtmRule::parse_properties(
+        "optifine/ctm/overlay/grass.properties",
+        "minecraft",
+        "matchBlocks=minecraft:dirt\nfaces=top\nmethod=overlay\ntiles=0-16\nconnectBlocks=minecraft:grass_block\ntintBlock=minecraft:grass_block\ntintIndex=0\n",
+    )
+    .unwrap();
+
+    let base_cfg = MesherConfig {
+        enable_greedy_meshing: false,
+        ..Default::default()
+    };
+    let ov_cfg = MesherConfig {
+        ctm_solver: Some(Arc::new(CtmSolver::new(vec![rule]))),
+        enable_greedy_meshing: false,
+        ..Default::default()
+    };
+
+    let mesh_without =
+        SectionMesher::mesh_section(&padded, &culler, |_| ModelSource::None, &base_cfg);
+    let mesh_with = SectionMesher::mesh_section(&padded, &culler, |_| ModelSource::None, &ov_cfg);
+
+    // Dirt top face gets 1 extra overlay quad from the adjacent grass_block on East (+X).
+    assert_eq!(
+        mesh_with.face_count(),
+        mesh_without.face_count() + 1,
+        "expected exactly 1 extra overlay quad on top of dirt"
+    );
+    let keys = common::face_texture_keys(&mesh_with);
+    assert!(
+        keys.iter().any(|k| k.contains("optifine/ctm/overlay/7")),
+        "expected right-edge overlay tile 7, got: {keys:?}"
+    );
+}

@@ -370,3 +370,145 @@ fn glass_alias_legacy_heights_and_optifine_only() {
         None
     ));
 }
+
+#[test]
+fn standard_overlay_ctm_emits_sides_and_corners_without_replacing_base() {
+    use mtk_resource::{CtmSolver, ResourceLocation};
+
+    let ov = CtmRule::parse_properties(
+        "optifine/ctm/overlay/grass.properties",
+        "minecraft",
+        "matchBlocks=minecraft:dirt\nfaces=top\nmethod=overlay\ntiles=0-16\nconnectBlocks=minecraft:grass_block\ntintBlock=minecraft:grass_block\ntintIndex=0\n",
+    )
+    .expect("overlay rule must parse");
+    assert!(ov.is_overlay);
+
+    let solver = CtmSolver::new(vec![ov]);
+    let pos = IVec3::new(0, 64, 0);
+    // Up face: left = West (-1,0,0), right = East (+1,0,0), up = North (0,0,-1), down = South (0,0,+1)
+    // Place grass_block on BOTH West (left) and East (right) -> applications = 0b0101 -> emits 2 overlay quads [9, 7]!
+    let get_block = |p: IVec3| match (p.x, p.y, p.z) {
+        (-1, 64, 0) | (1, 64, 0) => Some("minecraft:grass_block"),
+        _ => None,
+    };
+    let dirt_tile = ResourceLocation::new("minecraft", "block/dirt");
+
+    // Overlay rule must NOT replace the base face.
+    assert!(solver
+        .resolve_face(
+            "minecraft:dirt",
+            Direction::Up,
+            pos,
+            Some(&dirt_tile),
+            None,
+            get_block,
+        )
+        .is_none());
+
+    // Overlay resolver emits both left (9) and right (7) overlay quads with grass tint override.
+    let overlays = solver.resolve_overlays_with_tangents(
+        "minecraft:dirt",
+        Direction::Up,
+        Direction::Up.canonical_face_tangents(),
+        pos,
+        Some(&dirt_tile),
+        None,
+        get_block,
+        None,
+    );
+    let paths: Vec<&str> = overlays.iter().map(|t| t.location.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        vec!["optifine/ctm/overlay/9", "optifine/ctm/overlay/7"]
+    );
+    assert_eq!(overlays[0].tint_index, Some(0));
+    assert_eq!(
+        overlays[0].tint_block.as_deref(),
+        Some("minecraft:grass_block")
+    );
+}
+
+#[test]
+fn fusion_ctm_mcmeta_pieced_horizontal_vertical_and_overrides_folder() {
+    use mtk_resource::{CtmResolvedFace, MemoryPack, ResourceLocation, ResourcePackStack};
+
+    let mut pack = MemoryPack::new("fusion_pack");
+    pack.insert(
+        "assets/minecraft/textures/block/mt-ct/glass.png.mcmeta",
+        br#"{"fusion":{"type":"connecting","render_type":"translucent","layout":"pieced"}}"#
+            .to_vec(),
+    );
+    pack.insert(
+        "assets/minecraft/textures/block/mt-ct/bookshelf.png.mcmeta",
+        br#"{"fusion":{"type":"connecting","layout":"horizontal"}}"#.to_vec(),
+    );
+    pack.insert(
+        "assets/minecraft/textures/block/mt-ct/sandstone.png.mcmeta",
+        br#"{"fusion":{"type":"connecting","layout":"vertical"}}"#.to_vec(),
+    );
+
+    let mut stack = ResourcePackStack::new();
+    stack.append_pack(Box::new(pack));
+    let solver = stack.build_ctm_solver().expect("build fusion solver");
+    assert_eq!(solver.rules.len(), 3);
+
+    // 1. Fusion `pieced` (5x1 strip): 2x2 TL on North face -> 4 quadrants with 0.2-wide UV slices
+    let glass_loc = ResourceLocation::new("minecraft", "block/mt-ct/glass");
+    let get_2x2 = |p: IVec3| {
+        matches!((p.x, p.y, p.z), (-1, 0, 0) | (0, -1, 0) | (-1, -1, 0))
+            .then_some("minecraft:glass")
+    };
+    match solver
+        .resolve_face(
+            "minecraft:glass",
+            Direction::North,
+            IVec3::ZERO,
+            Some(&glass_loc),
+            None,
+            get_2x2,
+        )
+        .expect("pieced glass")
+    {
+        CtmResolvedFace::Quadrants(q) => {
+            assert_eq!(q[0].uv_rect, [0.0, 0.0, 0.2, 1.0]); // tile 0: isolated
+            assert_eq!(q[1].uv_rect, [0.6, 0.0, 0.8, 1.0]); // tile 3: horizontal
+            assert_eq!(q[2].uv_rect, [0.4, 0.0, 0.6, 1.0]); // tile 2: vertical
+            assert_eq!(q[3].uv_rect, [0.2, 0.0, 0.4, 1.0]); // tile 1: inner
+        }
+        other => panic!("expected Quadrants, got {other:?}"),
+    }
+
+    // 2. Fusion `horizontal` (4x1 strip): isolated -> tile 0 of strip [0.0..0.25]
+    let shelf_loc = ResourceLocation::new("minecraft", "block/mt-ct/bookshelf");
+    match solver
+        .resolve_face(
+            "minecraft:bookshelf",
+            Direction::North,
+            IVec3::ZERO,
+            Some(&shelf_loc),
+            None,
+            |_| None::<&str>,
+        )
+        .expect("horizontal bookshelf")
+    {
+        CtmResolvedFace::Single(t) => assert_eq!(t.uv_rect, [0.0, 0.0, 0.25, 1.0]),
+        other => panic!("expected Single, got {other:?}"),
+    }
+
+    // 3. Fusion `vertical` (1x4 strip): connected above only -> bottom cap = strip tile 3 [0.75..1.0]
+    let sand_loc = ResourceLocation::new("minecraft", "block/mt-ct/sandstone");
+    match solver
+        .resolve_face(
+            "minecraft:sandstone",
+            Direction::North,
+            IVec3::ZERO,
+            Some(&sand_loc),
+            None,
+            |p| (p == IVec3::new(0, 1, 0)).then_some("minecraft:sandstone"),
+        )
+        .expect("vertical sandstone")
+    {
+        CtmResolvedFace::Single(t) => assert_eq!(t.uv_rect, [0.0, 0.75, 1.0, 1.0]),
+        other => panic!("expected Single, got {other:?}"),
+    }
+}

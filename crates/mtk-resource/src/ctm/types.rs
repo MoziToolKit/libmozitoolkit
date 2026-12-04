@@ -175,6 +175,10 @@ pub struct CtmRule {
     /// Continuity `prioritize`: defaults to `true` when `match_tiles` is non-empty.
     #[serde(default)]
     pub prioritized: bool,
+    /// True for Continuity overlay methods (`overlay`, `overlay_ctm`, `overlay_fixed`, etc.) that
+    /// emit extra blended quads on top of the base face instead of replacing it.
+    #[serde(default)]
+    pub is_overlay: bool,
     pub method: CtmMethod,
     /// Ordered list of referenced sprite tiles. None represents `<skip>` or `<default>`.
     pub tiles: Vec<Option<ResourceLocation>>,

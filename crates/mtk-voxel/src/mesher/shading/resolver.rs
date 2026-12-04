@@ -49,10 +49,15 @@ fn build_ctm_tile_shading<'a>(
                 atlas_loc = static_loc;
             }
         }
-        let u_min = atlas_loc.frame_0_uv_bounds[0];
-        let v_min = atlas_loc.frame_0_uv_bounds[1];
-        let u_span = atlas_loc.frame_0_uv_bounds[2] - u_min;
-        let v_span = atlas_loc.frame_0_uv_bounds[3] - v_min;
+        let base_bounds = if tile.uv_rect != [0.0, 0.0, 1.0, 1.0] {
+            atlas_loc.uv_bounds
+        } else {
+            atlas_loc.frame_0_uv_bounds
+        };
+        let u_min = base_bounds[0];
+        let v_min = base_bounds[1];
+        let u_span = base_bounds[2] - u_min;
+        let v_span = base_bounds[3] - v_min;
         let remapped = image_uvs.map(|uv| {
             let (su, sv) = map_img(uv);
             Vec2::new(u_min + su * u_span, v_min + (1.0 - sv) * v_span)
@@ -296,6 +301,100 @@ where
         anim_frame_size: pre_face.anim_frame_size,
         average_color: pre_face.average_color,
     })
+}
+
+/// Resolves any Continuity overlay CTM layers (`method=overlay`, `overlay_*`) to emit on top of
+/// a BakedModel face.
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_model_face_overlays<'a, 'b, F>(
+    mf: &'a PreResolvedModelFace,
+    state_str: &str,
+    block_pos: IVec3,
+    biome: Option<&str>,
+    config: &MesherConfig,
+    ctm_active: bool,
+    get_neighbor_state: F,
+    get_neighbor_tile: Option<mtk_resource::NeighborTileLookup<'_>>,
+) -> Vec<ResolvedFaceShading<'a>>
+where
+    F: Fn(IVec3) -> Option<&'b str>,
+{
+    let Some(solver) = config.ctm_solver.as_ref().filter(|_| ctm_active) else {
+        return Vec::new();
+    };
+    let face = &mf.face;
+    let base_loc = if !face.texture.is_empty() {
+        mtk_resource::ResourceLocation::parse(&face.texture).ok()
+    } else {
+        None
+    };
+    let tangents =
+        mtk_core::derive_quad_face_tangents(&face.vertices, &face.uvs, face.direction, true);
+    let tiles = solver.resolve_overlays_with_tangents(
+        state_str,
+        face.direction,
+        tangents,
+        block_pos,
+        base_loc.as_ref(),
+        biome,
+        get_neighbor_state,
+        get_neighbor_tile,
+    );
+    tiles
+        .iter()
+        .filter_map(|tile| {
+            build_ctm_tile_shading(tile, face.uvs, false, state_str, -1, &mf.pre, config)
+        })
+        .collect()
+}
+
+/// Resolves any Continuity overlay CTM layers (`method=overlay`, `overlay_*`) to emit on top of
+/// a unit-cube face.
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_unit_cube_face_overlays<'a, 'b, F>(
+    pre_face: &'a PreResolvedFace,
+    dir: Direction,
+    state_str: &str,
+    block_pos: IVec3,
+    biome: Option<&str>,
+    config: &MesherConfig,
+    ctm_active: bool,
+    get_neighbor_state: F,
+    get_neighbor_tile: Option<mtk_resource::NeighborTileLookup<'_>>,
+) -> Vec<ResolvedFaceShading<'a>>
+where
+    F: Fn(IVec3) -> Option<&'b str>,
+{
+    let Some(solver) = config.ctm_solver.as_ref().filter(|_| ctm_active) else {
+        return Vec::new();
+    };
+    let block_name = mtk_resource::extract_block_name(state_str);
+    let clean_block = block_name.strip_prefix("minecraft:").unwrap_or(block_name);
+    let base_loc = mtk_resource::ResourceLocation::new("minecraft", format!("block/{clean_block}"));
+    let tiles = solver.resolve_overlays_with_tangents(
+        state_str,
+        dir,
+        dir.canonical_face_tangents(),
+        block_pos,
+        Some(&base_loc),
+        biome,
+        get_neighbor_state,
+        get_neighbor_tile,
+    );
+    tiles
+        .iter()
+        .filter_map(|tile| {
+            build_ctm_tile_shading(
+                tile,
+                UNIT_CUBE_IMAGE_UVS,
+                false,
+                state_str,
+                -1,
+                pre_face,
+                config,
+            )
+        })
+        .collect()
 }
 
 /// Samples tint color from a single `SmoothedBiomeColumn` based on the tint type.
