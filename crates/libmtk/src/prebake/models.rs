@@ -25,6 +25,34 @@ pub(super) fn is_dynamic_entity_texture(tex: &str) -> bool {
         || tex.starts_with("player/")
 }
 
+/// Resolves an item face texture into static atlas UV coordinates, falling back to the
+/// canonical `mozi:fallback` sprite so unmapped item faces never emit raw `[0, 1]` UVs
+/// spanning an entire atlas sheet.
+#[inline]
+pub(super) fn resolve_item_atlas_uv(
+    tex: &str,
+    atlas: &AtlasAddressMap,
+) -> Option<([f32; 4], u16, u32)> {
+    let resolved = if tex.starts_with("minecraft:banner/") || tex.starts_with("banner/") {
+        MaterialResolver::resolve("minecraft:entity/banner/banner_base", None, atlas)
+    } else if tex.starts_with("minecraft:skin/")
+        || tex.starts_with("skin/")
+        || tex.starts_with("minecraft:player/")
+        || tex.starts_with("player/")
+    {
+        MaterialResolver::resolve("minecraft:entity/player/wide/steve", None, atlas)
+    } else {
+        MaterialResolver::resolve(tex, None, atlas)
+    };
+    resolved
+        .map(|(_, sp)| (sp.frame_0_uv_bounds, sp.chunk_id, sp.texture_id))
+        .or_else(|| {
+            atlas
+                .lookup_fallback()
+                .map(|sp| (sp.frame_0_uv_bounds, sp.chunk_id, sp.texture_id))
+        })
+}
+
 /// Maps an item model location (`minecraft:item/chest`) to the block model that carries
 /// its geometry (`minecraft:block/chest`).
 ///
@@ -532,13 +560,7 @@ pub(crate) fn prebake_all_models_with_preloaded(
             })?;
 
             if let Some(atlas) = atlas_map {
-                baked.remap_to_atlas_with(|tex| {
-                    if is_dynamic_entity_texture(tex) {
-                        return None;
-                    }
-                    MaterialResolver::resolve(tex, None, atlas)
-                        .map(|(_, sp)| (sp.frame_0_uv_bounds, sp.chunk_id, sp.texture_id))
-                });
+                baked.remap_to_atlas_with(|tex| resolve_item_atlas_uv(tex, atlas));
             }
             baked.rebuild_face_buckets();
             baked.deduplicate_faces();

@@ -15,6 +15,41 @@ pub(crate) struct PreloadedModelAssets {
     pub discovery_failures: Vec<(String, &'static str)>,
     pub obj_assets: Arc<ObjAssetStore>,
     pub extra_atlas_textures: Vec<ResourceLocation>,
+    pub extra_item_atlas_textures: Vec<ResourceLocation>,
+}
+
+fn is_dedicated_non_item_atlas_path(path: &str) -> bool {
+    path.starts_with("block/")
+        || path.starts_with("item/")
+        || path.starts_with("trims/")
+        || path.starts_with("entity/")
+        || path.starts_with("particle/")
+        || path.starts_with("painting/")
+        || path.starts_with("mob_effect/")
+        || path.starts_with("gui/")
+        || path.starts_with("map/")
+        || path.starts_with("environment/")
+}
+
+fn try_collect_extra_item_texture(
+    raw_ref: &str,
+    png_files: &HashSet<String>,
+    out: &mut BTreeSet<ResourceLocation>,
+) {
+    let norm = BlockModelJson::normalize_texture(raw_ref);
+    if norm.is_empty() || norm.starts_with('#') {
+        return;
+    }
+    let Ok(loc) = ResourceLocation::parse(&norm) else {
+        return;
+    };
+    if is_dedicated_non_item_atlas_path(&loc.path) {
+        return;
+    }
+    let asset_path = loc.to_asset_path("textures", "png");
+    if png_files.contains(&asset_path) {
+        out.insert(loc);
+    }
 }
 
 fn try_collect_extra_texture(
@@ -107,6 +142,7 @@ pub(crate) fn preload_model_and_obj_assets(
     let mut loaded_objs: HashSet<String> = HashSet::new();
     let mut loaded_mtls: HashSet<String> = HashSet::new();
     let mut extra_textures = BTreeSet::new();
+    let mut extra_item_textures = BTreeSet::new();
 
     for (model_id, model) in &model_cache {
         let fallback_ns = model_id
@@ -127,6 +163,10 @@ pub(crate) fn preload_model_and_obj_assets(
         if has_loader_ext || !model_id.contains(":item/") {
             for tex_ref in model.texture_references() {
                 try_collect_extra_texture(tex_ref, &png_files, &mut extra_textures);
+            }
+        } else {
+            for tex_ref in model.texture_references() {
+                try_collect_extra_item_texture(tex_ref, &png_files, &mut extra_item_textures);
             }
         }
 
@@ -183,6 +223,7 @@ pub(crate) fn preload_model_and_obj_assets(
         discovery_failures,
         obj_assets: Arc::new(obj_assets),
         extra_atlas_textures: extra_textures.into_iter().collect(),
+        extra_item_atlas_textures: extra_item_textures.into_iter().collect(),
     })
 }
 

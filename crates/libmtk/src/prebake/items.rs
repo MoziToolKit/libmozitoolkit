@@ -6,14 +6,13 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
-use mtk_material::MaterialResolver;
 use mtk_model::{
     BakedModel, BakedModelDatabase, BlockModelJson, BuiltinModelRegistry, ItemModelSelector,
     ItemTransforms, ModelBaker, ObjAssetStore, ResolvedBlockModel,
 };
 use mtk_texture::AtlasAddressMap;
 
-use super::models::is_dynamic_entity_texture;
+use super::models::resolve_item_atlas_uv;
 
 /// Synthesizes missing `ns:item/<name>` entries in `db` from 1.21.4+ `assets/<ns>/items/*.json`
 /// definitions (`minecraft:composite`, `minecraft:special`, `minecraft:model`, etc.) and compiles
@@ -94,13 +93,7 @@ pub(crate) fn synthesize_item_definitions<F>(
 fn finalize_baked_item(baked: &mut BakedModel, canon: &str, atlas_map: Option<&AtlasAddressMap>) {
     baked.block_state = canon.to_string();
     if let Some(atlas) = atlas_map {
-        baked.remap_to_atlas_with(|tex| {
-            if is_dynamic_entity_texture(tex) {
-                return None;
-            }
-            MaterialResolver::resolve(tex, None, atlas)
-                .map(|(_, sp)| (sp.frame_0_uv_bounds, sp.chunk_id, sp.texture_id))
-        });
+        baked.remap_to_atlas_with(|tex| resolve_item_atlas_uv(tex, atlas));
     }
     baked.rebuild_face_buckets();
     baked.deduplicate_faces();

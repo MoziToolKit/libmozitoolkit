@@ -204,6 +204,40 @@ fn test_special_block_material_aliases() {
 }
 
 #[test]
+fn test_banner_base_resolves_1_21_flat_entity_path() {
+    let mut address_map = AtlasAddressMap::new();
+    address_map.sprites.insert(
+        ResourceLocation::new("minecraft", "entity/banner_base"),
+        AtlasSpriteLocation {
+            chunk_id: 15,
+            slot_index: None,
+            texture_id: 201,
+            category: "entities".to_string(),
+            is_animated: false,
+            sprite_kind: mtk_texture::SpriteKind::StaticAtlas,
+            uv_bounds: [0.0, 0.0, 1.0, 1.0],
+            frame_0_uv_bounds: [0.0, 0.0, 1.0, 1.0],
+            local_uv_bounds: [0.0, 0.0, 1.0, 1.0],
+            frame_uv_step: [0.0, 0.0],
+            pixel_rect: [0, 0, 64, 64],
+            strip_pixel_rect: [0, 0, 64, 64],
+            frame_size: [64, 64],
+            frame_count: 1,
+            animation: None,
+            has_normal: false,
+            has_specular: false,
+            has_overlay: false,
+            average_color: None,
+            is_opaque: false,
+        },
+    );
+
+    let res = MaterialResolver::resolve("minecraft:entity/banner/banner_base", None, &address_map);
+    assert!(res.is_some());
+    assert_eq!(res.unwrap().0.path, "entity/banner_base");
+}
+
+#[test]
 fn test_painting_material_resolver_and_fluid_prevention() {
     let mut atlas = AtlasAddressMap::new();
 

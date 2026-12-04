@@ -348,16 +348,20 @@ impl ResourcePackStack {
         };
 
         if matches!(category, crate::atlas::AtlasCategory::Blocks) {
-            let end_portal_loc = ResourceLocation::vanilla("entity/end_portal/end_portal");
-            let has_end_portal = def.sources.iter().any(|s| match s {
-                crate::atlas::AtlasSource::Single { resource, .. } => resource == &end_portal_loc,
-                _ => false,
-            });
-            if !has_end_portal {
-                def.sources.push(crate::atlas::AtlasSource::Single {
-                    resource: end_portal_loc,
-                    sprite: None,
+            for end_portal_path in ["entity/end_portal/end_portal", "entity/end_portal"] {
+                let end_portal_loc = ResourceLocation::vanilla(end_portal_path);
+                let has_end_portal = def.sources.iter().any(|s| match s {
+                    crate::atlas::AtlasSource::Single { resource, .. } => {
+                        resource == &end_portal_loc
+                    }
+                    _ => false,
                 });
+                if !has_end_portal {
+                    def.sources.push(crate::atlas::AtlasSource::Single {
+                        resource: end_portal_loc,
+                        sprite: None,
+                    });
+                }
             }
         } else if matches!(category, crate::atlas::AtlasCategory::Paintings) {
             // Vanilla paintings.json defines `prefix: ""` which strips category prefix.

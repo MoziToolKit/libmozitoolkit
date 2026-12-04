@@ -23,6 +23,11 @@ pub fn should_skip_zero_thickness_face(
     let is_zero_y = (from_pos[1] - to_pos[1]).abs() < 1e-4;
     let is_zero_z = (from_pos[2] - to_pos[2]).abs() < 1e-4;
 
+    // A 0D point or 1D line segment has zero area on all 6 faces; skip every face.
+    if (is_zero_x as u8) + (is_zero_y as u8) + (is_zero_z as u8) >= 2 {
+        return true;
+    }
+
     if is_zero_z {
         // Skip degenerate edge faces parallel to normal
         if orig_dir != Direction::North && orig_dir != Direction::South {
@@ -81,4 +86,31 @@ pub fn should_skip_zero_thickness_face(
     }
 
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_degenerate_point_and_line_elements_skip_all_faces() {
+        let faces = HashMap::new();
+        for dir in [
+            Direction::Down,
+            Direction::Up,
+            Direction::North,
+            Direction::South,
+            Direction::West,
+            Direction::East,
+        ] {
+            assert!(
+                should_skip_zero_thickness_face([0.0, 0.0, 0.0], [0.0, 0.0, 0.0], dir, &faces),
+                "0D point should skip {dir:?}"
+            );
+            assert!(
+                should_skip_zero_thickness_face([0.0, 0.0, 0.0], [16.0, 0.0, 0.0], dir, &faces),
+                "1D line should skip {dir:?}"
+            );
+        }
+    }
 }

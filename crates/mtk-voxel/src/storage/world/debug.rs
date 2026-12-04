@@ -149,7 +149,11 @@ impl VoxelStorage {
                 "Cannot generate debug world: baked model database is empty".into(),
             ));
         }
-        let mut states: Vec<String> = db.keys().cloned().collect();
+        let mut states: Vec<String> = db
+            .keys()
+            .filter(|k| !k.starts_with("item/") && !k.contains(":item/"))
+            .cloned()
+            .collect();
         states.sort();
         Self::create_debug_world_from_states(&states)
     }

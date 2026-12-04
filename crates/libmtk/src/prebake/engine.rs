@@ -248,16 +248,28 @@ fn precompile_all_assets_inner(
                             // for the static atlas, we only bake the basic banner stand/pole pattern ("banner_base").
                             if cat_name == "banner_patterns" {
                                 def = mtk_resource::AtlasDefinition {
-                                    sources: vec![mtk_resource::AtlasSource::Single {
-                                        resource: mtk_resource::ResourceLocation::new(
-                                            "minecraft",
-                                            "entity/banner/banner_base",
-                                        ),
-                                        sprite: Some(mtk_resource::ResourceLocation::new(
-                                            "minecraft",
-                                            "entity/banner/banner_base",
-                                        )),
-                                    }],
+                                    sources: vec![
+                                        mtk_resource::AtlasSource::Single {
+                                            resource: mtk_resource::ResourceLocation::new(
+                                                "minecraft",
+                                                "entity/banner/banner_base",
+                                            ),
+                                            sprite: Some(mtk_resource::ResourceLocation::new(
+                                                "minecraft",
+                                                "entity/banner/banner_base",
+                                            )),
+                                        },
+                                        mtk_resource::AtlasSource::Single {
+                                            resource: mtk_resource::ResourceLocation::new(
+                                                "minecraft",
+                                                "entity/banner_base",
+                                            ),
+                                            sprite: Some(mtk_resource::ResourceLocation::new(
+                                                "minecraft",
+                                                "entity/banner_base",
+                                            )),
+                                        },
+                                    ],
                                 };
                             }
                             def_list.push((cat_name, def));
@@ -282,6 +294,17 @@ fn precompile_all_assets_inner(
                 if let Some(ref preloaded) = preloaded_opt {
                     for loc in &preloaded.extra_atlas_textures {
                         blocks_def.sources.push(mtk_resource::AtlasSource::Single {
+                            resource: loc.clone(),
+                            sprite: None,
+                        });
+                    }
+                }
+            }
+
+            if let Some((_, items_def)) = def_list.iter_mut().find(|(cat, _)| cat == "items") {
+                if let Some(ref preloaded) = preloaded_opt {
+                    for loc in &preloaded.extra_item_atlas_textures {
+                        items_def.sources.push(mtk_resource::AtlasSource::Single {
                             resource: loc.clone(),
                             sprite: None,
                         });

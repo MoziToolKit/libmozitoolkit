@@ -294,8 +294,17 @@ impl MaterialResolver {
             }
         }
 
-        if cleaned == "banner" || cleaned == "banner_base" || cleaned == "base" {
-            for &cand in &["entity/banner/banner_base", "entity/banner/base"] {
+        if cleaned == "banner"
+            || cleaned == "banner_base"
+            || cleaned == "base"
+            || cleaned == "banner/banner_base"
+            || cleaned == "banner/base"
+        {
+            for &cand in &[
+                "entity/banner/banner_base",
+                "entity/banner/base",
+                "entity/banner_base",
+            ] {
                 if let Some(sprite_loc) = address_map.lookup_str(cand) {
                     let res_loc = ResourceLocation::parse(cand)
                         .unwrap_or_else(|_| ResourceLocation::new("minecraft", cand));
