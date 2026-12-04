@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use mtk_core::{ProgressCallback, ProgressReport, ProgressThrottler};
+use mtk_core::{ProgressCallback, ProgressReport};
 use mtk_material::BiomeResolver;
 use mtk_package::{ChunkWriteOptions, MtkPackageFileWriter, PackageProfile};
 use mtk_resource::{AtlasCategory, ResourcePackStack};
@@ -121,8 +121,8 @@ fn precompile_all_assets_inner(
         ));
     }
 
-    let biome_resolver =
-        profiler.measure("biome", "bake", |_| -> Result<BiomeResolver, MtkError> {
+    let (biome_resolver, ctm_rules) =
+        profiler.measure("biome", "bake", |_| -> Result<_, MtkError> {
             let mut biome_resolver = BiomeResolver::new();
             biome_resolver.load_from_pack_stack(stack)?;
             let biome_json = biome_resolver.to_json()?;
@@ -145,7 +145,7 @@ fn precompile_all_assets_inner(
                 }
             }
 
-            // Extract CTM rules from active stack and write to cache
+            // Extract CTM rules from active stack once and reuse them during atlas baking
             let ctm_rules = stack.load_ctm_rules()?;
             if !ctm_rules.is_empty() {
                 let ctm_json = serde_json::to_string(&ctm_rules).map_err(MtkError::Json)?;
@@ -157,7 +157,7 @@ fn precompile_all_assets_inner(
                 )?;
             }
 
-            Ok(biome_resolver)
+            Ok((biome_resolver, ctm_rules))
         })?;
 
     if let Some(cb) = progress_callback {
@@ -338,132 +338,175 @@ fn precompile_all_assets_inner(
                     0,
                 );
                 let atlas_builder = AtlasBuilder::new(atlas_cfg);
-                let mut baked_atlas = p.measure("atlas_stitch", "bake", |_| {
-                    atlas_builder.build_categories(stack, &def_list)
-                })?;
+                let mut total_chunks = 0usize;
 
-                // Decode raw LabPBR companions into canonical MtkPackedV1 channels before the
-                // address map is serialized, so has_orm/has_aux/pbr metadata is authoritative.
-                p.measure("labpbr_decode", "bake", |_| {
-                    mtk_material::decode_baked_atlas(&mut baked_atlas)
-                })?;
+                let (address_map, skipped_animations) =
+                    p.measure("atlas_stream", "bake", |_| -> Result<_, MtkError> {
+                        atlas_builder.build_categories_streaming(
+                            stack,
+                            &def_list,
+                            Some(&ctm_rules),
+                            |category_name,
+                             cat_idx,
+                             total_cats,
+                             mut category_chunks,
+                             address_map| {
+                                if !category_chunks.is_empty() {
+                                    // 1. Decode LabPBR companions for ONLY this category's chunks
+                                    mtk_material::decode_baked_atlas_chunks(
+                                        &mut category_chunks,
+                                        address_map,
+                                    )?;
 
-                // Determine authoritative has_tint for each chunk
-                p.measure("tint_flags", "bake", |_| {
-                    for chunk_meta in &mut baked_atlas.address_map.chunks {
-                        if chunk_meta.category != "blocks" {
-                            chunk_meta.has_tint = false;
-                            continue;
-                        }
-                        let mut chunk_has_tint = false;
-                        for (res, loc) in &baked_atlas.address_map.sprites {
-                            if loc.chunk_id == chunk_meta.chunk_id {
-                                let tint_info = biome_resolver.get_tint_info(&res.path, None, None);
-                                if tint_info.tint_type != mtk_material::TINT_TYPE_NONE {
-                                    chunk_has_tint = true;
-                                    break;
-                                }
-                            }
-                        }
-                        if !chunk_has_tint {
-                            for (res, loc) in &baked_atlas.address_map.anim_sprites {
-                                if loc.chunk_id == chunk_meta.chunk_id {
-                                    let tint_info =
-                                        biome_resolver.get_tint_info(&res.path, None, None);
-                                    if tint_info.tint_type != mtk_material::TINT_TYPE_NONE {
-                                        chunk_has_tint = true;
-                                        break;
+                                    // 2. Compute authoritative `has_tint` for this category's chunks
+                                    let active_ids: std::collections::HashSet<u16> =
+                                        category_chunks.iter().map(|c| c.chunk_id).collect();
+                                    if category_name == "blocks" {
+                                        for chunk_meta in &mut address_map.chunks {
+                                            if !active_ids.contains(&chunk_meta.chunk_id) {
+                                                continue;
+                                            }
+                                            let mut chunk_has_tint = false;
+                                            for (res, loc) in &address_map.sprites {
+                                                if loc.chunk_id == chunk_meta.chunk_id
+                                                    && biome_resolver
+                                                        .get_tint_info(&res.path, None, None)
+                                                        .tint_type
+                                                        != mtk_material::TINT_TYPE_NONE
+                                                {
+                                                    chunk_has_tint = true;
+                                                    break;
+                                                }
+                                            }
+                                            if !chunk_has_tint {
+                                                for (res, loc) in &address_map.anim_sprites {
+                                                    if loc.chunk_id == chunk_meta.chunk_id
+                                                        && biome_resolver
+                                                            .get_tint_info(&res.path, None, None)
+                                                            .tint_type
+                                                            != mtk_material::TINT_TYPE_NONE
+                                                    {
+                                                        chunk_has_tint = true;
+                                                        break;
+                                                    }
+                                                }
+                                            }
+                                            chunk_meta.has_tint = chunk_has_tint;
+                                        }
+                                    } else {
+                                        for chunk_meta in &mut address_map.chunks {
+                                            if active_ids.contains(&chunk_meta.chunk_id) {
+                                                chunk_meta.has_tint = false;
+                                            }
+                                        }
+                                    }
+
+                                    // 3. Encode & stream-write each chunk immediately, then drop its RGBA buffers
+                                    for chunk in category_chunks {
+                                        let stem = chunk.file_stem();
+                                        let mut layers: Vec<(String, &mtk_texture::RgbaBuffer)> =
+                                            Vec::with_capacity(5);
+                                        layers.push((
+                                            format!("atlas/textures/{}.png", stem),
+                                            &chunk.albedo,
+                                        ));
+                                        if let Some(ref normal) = chunk.normal_gl {
+                                            layers.push((
+                                                format!("atlas/textures/{}_n.png", stem),
+                                                normal,
+                                            ));
+                                        }
+                                        if let Some(ref orm) = chunk.orm {
+                                            layers.push((
+                                                format!("atlas/textures/{}_orm.png", stem),
+                                                orm,
+                                            ));
+                                        }
+                                        if let Some(ref aux) = chunk.aux {
+                                            layers.push((
+                                                format!("atlas/textures/{}_aux.png", stem),
+                                                aux,
+                                            ));
+                                        }
+                                        if let Some(ref overlay) = chunk.overlay {
+                                            layers.push((
+                                                format!("atlas/textures/{}_overlay.png", stem),
+                                                overlay,
+                                            ));
+                                        }
+
+                                        if layers.len() == 1 {
+                                            let (path, buf) = layers[0].clone();
+                                            writer.write_chunk_with(
+                                                *b"ATLS",
+                                                path,
+                                                &ChunkWriteOptions::raw(),
+                                                |sink| {
+                                                    buf.write_png_to(sink)
+                                                        .map_err(MtkError::Texture)
+                                                },
+                                            )?;
+                                        } else {
+                                            #[cfg(feature = "parallel")]
+                                            let encoded: Result<Vec<(String, Vec<u8>)>, MtkError> =
+                                                layers
+                                                    .into_par_iter()
+                                                    .map(|(path, buf)| {
+                                                        let bytes = buf
+                                                            .to_png_bytes()
+                                                            .map_err(MtkError::Texture)?;
+                                                        Ok((path, bytes))
+                                                    })
+                                                    .collect();
+                                            #[cfg(not(feature = "parallel"))]
+                                            let encoded: Result<Vec<(String, Vec<u8>)>, MtkError> =
+                                                layers
+                                                    .into_iter()
+                                                    .map(|(path, buf)| {
+                                                        let bytes = buf
+                                                            .to_png_bytes()
+                                                            .map_err(MtkError::Texture)?;
+                                                        Ok((path, bytes))
+                                                    })
+                                                    .collect();
+                                            for (path, bytes) in encoded? {
+                                                writer.add_chunk(
+                                                    *b"ATLS",
+                                                    path,
+                                                    &bytes,
+                                                    &ChunkWriteOptions::raw(),
+                                                )?;
+                                            }
+                                        }
+
+                                        total_chunks += 1;
+                                        // `chunk` (up to 320 MiB RGBA) drops immediately here.
                                     }
                                 }
-                            }
-                        }
-                        chunk_meta.has_tint = chunk_has_tint;
-                    }
-                });
 
-                let total_chunks = baked_atlas.chunks.len();
+                                if let Some(cb) = progress_callback {
+                                    cb(ProgressReport::new(
+                                        "prebake_atlas",
+                                        cat_idx + 1,
+                                        total_cats.max(1),
+                                        format!(
+                                            "Baked atlas '{}' ({} chunks)",
+                                            category_name, total_chunks
+                                        ),
+                                    ));
+                                }
+                                Ok::<(), MtkError>(())
+                            },
+                        )
+                    })?;
 
-                let mapping_json = baked_atlas.address_map.to_json()?;
+                let mapping_json = address_map.to_json()?;
                 writer.add_str_chunk(
                     *b"ATLS",
                     "atlas/mapping",
                     &mapping_json,
                     &ChunkWriteOptions::zstd_fast(),
                 )?;
-
-                let mut texture_tasks = Vec::new();
-                for chunk in &baked_atlas.chunks {
-                    let stem = chunk.file_stem();
-                    texture_tasks.push((format!("atlas/textures/{}.png", stem), &chunk.albedo));
-                    if let Some(ref normal) = chunk.normal_gl {
-                        texture_tasks.push((format!("atlas/textures/{}_n.png", stem), normal));
-                    }
-                    if let Some(ref orm) = chunk.orm {
-                        texture_tasks.push((format!("atlas/textures/{}_orm.png", stem), orm));
-                    }
-                    if let Some(ref aux) = chunk.aux {
-                        texture_tasks.push((format!("atlas/textures/{}_aux.png", stem), aux));
-                    }
-                    if let Some(ref overlay) = chunk.overlay {
-                        texture_tasks
-                            .push((format!("atlas/textures/{}_overlay.png", stem), overlay));
-                    }
-                }
-
-                let atlas_throttler = ProgressThrottler::new(
-                    "prebake_atlas",
-                    texture_tasks.len().max(1),
-                    progress_callback,
-                )
-                .with_step(1)
-                .with_prefix("Packaging atlas chunk textures");
-
-                let encoded_textures =
-                    p.measure("png_encode", "bake", |_| -> Result<_, MtkError> {
-                        #[cfg(feature = "parallel")]
-                        let encoded_results: Result<
-                            Vec<(String, Vec<u8>)>,
-                            MtkError,
-                        > = texture_tasks
-                            .into_par_iter()
-                            .map(|(path, buf)| {
-                                let bytes = buf.to_png_bytes().map_err(MtkError::Texture)?;
-                                Ok((path, bytes))
-                            })
-                            .collect();
-
-                        #[cfg(not(feature = "parallel"))]
-                        let encoded_results: Result<
-                            Vec<(String, Vec<u8>)>,
-                            MtkError,
-                        > = texture_tasks
-                            .into_iter()
-                            .map(|(path, buf)| {
-                                let bytes = buf.to_png_bytes().map_err(MtkError::Texture)?;
-                                Ok((path, bytes))
-                            })
-                            .collect();
-
-                        encoded_results
-                    })?;
-
-                p.measure("atlas_write", "bake", |_| -> Result<_, MtkError> {
-                    for (path, bytes) in encoded_textures {
-                        writer.add_chunk(*b"ATLS", path, &bytes, &ChunkWriteOptions::raw())?;
-                        atlas_throttler.inc();
-                    }
-                    Ok(())
-                })?;
-
-                // Explicitly drop all raw RGBA atlas chunk buffers before returning so multi-GiB
-                // pixel memory does not overlap with Model Baking.
-                let mtk_texture::BakedAtlas {
-                    address_map,
-                    chunks,
-                    skipped_animations,
-                    ..
-                } = baked_atlas;
-                drop(chunks);
 
                 Ok((address_map, total_chunks, skipped_animations))
             })?;
@@ -518,12 +561,16 @@ fn precompile_all_assets_inner(
                 "Serializing baked model database and finalizing package...",
             ));
         }
-        let bin_bytes = prebaked.database.to_binary()?;
-        writer.add_chunk(
+        writer.write_chunk_with(
             *b"MODL",
             crate::package::chunks::MODELS_DATABASE,
-            &bin_bytes,
             &ChunkWriteOptions::raw(),
+            |sink| {
+                prebaked
+                    .database
+                    .write_binary_to(sink)
+                    .map_err(MtkError::Model)
+            },
         )?;
         if !prebaked.extra_meta.is_empty() {
             writer.add_json_chunk(

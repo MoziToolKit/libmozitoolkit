@@ -47,25 +47,79 @@ impl AtlasBuilder {
         definitions: &[(String, AtlasDefinition)],
     ) -> Result<BakedAtlas, TextureError> {
         let mut baked_chunks = Vec::new();
+        let (address_map, skipped_animations) = self.build_categories_streaming(
+            stack,
+            definitions,
+            None,
+            |_category, _idx, _total, chunks, _address_map| {
+                baked_chunks.extend(chunks);
+                Ok::<(), TextureError>(())
+            },
+        )?;
+
+        Ok(BakedAtlas {
+            chunks: baked_chunks,
+            address_map,
+            skipped_animations,
+        })
+    }
+
+    /// Stream-bakes multiple atlas categories one category at a time, yielding each category's
+    /// stitched [`BakedAtlasChunk`]s to `on_category_chunks` so callers can decode PBR, encode
+    /// PNGs, write to disk, and immediately drop the pixel buffers before the next category starts.
+    ///
+    /// When `preloaded_ctm_rules` is `Some`, avoids re-walking the pack stack to load CTM rules.
+    pub fn build_categories_streaming<E, F>(
+        &self,
+        stack: &ResourcePackStack,
+        definitions: &[(String, AtlasDefinition)],
+        preloaded_ctm_rules: Option<&[mtk_resource::CtmRule]>,
+        mut on_category_chunks: F,
+    ) -> Result<(AtlasAddressMap, Vec<SkippedAnimatedSprite>), E>
+    where
+        E: From<TextureError>,
+        F: FnMut(&str, usize, usize, Vec<BakedAtlasChunk>, &mut AtlasAddressMap) -> Result<(), E>,
+    {
         let mut address_map = AtlasAddressMap::new();
         let mut skipped_animations = Vec::new();
         let mut global_chunk_counter = 0u16;
         let mut texture_id_counter = 0u32;
+        let total_categories = definitions.len();
 
-        for (category_name, definition) in definitions {
+        for (cat_idx, (category_name, definition)) in definitions.iter().enumerate() {
             // 1. Discover raw sprites (including CTM tiles for blocks)
             let discovered = if category_name == "blocks" {
-                let ctm_rules = stack.load_ctm_rules()?;
+                let owned_rules;
+                let ctm_rules: &[mtk_resource::CtmRule] = match preloaded_ctm_rules {
+                    Some(rules) => rules,
+                    None => {
+                        owned_rules = stack.load_ctm_rules().map_err(TextureError::from)?;
+                        &owned_rules
+                    }
+                };
                 if !ctm_rules.is_empty() {
-                    address_map.ctm_rules = ctm_rules.clone();
-                    stack.collect_sprites_including_ctm(definition, &ctm_rules)?
+                    address_map.ctm_rules = ctm_rules.to_vec();
+                    stack
+                        .collect_sprites_including_ctm(definition, ctm_rules)
+                        .map_err(TextureError::from)?
                 } else {
-                    stack.collect_sprites_for_atlas(definition)?
+                    stack
+                        .collect_sprites_for_atlas(definition)
+                        .map_err(TextureError::from)?
                 }
             } else {
-                stack.collect_sprites_for_atlas(definition)?
+                stack
+                    .collect_sprites_for_atlas(definition)
+                    .map_err(TextureError::from)?
             };
             if discovered.is_empty() && definition.sources.is_empty() {
+                on_category_chunks(
+                    category_name,
+                    cat_idx,
+                    total_categories,
+                    Vec::new(),
+                    &mut address_map,
+                )?;
                 continue;
             }
 
@@ -73,6 +127,13 @@ impl AtlasBuilder {
             let mut decoded = DecodedSprite::decode_batch(discovered)?;
 
             if decoded.is_empty() {
+                on_category_chunks(
+                    category_name,
+                    cat_idx,
+                    total_categories,
+                    Vec::new(),
+                    &mut address_map,
+                )?;
                 continue;
             }
 
@@ -93,20 +154,28 @@ impl AtlasBuilder {
             }
 
             if decoded.is_empty() {
+                on_category_chunks(
+                    category_name,
+                    cat_idx,
+                    total_categories,
+                    Vec::new(),
+                    &mut address_map,
+                )?;
                 continue;
             }
 
             // 4. Separate static and anim sprites
             let (static_sprites, anim_sprites) = separate_static_and_anim_sprites(decoded);
 
-            // 5. Build Static Atlas Chunks
+            // 5. Build Static + Animated Atlas Chunks for ONLY this category
+            let mut category_chunks = Vec::new();
             build_static_atlas_chunks(
                 static_sprites,
                 &self.config,
                 category_name,
                 &mut global_chunk_counter,
                 &mut texture_id_counter,
-                &mut baked_chunks,
+                &mut category_chunks,
                 &mut address_map,
             )?;
 
@@ -114,16 +183,23 @@ impl AtlasBuilder {
                 apply_ctm_spritesheet_default_frames(&mut address_map);
             }
 
-            // 6. Build Dedicated Animated Atlas Chunks (Full Strips + PBR Tiling)
             build_anim_atlas_chunks(
                 anim_sprites,
                 &self.config,
                 category_name,
                 &mut global_chunk_counter,
                 &mut texture_id_counter,
-                &mut baked_chunks,
+                &mut category_chunks,
                 &mut address_map,
                 &mut skipped_animations,
+            )?;
+
+            on_category_chunks(
+                category_name,
+                cat_idx,
+                total_categories,
+                category_chunks,
+                &mut address_map,
             )?;
         }
 
@@ -133,11 +209,7 @@ impl AtlasBuilder {
                 .then_with(|| a.sprite_id.cmp(&b.sprite_id))
         });
 
-        Ok(BakedAtlas {
-            chunks: baked_chunks,
-            address_map,
-            skipped_animations,
-        })
+        Ok((address_map, skipped_animations))
     }
 
     /// Bake an atlas with an explicit category name string.
@@ -371,8 +443,8 @@ fn separate_static_and_anim_sprites(
     let mut anim_sprites = Vec::new();
 
     for sp in sprites {
-        let static_sp = if sp.frame_count > 1 {
-            DecodedSprite {
+        if sp.frame_count > 1 {
+            let static_sp = DecodedSprite {
                 sprite_id: sp.sprite_id.clone(),
                 albedo: sp.albedo.crop(0, 0, sp.frame_width, sp.frame_height),
                 normal: sp.normal.as_ref().map(|n| {
@@ -407,14 +479,11 @@ fn separate_static_and_anim_sprites(
                 frame_height: sp.frame_height,
                 frame_count: 1,
                 metadata: None,
-            }
-        } else {
-            sp.clone()
-        };
-        static_sprites.push(static_sp);
-
-        if sp.frame_count > 1 {
+            };
+            static_sprites.push(static_sp);
             anim_sprites.push(sp);
+        } else {
+            static_sprites.push(sp);
         }
     }
 

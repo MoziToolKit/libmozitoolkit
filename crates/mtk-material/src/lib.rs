@@ -10,7 +10,7 @@ mod error;
 mod pbr;
 mod resolver;
 
-pub use pbr::decode_baked_atlas;
+pub use pbr::{decode_baked_atlas, decode_baked_atlas_chunks};
 
 pub use biome::{
     compute_face_tint, compute_mesh_biome_attributes_paletted_flat, get_biome_palette,

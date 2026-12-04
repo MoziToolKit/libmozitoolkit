@@ -153,6 +153,105 @@ impl<W: Write + Seek> MtkPackageWriter<W> {
         Ok(())
     }
 
+    /// Streams a chunk directly into the package without materializing the full payload in memory.
+    ///
+    /// The closure `f` writes uncompressed bytes to the provided sink, which incrementally
+    /// computes CRC32, enforces `MAX_DECOMPRESSED_CHUNK_SIZE`, and writes directly to the
+    /// underlying stream (raw or through a streaming Zstd encoder).
+    pub fn write_chunk_with<F, E>(
+        &mut self,
+        chunk_type: [u8; 4],
+        identifier: impl Into<String>,
+        options: &ChunkWriteOptions,
+        f: F,
+    ) -> Result<(), E>
+    where
+        F: FnOnce(&mut dyn Write) -> Result<(), E>,
+        E: From<PackageError>,
+    {
+        let id = identifier.into();
+
+        // 1. Ensure 64-byte alignment
+        let remainder = self.current_offset % 64;
+        if remainder != 0 {
+            let padding_needed = (64 - remainder) as usize;
+            let padding = [0u8; 64];
+            self.writer
+                .write_all(&padding[..padding_needed])
+                .map_err(PackageError::from)?;
+            self.current_offset += padding_needed as u64;
+        }
+
+        let chunk_start_offset = self.current_offset;
+
+        let (compressed_size, decompressed_size, checksum, actual_compression) = match options
+            .compression
+        {
+            CompressionType::None => {
+                let mut sink =
+                    HashingLimitedWriter::new(&mut self.writer, &id, MAX_DECOMPRESSED_CHUNK_SIZE);
+                f(&mut sink)?;
+                let (bytes_written, crc) = sink.finish()?;
+                (bytes_written, bytes_written, crc, CompressionType::None)
+            }
+            CompressionType::Zstd => {
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let counting = CountingWriter::new(&mut self.writer);
+                    let encoder =
+                        zstd::Encoder::new(counting, options.zstd_level).map_err(|e| {
+                            PackageError::CompressionFailed {
+                                identifier: id.clone(),
+                                source: e,
+                            }
+                        })?;
+                    let mut sink =
+                        HashingLimitedWriter::new(encoder, &id, MAX_DECOMPRESSED_CHUNK_SIZE);
+                    f(&mut sink)?;
+                    let (decompressed_size, crc, encoder) = sink.into_parts()?;
+                    let counting =
+                        encoder
+                            .finish()
+                            .map_err(|e| PackageError::CompressionFailed {
+                                identifier: id.clone(),
+                                source: e,
+                            })?;
+                    (
+                        counting.bytes_written,
+                        decompressed_size,
+                        crc,
+                        CompressionType::Zstd,
+                    )
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    return Err(PackageError::CompressionFailed {
+                        identifier: id,
+                        source: std::io::Error::new(
+                            std::io::ErrorKind::Unsupported,
+                            "Zstd compression is not supported on wasm32",
+                        ),
+                    }
+                    .into());
+                }
+            }
+        };
+
+        self.current_offset += compressed_size;
+        self.toc.add_entry(ChunkEntry {
+            chunk_type,
+            offset: chunk_start_offset,
+            compressed_size,
+            decompressed_size,
+            compression: actual_compression,
+            reserved: [0; 7],
+            checksum,
+            identifier: id,
+        });
+
+        Ok(())
+    }
+
     /// Appends string data as a chunk (encoded as UTF-8).
     pub fn add_str_chunk(
         &mut self,
@@ -296,6 +395,22 @@ impl MtkPackageFileWriter {
             .add_chunk(chunk_type, identifier, decompressed_data, options)
     }
 
+    /// Streams a chunk directly into the package. See [`MtkPackageWriter::write_chunk_with`].
+    pub fn write_chunk_with<F, E>(
+        &mut self,
+        chunk_type: [u8; 4],
+        identifier: impl Into<String>,
+        options: &ChunkWriteOptions,
+        f: F,
+    ) -> Result<(), E>
+    where
+        F: FnOnce(&mut dyn Write) -> Result<(), E>,
+        E: From<PackageError>,
+    {
+        self.inner_mut()?
+            .write_chunk_with(chunk_type, identifier, options, f)
+    }
+
     /// Appends string data as a chunk. See [`MtkPackageWriter::add_str_chunk`].
     pub fn add_str_chunk(
         &mut self,
@@ -384,6 +499,105 @@ fn replace_file(temp_path: &Path, final_path: &Path) -> PackageResult<()> {
         .into())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+struct CountingWriter<W> {
+    inner: W,
+    bytes_written: u64,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<W> CountingWriter<W> {
+    fn new(inner: W) -> Self {
+        Self {
+            inner,
+            bytes_written: 0,
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<W: Write> Write for CountingWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let n = self.inner.write(buf)?;
+        self.bytes_written += n as u64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+struct HashingLimitedWriter<'a, W> {
+    inner: W,
+    identifier: &'a str,
+    limit: u64,
+    bytes_written: u64,
+    hasher: crc32fast::Hasher,
+    overflowed: bool,
+}
+
+impl<'a, W: Write> HashingLimitedWriter<'a, W> {
+    fn new(inner: W, identifier: &'a str, limit: u64) -> Self {
+        Self {
+            inner,
+            identifier,
+            limit,
+            bytes_written: 0,
+            hasher: crc32fast::Hasher::new(),
+            overflowed: false,
+        }
+    }
+
+    fn check_limit(&self) -> PackageResult<()> {
+        if self.overflowed || self.bytes_written > self.limit {
+            return Err(PackageError::ChunkTooLarge {
+                identifier: self.identifier.to_string(),
+                size: self.bytes_written,
+                limit: self.limit,
+            });
+        }
+        Ok(())
+    }
+
+    fn finish(self) -> PackageResult<(u64, u64)> {
+        self.check_limit()?;
+        Ok((self.bytes_written, self.hasher.finalize() as u64))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn into_parts(self) -> PackageResult<(u64, u64, W)> {
+        self.check_limit()?;
+        Ok((
+            self.bytes_written,
+            self.hasher.finalize() as u64,
+            self.inner,
+        ))
+    }
+}
+
+impl<W: Write> Write for HashingLimitedWriter<'_, W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let next = self.bytes_written.saturating_add(buf.len() as u64);
+        if next > self.limit {
+            self.bytes_written = next;
+            self.overflowed = true;
+            return Err(std::io::Error::other(format!(
+                "chunk '{}' exceeds max decompressed size {}",
+                self.identifier, self.limit
+            )));
+        }
+        let n = self.inner.write(buf)?;
+        self.hasher.update(&buf[..n]);
+        self.bytes_written += n as u64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::Cursor;
@@ -433,5 +647,54 @@ mod tests {
         let dest = Path::new("/non/existent/path/dest.bin");
         let res = replace_file(temp, dest);
         assert!(res.is_err());
+    }
+
+    #[test]
+    fn test_write_chunk_with_raw_and_zstd_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let pkg_path = dir.path().join("stream_test.mtkcache");
+        let raw_payload = b"streaming raw payload 0123456789".repeat(64);
+        let zstd_payload = b"streaming zstd payload repeated text ".repeat(256);
+
+        let mut writer =
+            MtkPackageFileWriter::create(&pkg_path, PackageProfile::AssetCache, [0x55; 16])
+                .unwrap();
+
+        writer
+            .write_chunk_with::<_, PackageError>(
+                *b"ATLS",
+                "stream/raw",
+                &ChunkWriteOptions::raw(),
+                |sink| {
+                    sink.write_all(&raw_payload)?;
+                    Ok(())
+                },
+            )
+            .unwrap();
+
+        writer
+            .write_chunk_with::<_, PackageError>(
+                *b"MODL",
+                "stream/zstd",
+                &ChunkWriteOptions::zstd_fast(),
+                |sink| {
+                    sink.write_all(&zstd_payload)?;
+                    Ok(())
+                },
+            )
+            .unwrap();
+
+        let header = writer.finish().unwrap();
+        assert_eq!(header.chunk_count, 2);
+
+        let reader = crate::MtkPackageReader::open_file(&pkg_path).unwrap();
+        assert_eq!(
+            reader.read_chunk_decompressed("stream/raw").unwrap(),
+            raw_payload
+        );
+        assert_eq!(
+            reader.read_chunk_decompressed("stream/zstd").unwrap(),
+            zstd_payload
+        );
     }
 }

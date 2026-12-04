@@ -4,7 +4,7 @@
 //! address-map metadata (`has_orm`, `has_aux`, `pbr`). This is the orchestration seam used
 //! by `libmtk::prebake`; `mtk-texture` itself stays free of material semantics.
 
-use mtk_texture::BakedAtlas;
+use mtk_texture::{AtlasAddressMap, BakedAtlas, BakedAtlasChunk};
 
 use crate::pbr::labpbr::decode_labpbr13;
 use crate::pbr::preset::get_physical_preset;
@@ -25,7 +25,22 @@ pub struct PbrDecodeSummary {
 pub fn decode_baked_atlas(
     atlas: &mut BakedAtlas,
 ) -> Result<PbrDecodeSummary, crate::MaterialError> {
+    decode_baked_atlas_chunks(&mut atlas.chunks, &mut atlas.address_map)
+}
+
+/// Decode raw LabPBR companions on a slice of stitched chunks (e.g. a single streaming category)
+/// into `MtkPackedV1` buffers and synchronize their entries in `address_map`.
+pub fn decode_baked_atlas_chunks(
+    chunks: &mut [BakedAtlasChunk],
+    address_map: &mut AtlasAddressMap,
+) -> Result<PbrDecodeSummary, crate::MaterialError> {
     let mut summary = PbrDecodeSummary::default();
+    if chunks.is_empty() {
+        return Ok(summary);
+    }
+
+    let active_chunk_ids: std::collections::HashSet<u16> =
+        chunks.iter().map(|c| c.chunk_id).collect();
 
     // Collect physical material presets (water, glass, ice, etc.) grouped by chunk ID
     let mut presets_by_chunk: std::collections::HashMap<
@@ -33,7 +48,10 @@ pub fn decode_baked_atlas(
         Vec<([u32; 4], crate::pbr::preset::PhysicalMaterialPreset)>,
     > = std::collections::HashMap::new();
 
-    for (res, loc) in &atlas.address_map.sprites {
+    for (res, loc) in &address_map.sprites {
+        if !active_chunk_ids.contains(&loc.chunk_id) {
+            continue;
+        }
         if let Some(preset) = get_physical_preset(&res.path) {
             let rect =
                 if loc.is_animated && loc.strip_pixel_rect[2] > 0 && loc.strip_pixel_rect[3] > 0 {
@@ -47,7 +65,10 @@ pub fn decode_baked_atlas(
                 .push((rect, preset));
         }
     }
-    for (res, loc) in &atlas.address_map.anim_sprites {
+    for (res, loc) in &address_map.anim_sprites {
+        if !active_chunk_ids.contains(&loc.chunk_id) {
+            continue;
+        }
         if let Some(preset) = get_physical_preset(&res.path) {
             let rect = if loc.strip_pixel_rect[2] > 0 && loc.strip_pixel_rect[3] > 0 {
                 loc.strip_pixel_rect
@@ -63,47 +84,52 @@ pub fn decode_baked_atlas(
 
     // Inspect CTM rules: if a rule targets glass/water/ice, ensure its referenced sub-tiles
     // inherit the physical preset even if individual tile paths are numeric (e.g. "optifine/ctm/default/0").
-    for rule in &atlas.address_map.ctm_rules {
+    for rule in &address_map.ctm_rules {
         if let Some(preset) = crate::pbr::preset::rule_matches_preset(rule) {
             for tile_loc in rule.tiles.iter().flatten() {
-                if let Some(loc) = atlas.address_map.sprites.get(tile_loc) {
-                    let rect = if loc.is_animated
-                        && loc.strip_pixel_rect[2] > 0
-                        && loc.strip_pixel_rect[3] > 0
-                    {
-                        loc.strip_pixel_rect
-                    } else {
-                        loc.pixel_rect
-                    };
-                    presets_by_chunk
-                        .entry(loc.chunk_id)
-                        .or_default()
-                        .push((rect, preset));
+                if let Some(loc) = address_map.sprites.get(tile_loc) {
+                    if active_chunk_ids.contains(&loc.chunk_id) {
+                        let rect = if loc.is_animated
+                            && loc.strip_pixel_rect[2] > 0
+                            && loc.strip_pixel_rect[3] > 0
+                        {
+                            loc.strip_pixel_rect
+                        } else {
+                            loc.pixel_rect
+                        };
+                        presets_by_chunk
+                            .entry(loc.chunk_id)
+                            .or_default()
+                            .push((rect, preset));
+                    }
                 }
-                if let Some(loc) = atlas.address_map.anim_sprites.get(tile_loc) {
-                    let rect = if loc.strip_pixel_rect[2] > 0 && loc.strip_pixel_rect[3] > 0 {
-                        loc.strip_pixel_rect
-                    } else {
-                        loc.pixel_rect
-                    };
-                    presets_by_chunk
-                        .entry(loc.chunk_id)
-                        .or_default()
-                        .push((rect, preset));
+                if let Some(loc) = address_map.anim_sprites.get(tile_loc) {
+                    if active_chunk_ids.contains(&loc.chunk_id) {
+                        let rect = if loc.strip_pixel_rect[2] > 0 && loc.strip_pixel_rect[3] > 0 {
+                            loc.strip_pixel_rect
+                        } else {
+                            loc.pixel_rect
+                        };
+                        presets_by_chunk
+                            .entry(loc.chunk_id)
+                            .or_default()
+                            .push((rect, preset));
+                    }
                 }
             }
         }
     }
 
     // Index chunk metadata by chunk ID to avoid O(n^2) linear scans during iteration
-    let mut meta_by_id: std::collections::HashMap<u16, &mut mtk_texture::AtlasChunkMeta> = atlas
-        .address_map
-        .chunks
-        .iter_mut()
-        .map(|m| (m.chunk_id, m))
-        .collect();
+    let mut meta_by_id: std::collections::HashMap<u16, &mut mtk_texture::AtlasChunkMeta> =
+        address_map
+            .chunks
+            .iter_mut()
+            .filter(|m| active_chunk_ids.contains(&m.chunk_id))
+            .map(|m| (m.chunk_id, m))
+            .collect();
 
-    for chunk in &mut atlas.chunks {
+    for chunk in chunks {
         // Legacy decoder behavior: transparent albedo pixels use white RGB so
         // bilinear filtering at cutout edges does not produce dark fringes.
         clean_transparent_albedo(&mut chunk.albedo);

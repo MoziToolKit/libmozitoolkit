@@ -77,12 +77,11 @@ pub(crate) fn write_scene_package(
     // 2.1 Visual Entities (optional)
     // 3. Models (optional)
     if let Some(db) = req.models {
-        let db_bytes = db.to_binary()?;
-        writer.add_chunk(
+        writer.write_chunk_with(
             *b"MODL",
             "models/database",
-            &db_bytes,
             &ChunkWriteOptions::raw(),
+            |sink| db.write_binary_to(sink).map_err(MtkError::Model),
         )?;
     }
 

@@ -12,4 +12,4 @@ mod labpbr;
 pub(crate) mod preset;
 mod types;
 
-pub use bake::decode_baked_atlas;
+pub use bake::{decode_baked_atlas, decode_baked_atlas_chunks};

@@ -2,14 +2,19 @@ use super::database::BakedModelDatabase;
 use crate::ModelError;
 
 impl BakedModelDatabase {
-    /// Serializes and zstd-compresses the database using the compact Postcard format.
+    /// Serializes and zstd-compresses the database directly into `writer` using the compact
+    /// Postcard format without materializing full uncompressed/compressed byte vectors in memory.
     #[allow(unused_variables)]
-    pub fn to_binary(&self) -> Result<Vec<u8>, ModelError> {
+    pub fn write_binary_to<W: std::io::Write>(&self, writer: W) -> Result<(), ModelError> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let raw_bytes = postcard::to_allocvec(self)?;
-            zstd::encode_all(&raw_bytes[..], 3)
-                .map_err(|e| ModelError::Compression(format!("zstd compress error: {e}")))
+            let mut encoder = zstd::Encoder::new(writer, 3)
+                .map_err(|e| ModelError::Compression(format!("zstd init error: {e}")))?;
+            postcard::to_io(self, &mut encoder)?;
+            encoder
+                .finish()
+                .map_err(|e| ModelError::Compression(format!("zstd finish error: {e}")))?;
+            Ok(())
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -17,6 +22,14 @@ impl BakedModelDatabase {
                 "zstd compression is not supported on wasm32".to_string(),
             ))
         }
+    }
+
+    /// Serializes and zstd-compresses the database using the compact Postcard format.
+    #[allow(unused_variables)]
+    pub fn to_binary(&self) -> Result<Vec<u8>, ModelError> {
+        let mut out = Vec::new();
+        self.write_binary_to(&mut out)?;
+        Ok(out)
     }
 
     /// Deserializes a zstd-compressed Postcard payload into a `BakedModelDatabase`.

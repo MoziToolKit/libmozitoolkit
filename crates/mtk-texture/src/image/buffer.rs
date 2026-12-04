@@ -65,6 +65,20 @@ impl RgbaBuffer {
         Ok(cursor.into_inner())
     }
 
+    /// Encode buffer directly into any `std::io::Write` sink as PNG without allocating an
+    /// intermediate PNG byte vector.
+    pub fn write_png_to<W: std::io::Write>(&self, writer: W) -> Result<(), TextureError> {
+        let encoder = image::codecs::png::PngEncoder::new(writer);
+        image::ImageEncoder::write_image(
+            encoder,
+            &self.pixels,
+            self.width,
+            self.height,
+            image::ExtendedColorType::Rgba8,
+        )?;
+        Ok(())
+    }
+
     /// Encode buffer into PNG byte vector without cloning pixel buffer.
     pub fn to_png_bytes(&self) -> Result<Vec<u8>, TextureError> {
         Self::encode_png_bytes(self.width, self.height, &self.pixels)
