@@ -73,6 +73,7 @@ fn item_frame_with_player_head_emits_skull_geometry_through_voxel_pipeline() {
         padded_voxels: vec![0u16; PADDED_VOLUME],
         is_empty: false,
         biome_data: None,
+        biome_column_names: None,
         block_entities: Default::default(),
         static_entities: vec![StaticEntityData {
             entity_uuid: None,
@@ -122,6 +123,7 @@ fn item_frame_copper_golem_statue_preserves_block_state_pose() {
             padded_voxels: vec![0u16; PADDED_VOLUME],
             is_empty: false,
             biome_data: None,
+            biome_column_names: None,
             block_entities: Default::default(),
             static_entities: vec![StaticEntityData {
                 entity_uuid: None,
@@ -207,6 +209,7 @@ fn item_frame_filled_map_overrides_with_zero_overlap_dedicated_model() {
             padded_voxels: vec![0u16; PADDED_VOLUME],
             is_empty: false,
             biome_data: None,
+            biome_column_names: None,
             block_entities: Default::default(),
             static_entities: vec![StaticEntityData {
                 entity_uuid: None,

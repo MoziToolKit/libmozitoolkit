@@ -191,3 +191,182 @@ fn inner_seams_needs_the_block_behind_the_neighbour() {
         "with stone behind the neighbours the seam is interior, so it must not connect"
     );
 }
+
+#[test]
+fn higher_priority_pack_ctm_wins_even_with_different_file_path() {
+    use mtk_resource::{CtmResolvedFace, MemoryPack, ResourceLocation, ResourcePackStack};
+
+    let mut lower = MemoryPack::new("lower_pack");
+    lower.insert(
+        "assets/minecraft/optifine/ctm/a_lower/glass.properties",
+        b"matchBlocks=minecraft:glass\nmethod=fixed\ntiles=0\n".to_vec(),
+    );
+
+    let mut upper = MemoryPack::new("upper_pack");
+    upper.insert(
+        "assets/minecraft/optifine/ctm/z_upper/glass.properties",
+        b"matchBlocks=minecraft:glass\nmethod=fixed\ntiles=0\n".to_vec(),
+    );
+
+    let mut stack = ResourcePackStack::new();
+    stack.append_pack(Box::new(upper));
+    stack.append_pack(Box::new(lower));
+
+    let solver = stack.build_ctm_solver().expect("build solver");
+    let resolved = solver
+        .resolve_face(
+            "minecraft:glass",
+            Direction::North,
+            IVec3::ZERO,
+            Some(&ResourceLocation::new("minecraft", "block/glass")),
+            None,
+            |_| None::<&str>,
+        )
+        .expect("resolved");
+    match resolved {
+        CtmResolvedFace::Single(t) => assert_eq!(t.location.path, "optifine/ctm/z_upper/0"),
+        other => panic!("expected Single, got {other:?}"),
+    }
+}
+
+#[test]
+fn resource_condition_disables_base_ctm_when_higher_pack_overrides_texture() {
+    use mtk_resource::{MemoryPack, ResourcePackStack};
+
+    let mut base = MemoryPack::new("vanilla");
+    base.insert(
+        "version.json",
+        br#"{"id":"26.2","name":"26.2","pack_version":{"resource_major":88,"resource_minor":0}}"#
+            .to_vec(),
+    );
+    base.insert("assets/minecraft/textures/block/glass.png", b"v".to_vec());
+
+    let mut ctm_pack = MemoryPack::new("continuity_default");
+    ctm_pack.insert(
+        "assets/minecraft/optifine/ctm/glass/glass.properties",
+        b"matchBlocks=minecraft:glass\nmethod=fixed\ntiles=0\nresourceCondition=minecraft:textures/block/glass.png@default\n"
+            .to_vec(),
+    );
+
+    // 1. Without a higher pack overriding glass.png, rule is active.
+    let mut stack_active = ResourcePackStack::new();
+    stack_active.append_pack(Box::new(ctm_pack.clone()));
+    stack_active.append_pack(Box::new(base.clone()));
+    assert_eq!(stack_active.load_ctm_rules().unwrap().len(), 1);
+
+    // 2. With a higher pack overriding glass.png, resourceCondition fails and rule is dropped.
+    let mut custom_pack = MemoryPack::new("custom_textures");
+    custom_pack.insert("assets/minecraft/textures/block/glass.png", b"c".to_vec());
+    let mut stack_overridden = ResourcePackStack::new();
+    stack_overridden.append_pack(Box::new(custom_pack));
+    stack_overridden.append_pack(Box::new(ctm_pack));
+    stack_overridden.append_pack(Box::new(base));
+    assert_eq!(stack_overridden.load_ctm_rules().unwrap().len(), 0);
+}
+
+#[test]
+fn multipass_chaining_with_relative_match_tiles_matches_mizuno_pattern() {
+    use mtk_resource::{CtmResolvedFace, CtmSolver, ResourceLocation};
+
+    // Pass 0: `dirt_path_top` -> `optifine/ctm/dirt_path/0` (fixed)
+    let pass0 = CtmRule::parse_properties(
+        "optifine/ctm/dirt_path/dirt_path.properties",
+        "minecraft",
+        "matchTiles=dirt_path_top\nmethod=fixed\ntiles=0\n",
+    )
+    .unwrap();
+    // Pass 1: `./0.png` -> `optifine/ctm/dirt_path/50` (fixed)
+    let pass1 = CtmRule::parse_properties(
+        "optifine/ctm/dirt_path/dirt_path_a.properties",
+        "minecraft",
+        "matchTiles=./0.png\nmethod=fixed\ntiles=50\n",
+    )
+    .unwrap();
+
+    assert_eq!(
+        pass1.match_tiles,
+        vec![ResourceLocation::new(
+            "minecraft",
+            "optifine/ctm/dirt_path/0"
+        )]
+    );
+
+    let solver = CtmSolver::new(vec![pass0, pass1]);
+    let base_tile = ResourceLocation::new("minecraft", "block/dirt_path_top");
+    let resolved = solver
+        .resolve_face(
+            "minecraft:dirt_path",
+            Direction::Up,
+            IVec3::ZERO,
+            Some(&base_tile),
+            None,
+            |_| None::<&str>,
+        )
+        .expect("multipass resolved");
+    match resolved {
+        CtmResolvedFace::Single(t) => assert_eq!(t.location.path, "optifine/ctm/dirt_path/50"),
+        other => panic!("expected Single, got {other:?}"),
+    }
+}
+
+#[test]
+fn connect_tile_uses_neighbor_tile_lookup_across_different_blocks() {
+    use mtk_resource::{CtmResolvedFace, CtmSolver, ResourceLocation};
+
+    let rule = CtmRule::parse_properties(
+        "optifine/ctm/planks.properties",
+        "minecraft",
+        "matchTiles=oak_planks\nmethod=horizontal\nconnect=tile\ntiles=0-3\n",
+    )
+    .unwrap();
+    let solver = CtmSolver::new(vec![rule]);
+    let planks = ResourceLocation::new("minecraft", "block/oak_planks");
+    let pos = IVec3::ZERO;
+    // North face: West (-1, 0, 0) is right. Neighbor is a DIFFERENT block (`oak_slab`) sharing `block/oak_planks`!
+    let get_block = |p: IVec3| (p == IVec3::new(-1, 0, 0)).then_some("minecraft:oak_slab");
+    let get_tile = |p: IVec3, _d: Direction| (p == IVec3::new(-1, 0, 0)).then(|| planks.clone());
+
+    let resolved = solver
+        .resolve_face_with_tangents(
+            "minecraft:oak_planks",
+            Direction::North,
+            Direction::North.canonical_face_tangents(),
+            pos,
+            Some(&planks),
+            None,
+            get_block,
+            Some(&get_tile),
+        )
+        .expect("resolved");
+    match resolved {
+        // Right connected -> horizontal tile 0
+        CtmResolvedFace::Single(t) => assert_eq!(t.location.path, "optifine/ctm/0"),
+        other => panic!("expected Single, got {other:?}"),
+    }
+}
+
+#[test]
+fn glass_alias_legacy_heights_and_optifine_only() {
+    assert!(matches!(
+        rule("method=glass\nmatchTiles=glass\ntiles=0-46\n").method,
+        CtmMethod::Full
+    ));
+    assert!(parse("method=fixed\nmatchTiles=stone\ntiles=0\noptifineOnly=true\n").is_none());
+
+    let h_rule = rule("method=fixed\nmatchTiles=stone\ntiles=0\nminHeight=10\nmaxHeight=20\n");
+    let stone = mtk_resource::ResourceLocation::new("minecraft", "block/stone");
+    assert!(h_rule.matches_block(
+        "minecraft:stone",
+        Direction::North,
+        IVec3::new(0, 15, 0),
+        Some(&stone),
+        None
+    ));
+    assert!(!h_rule.matches_block(
+        "minecraft:stone",
+        Direction::North,
+        IVec3::new(0, 5, 0),
+        Some(&stone),
+        None
+    ));
+}

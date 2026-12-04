@@ -24,51 +24,155 @@ enum PendingSprite {
 }
 
 impl ResourcePackStack {
-    /// Scan all active resource packs and load all OptiFine / Continuity / Chisel CTM rules.
+    /// Scan all active resource packs in stack order and load all OptiFine / Continuity / Chisel
+    /// CTM rules, preserving per-pack priority, `pack.mcmeta` filters, and `resourceCondition`.
     pub fn load_ctm_rules(&self) -> Result<Vec<crate::ctm::CtmRule>, ResourceError> {
         let mut rules = Vec::new();
-        let mut chisel_entries = Vec::new();
+        let mut chisel_entries: Vec<(i32, crate::ctm::mcmeta::ChiselParsedEntry)> = Vec::new();
+        let mut seen_files: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut active_filters: Vec<&crate::identifier_pattern::ResourceFilterSection> = Vec::new();
 
-        for file in self.list_asset_files("assets/") {
-            if file.ends_with(".properties") {
-                if !file.contains("/optifine/ctm/") && !file.contains("/textures/") {
+        let pack_count = self.packs.len();
+        let base_pack_idx = self
+            .packs
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(idx, pack)| pack.vanilla_version().map(|_| idx))
+            .or_else(|| pack_count.checked_sub(1));
+
+        // Walk highest-priority pack first (index 0 -> pack_priority = pack_count - 1).
+        for (pack_idx, pack) in self.packs.iter().enumerate() {
+            let pack_priority = (pack_count - 1 - pack_idx) as i32;
+            let mut pack_files = pack.list_files("assets/");
+            pack_files.sort();
+
+            for file in pack_files {
+                // Skip if a higher-priority pack hid this path via `filter.block` or already
+                // provided the exact same file path.
+                if active_filters
+                    .iter()
+                    .any(|f| super::is_filtered_asset_path(f, &file))
+                {
                     continue;
                 }
 
-                if let Some(bytes) = self.open_asset_raw(&file)? {
-                    if let Ok(content) = std::str::from_utf8(&bytes) {
-                        let parts: Vec<&str> = file.split('/').collect();
-                        let namespace = if parts.len() > 1 {
-                            parts[1]
-                        } else {
-                            crate::identifier::DEFAULT_NAMESPACE
-                        };
-                        let rel_path = parts[2..].join("/");
-                        if let Some(rule) =
-                            crate::CtmRule::parse_properties(&rel_path, namespace, content)
-                        {
-                            rules.push(rule);
+                if file.ends_with(".properties") {
+                    if !file.contains("/optifine/ctm/")
+                        && !file.contains("/mcpatcher/ctm/")
+                        && !file.contains("/textures/")
+                    {
+                        continue;
+                    }
+                    if !seen_files.insert(file.clone()) {
+                        continue;
+                    }
+
+                    if let Some(bytes) = pack.open(&file)? {
+                        if let Ok(content) = std::str::from_utf8(&bytes) {
+                            let parts: Vec<&str> = file.split('/').collect();
+                            let namespace = if parts.len() > 1 {
+                                parts[1]
+                            } else {
+                                crate::identifier::DEFAULT_NAMESPACE
+                            };
+                            let rel_path = parts[2..].join("/");
+                            if let Some((mut rule, resource_condition)) =
+                                crate::ctm::parser::parse_ctm_properties_with_condition(
+                                    &rel_path, namespace, content,
+                                )
+                            {
+                                if let Some(ref cond) = resource_condition {
+                                    if !self.satisfies_resource_condition(cond, base_pack_idx) {
+                                        continue;
+                                    }
+                                }
+                                rule.pack_priority = pack_priority;
+                                rules.push(rule);
+                            }
                         }
                     }
-                }
-            } else if file.ends_with(".png.mcmeta") && file.contains("/textures/") {
-                if let Some(base_sprite) =
-                    ResourceLocation::from_asset_path(&file, "textures", "png.mcmeta")
-                {
-                    if let Some(bytes) = self.open_asset_raw(&file)? {
-                        if let Some(entry) =
-                            crate::ctm::mcmeta::parse_chisel_ctm_mcmeta(&base_sprite, &file, &bytes)
-                        {
-                            chisel_entries.push(entry);
+                } else if file.ends_with(".png.mcmeta") && file.contains("/textures/") {
+                    if !seen_files.insert(file.clone()) {
+                        continue;
+                    }
+                    if let Some(base_sprite) =
+                        ResourceLocation::from_asset_path(&file, "textures", "png.mcmeta")
+                    {
+                        if let Some(bytes) = pack.open(&file)? {
+                            if let Some(entry) = crate::ctm::mcmeta::parse_chisel_ctm_mcmeta(
+                                &base_sprite,
+                                &file,
+                                &bytes,
+                            ) {
+                                chisel_entries.push((pack_priority, entry));
+                            }
                         }
                     }
                 }
             }
+
+            if let Some(filter) = pack.filter() {
+                if filter.is_active() {
+                    active_filters.push(filter);
+                }
+            }
         }
 
-        rules.extend(crate::ctm::mcmeta::finalize_chisel_entries(chisel_entries));
-        rules.sort_by_key(|r| std::cmp::Reverse(r.priority));
+        // Preserve pack_priority on finalized Chisel rules by grouping by pack_priority or tagging.
+        if !chisel_entries.is_empty() {
+            let mut by_pack: BTreeMap<i32, Vec<crate::ctm::mcmeta::ChiselParsedEntry>> =
+                BTreeMap::new();
+            for (prio, entry) in chisel_entries {
+                by_pack.entry(prio).or_default().push(entry);
+            }
+            for (prio, entries) in by_pack {
+                for mut rule in crate::ctm::mcmeta::finalize_chisel_entries(entries) {
+                    rule.pack_priority = prio;
+                    rules.push(rule);
+                }
+            }
+        }
+
+        rules.sort_by(|a, b| a.cmp_precedence(b));
         Ok(rules)
+    }
+
+    /// Evaluates Continuity's `resourceCondition` (`<res>@<pack>|<res2>@<pack2>`).
+    ///
+    /// `@default` (or omitted) requires that the winning provider of `<res>` in this stack is the
+    /// base Vanilla pack (so overriding the vanilla texture in a higher pack disables the rule).
+    fn satisfies_resource_condition(&self, condition: &str, base_pack_idx: Option<usize>) -> bool {
+        for raw_entry in condition.trim().split('|') {
+            let entry = raw_entry.trim();
+            if entry.is_empty() {
+                continue;
+            }
+            let (res_str, pack_constraint) = match entry.split_once('@') {
+                Some((r, p)) => (r.trim(), Some(p.trim())),
+                None => (entry, None),
+            };
+            let Ok(loc) = ResourceLocation::parse(res_str) else {
+                continue;
+            };
+            let asset_path = format!("assets/{}/{}", loc.namespace, loc.path);
+            let Ok(Some((winner_idx, _))) = self.open_asset_with_pack_index(&asset_path) else {
+                continue;
+            };
+            match pack_constraint {
+                None | Some("default") => {
+                    if Some(winner_idx) != base_pack_idx {
+                        return false;
+                    }
+                }
+                Some(expected_pack) => {
+                    if self.packs.get(winner_idx).map(|p| p.name()) != Some(expected_pack) {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
     }
 
     /// Constructs an indexed `CtmSolver` containing all active CTM rules loaded from this stack.

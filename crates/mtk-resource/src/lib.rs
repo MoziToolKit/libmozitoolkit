@@ -19,7 +19,7 @@ mod texture_key;
 pub use atlas::{AtlasCategory, AtlasDefinition, AtlasSource, UnstitchRegion};
 pub use ctm::{
     extract_block_name, BlockMatch, ConnectLogic, CtmMethod, CtmResolvedFace, CtmRule, CtmSolver,
-    CtmSymmetry, CtmTileRef,
+    CtmSymmetry, CtmTileRef, NeighborTileLookup,
 };
 pub use error::ResourceError;
 pub use identifier::ResourceLocation;

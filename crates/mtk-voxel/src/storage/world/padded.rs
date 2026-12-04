@@ -168,6 +168,8 @@ impl VoxelStorage {
             const GRID: usize = 16 + 2 * 2;
             let mut grid: Vec<&str> = Vec::with_capacity(GRID * GRID);
             let mut scratch = crate::biome::BiomeTintScratch::new();
+            let mut biome_name_palette: Vec<String> = Vec::new();
+            let mut biome_name_indices = vec![0u16; columns.len()];
 
             let mut group_start = 0;
             while group_start < by_y.len() {
@@ -190,6 +192,17 @@ impl VoxelStorage {
 
                 for &index in &by_y[group_start..group_end] {
                     let (lx, lz, _) = columns[index];
+                    let center_biome = grid[(lz + 2) * GRID + (lx + 2)];
+                    let pal_idx = match biome_name_palette.iter().position(|b| b == center_biome) {
+                        Some(i) => i as u16,
+                        None => {
+                            let i = biome_name_palette.len() as u16;
+                            biome_name_palette.push(center_biome.to_string());
+                            i
+                        }
+                    };
+                    biome_name_indices[index] = pal_idx;
+
                     let mut sums = crate::biome::BiomeColumnSums::default();
                     for &(dx, dz, weight) in crate::biome::BIOME_KERNEL_R2 {
                         let gx = (lx as i32 + dx + 2) as usize;
@@ -209,6 +222,7 @@ impl VoxelStorage {
             }
 
             padded.biome_data = Some(biome_cols);
+            padded.biome_column_names = Some((biome_name_palette, biome_name_indices));
         }
 
         padded

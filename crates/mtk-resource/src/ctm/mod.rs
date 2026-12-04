@@ -1,13 +1,13 @@
 mod algorithms;
 pub(crate) mod mcmeta;
-mod parser;
+pub(crate) mod parser;
 mod solver;
 mod tables;
 mod types;
 
 use parser::parse_ctm_properties;
 
-pub use solver::CtmSolver;
+pub use solver::{CtmSolver, NeighborTileLookup};
 pub use types::{
     extract_block_name, BlockMatch, ConnectLogic, CtmMethod, CtmResolvedFace, CtmRule, CtmSymmetry,
     CtmTileRef,

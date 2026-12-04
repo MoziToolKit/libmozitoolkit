@@ -8,6 +8,14 @@ pub(crate) fn parse_ctm_properties(
     namespace: &str,
     content: &str,
 ) -> Option<CtmRule> {
+    parse_ctm_properties_with_condition(source_path, namespace, content).map(|(rule, _)| rule)
+}
+
+pub(crate) fn parse_ctm_properties_with_condition(
+    source_path: &str,
+    namespace: &str,
+    content: &str,
+) -> Option<(CtmRule, Option<String>)> {
     let mut props: HashMap<String, String> = HashMap::new();
 
     for line in content.lines() {
@@ -18,6 +26,14 @@ pub(crate) fn parse_ctm_properties(
         if let Some((k, v)) = trimmed.split_once('=') {
             props.insert(k.trim().to_lowercase(), v.trim().to_string());
         }
+    }
+
+    // Continuity `wrapWithOptifineOnlyCheck`: skip rules marked `optifineOnly=true`.
+    if props
+        .get("optifineonly")
+        .is_some_and(|v| v.eq_ignore_ascii_case("true"))
+    {
+        return None;
     }
 
     let parent_dir = if let Some(idx) = source_path.rfind('/') {
@@ -35,7 +51,7 @@ pub(crate) fn parse_ctm_properties(
         .unwrap_or(false);
 
     let method = match method_str {
-        "ctm" => CtmMethod::Full,
+        "ctm" | "glass" => CtmMethod::Full,
         "ctm_compact" => CtmMethod::Compact,
         "horizontal" | "bookshelf" => CtmMethod::Horizontal,
         "vertical" => CtmMethod::Vertical,
@@ -144,7 +160,19 @@ pub(crate) fn parse_ctm_properties(
                 continue;
             }
 
-            if token.contains(':') {
+            if let Some(rel) = token.strip_prefix("./") {
+                let clean_rel = rel.strip_suffix(".png").unwrap_or(rel);
+                tiles.push(Some(ResourceLocation::new(
+                    namespace,
+                    format!("{parent_dir}{clean_rel}"),
+                )));
+            } else if let Some(opt_rel) = token.strip_prefix("~/") {
+                let clean_rel = opt_rel.strip_suffix(".png").unwrap_or(opt_rel);
+                tiles.push(Some(ResourceLocation::new(
+                    namespace,
+                    format!("optifine/{clean_rel}"),
+                )));
+            } else if token.contains(':') {
                 if let Ok(loc) = ResourceLocation::parse_texture_path(token) {
                     tiles.push(Some(loc));
                 } else if let Ok(loc) = ResourceLocation::parse(token) {
@@ -190,7 +218,7 @@ pub(crate) fn parse_ctm_properties(
     let mut match_tiles = Vec::new();
     if let Some(mt) = props.get("matchtiles") {
         for token in mt.split_whitespace() {
-            if let Some(loc) = parse_ctm_tile_matcher(token, namespace) {
+            if let Some(loc) = parse_ctm_tile_matcher(token, namespace, parent_dir) {
                 match_tiles.push(loc);
             }
         }
@@ -218,7 +246,7 @@ pub(crate) fn parse_ctm_properties(
     let connect_logic = if let Some(ct) = props.get("connecttiles") {
         let list = ct
             .split_whitespace()
-            .filter_map(|s| parse_ctm_tile_matcher(s, namespace))
+            .filter_map(|s| parse_ctm_tile_matcher(s, namespace, parent_dir))
             .collect();
         ConnectLogic::Textures(list)
     } else if let Some(cb) = props.get("connectblocks") {
@@ -310,7 +338,7 @@ pub(crate) fn parse_ctm_properties(
         None => (None, false),
     };
 
-    let height_ranges = props.get("heights").map(|h| {
+    let height_ranges = if let Some(h) = props.get("heights") {
         let mut ranges = Vec::new();
         for token in h.split_whitespace() {
             if let Some((min_s, max_s)) = token.split_once('-') {
@@ -321,38 +349,87 @@ pub(crate) fn parse_ctm_properties(
                 ranges.push((val, val));
             }
         }
-        ranges
-    });
+        Some(ranges)
+    } else if props.contains_key("minheight") || props.contains_key("maxheight") {
+        // Continuity `parseLegacyHeights`: `minHeight` / `maxHeight` pair.
+        let min_h = props
+            .get("minheight")
+            .and_then(|s| s.parse::<i32>().ok())
+            .unwrap_or(i32::MIN);
+        let max_h = props
+            .get("maxheight")
+            .and_then(|s| s.parse::<i32>().ok())
+            .unwrap_or(i32::MAX);
+        Some(vec![(min_h, max_h)])
+    } else {
+        None
+    };
+
+    // Continuity `parsePrioritize`: defaults to `true` when `matchTiles` is specified.
+    let prioritized = props
+        .get("prioritize")
+        .map(|s| s.eq_ignore_ascii_case("true"))
+        .unwrap_or(!match_tiles.is_empty());
+
+    let resource_condition = props.get("resourcecondition").cloned();
 
     let tint_index = props.get("tintindex").and_then(|t| t.parse().ok());
     let tint_block = props.get("tintblock").cloned();
 
-    Some(CtmRule {
-        name: file_stem.to_string(),
-        source_path: source_path.to_string(),
-        priority,
-        method,
-        tiles,
-        tile_uv_rects: Vec::new(),
-        match_blocks,
-        match_tiles,
-        connect_logic,
-        faces,
-        inner_seams,
-        biomes,
-        biomes_negated,
-        height_ranges,
-        tint_index,
-        tint_block,
-    })
+    Some((
+        CtmRule {
+            name: file_stem.to_string(),
+            source_path: source_path.to_string(),
+            priority,
+            pack_priority: 0,
+            prioritized,
+            method,
+            tiles,
+            tile_uv_rects: Vec::new(),
+            match_blocks,
+            match_tiles,
+            connect_logic,
+            faces,
+            inner_seams,
+            biomes,
+            biomes_negated,
+            height_ranges,
+            tint_index,
+            tint_block,
+        },
+        resource_condition,
+    ))
 }
 
 /// Normalizes an OptiFine `matchTiles` / `connectTiles` token into a canonical atlas sprite
-/// `ResourceLocation` (stripping `.png` and any leading `textures/` prefix).
-fn parse_ctm_tile_matcher(token: &str, default_namespace: &str) -> Option<ResourceLocation> {
+/// `ResourceLocation` (resolving `./` relative to `parent_dir`, `~/` to `optifine/`, and
+/// stripping `.png` and any leading `textures/` prefix).
+fn parse_ctm_tile_matcher(
+    token: &str,
+    default_namespace: &str,
+    parent_dir: &str,
+) -> Option<ResourceLocation> {
     let clean = token.strip_suffix(".png").unwrap_or(token).trim();
     if clean.is_empty() {
         return None;
+    }
+    if let Some(rel) = clean.strip_prefix("./") {
+        if rel.is_empty() {
+            return None;
+        }
+        return Some(ResourceLocation::new(
+            default_namespace,
+            format!("{parent_dir}{rel}"),
+        ));
+    }
+    if let Some(opt_rel) = clean.strip_prefix("~/") {
+        if opt_rel.is_empty() {
+            return None;
+        }
+        return Some(ResourceLocation::new(
+            default_namespace,
+            format!("optifine/{opt_rel}"),
+        ));
     }
     let (ns, raw_path) = match clean.split_once(':') {
         Some((ns, p)) => (ns, p),

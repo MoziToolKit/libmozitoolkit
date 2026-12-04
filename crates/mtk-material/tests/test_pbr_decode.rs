@@ -338,6 +338,8 @@ fn decode_baked_atlas_matches_ctm_glass_tiles_and_rules() {
         name: "glass_ctm".to_string(),
         source_path: "optifine/ctm/default/glass.properties".to_string(),
         priority: 0,
+        pack_priority: 0,
+        prioritized: false,
         method: CtmMethod::Full,
         tiles: vec![Some(numeric_tile)],
         tile_uv_rects: Vec::new(),

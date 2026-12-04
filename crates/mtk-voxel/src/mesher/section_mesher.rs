@@ -210,6 +210,54 @@ impl SectionMesher {
                             None
                         }
                     };
+                    let get_padded_neighbor_tile =
+                        |target_pos: IVec3,
+                         face_dir: Direction|
+                         -> Option<mtk_resource::ResourceLocation> {
+                            let rel_x = target_pos.x - block_pos.x + px as i32;
+                            let rel_y = target_pos.y - block_pos.y + py as i32;
+                            let rel_z = target_pos.z - block_pos.z + pz as i32;
+                            if !(0..18).contains(&rel_x)
+                                || !(0..18).contains(&rel_y)
+                                || !(0..18).contains(&rel_z)
+                            {
+                                return None;
+                            }
+                            let n_pid = padded.padded_voxels
+                                [(rel_x as usize) * 324 + (rel_y as usize) * 18 + (rel_z as usize)]
+                                as usize;
+                            let n_entry = palette_entries.get(n_pid)?;
+                            let d_idx = face_dir.to_index();
+                            let tex_key: &str = match &*n_entry.meshing_data {
+                                PaletteMeshingData::Model {
+                                    culled_faces,
+                                    unculled_faces,
+                                    ..
+                                } => culled_faces[d_idx]
+                                    .first()
+                                    .or_else(|| {
+                                        unculled_faces.iter().find(|f| f.face.direction == face_dir)
+                                    })
+                                    .map(|f| f.face.texture.as_str())?,
+                                PaletteMeshingData::VariantModel { variants, .. } => {
+                                    let v = variants.first()?;
+                                    v.culled_faces[d_idx]
+                                        .first()
+                                        .or_else(|| {
+                                            v.unculled_faces
+                                                .iter()
+                                                .find(|f| f.face.direction == face_dir)
+                                        })
+                                        .map(|f| f.face.texture.as_str())?
+                                }
+                                PaletteMeshingData::UnitCube { faces, .. } => {
+                                    faces[d_idx].source_texture_key.as_str()
+                                }
+                                PaletteMeshingData::Empty => return None,
+                            };
+                            mtk_resource::ResourceLocation::parse(tex_key).ok()
+                        };
+                    let block_biome = padded.biome_name_at(lx, ly, lz);
 
                     if entity_data.is_some() || entry.has_model {
                         has_non_grid_geometry = true;
@@ -282,9 +330,11 @@ impl SectionMesher {
                                     mf,
                                     state_str,
                                     block_pos,
+                                    block_biome,
                                     config,
                                     entry.ctm_active,
                                     get_padded_neighbor_state,
+                                    Some(&get_padded_neighbor_tile),
                                 );
 
                                 let corner_offsets = quad_corner_offsets(&face.vertices);
@@ -583,9 +633,11 @@ impl SectionMesher {
                                 dir,
                                 state_str,
                                 block_pos,
+                                block_biome,
                                 config,
                                 entry.ctm_active,
                                 get_padded_neighbor_state,
+                                Some(&get_padded_neighbor_tile),
                             );
 
                             let dir_idx = dir.to_index();
@@ -816,6 +868,7 @@ mod tests {
             padded_voxels,
             is_empty: true,
             biome_data: None,
+            biome_column_names: None,
             block_entities,
             static_entities: Vec::new(),
         };

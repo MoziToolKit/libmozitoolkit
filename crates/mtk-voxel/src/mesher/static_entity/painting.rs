@@ -278,6 +278,7 @@ mod tests {
             padded_voxels: vec![0u16; PADDED_VOLUME],
             is_empty: false,
             biome_data: None,
+            biome_column_names: None,
             block_entities: Default::default(),
             static_entities: vec![StaticEntityData {
                 entity_uuid: None,

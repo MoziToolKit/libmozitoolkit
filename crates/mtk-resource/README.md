@@ -249,11 +249,11 @@ pub struct CtmSolver {
 | `CtmRule::applies_to_scene(&self, state_palette, needed_textures) -> bool` | 场景剪枝判定：检测规则是否被当前场景引用的方块状态或纹理命中。 |
 | `rule.to_json() -> Result<String, serde_json::Error>` | 将 CTM 规则序列化为紧凑 JSON 格式（供 `.mtkscene` 包嵌入）。 |
 | `CtmRule::from_json(json: &str) -> Result<Self, serde_json::Error>` | 从 JSON 反序列化 CTM 规则。 |
-| `CtmSolver::new(rules: Vec<CtmRule>) -> Self` | 构建带优先级倒序索引的高速 CTM 解算器。 |
+| `CtmSolver::new(rules: Vec<CtmRule>) -> Self` | 按 Continuity 优先级序（`prioritized` → `pack_priority` → `weight` → `source_path`）构建高速 CTM 解算器。 |
 | `solver.to_json() -> Result<String, serde_json::Error>` | 将解算器全量规则序列化为 JSON 字符串。 |
-| `CtmSolver::from_json(json: &str) -> Result<Self, serde_json::Error>` | 从 JSON 规则字符串现场重建倒序解算器。 |
-| `solver.resolve_face(state, face, pos, base_tile, biome, get_block) -> Option<ResourceLocation>` | 根据邻域方块状态与基础贴图解算目标面替换贴图（使用标准静态切线）。 |
-| `solver.resolve_face_with_tangents(state, face, tangents, pos, base_tile, biome, get_block) -> Option<ResourceLocation>` | 支持显式传入动态 2D 切线基底 `(up, left)` 的解算接口，自适应感知旋转方块与 UV 旋转。 |
+| `CtmSolver::from_json(json: &str) -> Result<Self, serde_json::Error>` | 从 JSON 规则字符串现场重建解算器。 |
+| `solver.resolve_face(state, face, pos, base_tile, biome, get_block) -> Option<CtmResolvedFace>` | 根据邻域方块状态与基础贴图解算目标面替换贴图（支持最多 4 轮 Multipass 链式解析，使用标准静态切线）。 |
+| `solver.resolve_face_with_tangents(state, face, tangents, pos, base_tile, biome, get_block, get_neighbor_tile) -> Option<CtmResolvedFace>` | 支持显式动态 2D 切线基底 `(up, left)`、Multipass 链式解析及 `connect=tile`/`connectTiles` 邻域贴图查询的规范解算入口。 |
 
 ### 3.3 资源包嗅探与原版权威校验 (`probe.rs`)
 | 方法签名 | 描述 |

@@ -142,11 +142,13 @@ impl BlockMatch {
 }
 
 /// A resolved CTM texture tile together with its normalized `[u0, v0, u1, v1]` sub-rectangle
-/// in top-left image space (`[0.0, 0.0, 1.0, 1.0]` for a full texture).
+/// in top-left image space (`[0.0, 0.0, 1.0, 1.0]` for a full texture) and optional tint override.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CtmTileRef {
     pub location: ResourceLocation,
     pub uv_rect: [f32; 4],
+    pub tint_index: Option<i32>,
+    pub tint_block: Option<String>,
 }
 
 /// Resolved CTM face output from [`crate::ctm::CtmSolver`].
@@ -165,7 +167,14 @@ pub enum CtmResolvedFace {
 pub struct CtmRule {
     pub name: String,
     pub source_path: String,
+    /// Explicit OptiFine `weight` (default `0`).
     pub priority: i32,
+    /// Resource pack stack priority (higher = higher priority pack, matching Continuity).
+    #[serde(default)]
+    pub pack_priority: i32,
+    /// Continuity `prioritize`: defaults to `true` when `match_tiles` is non-empty.
+    #[serde(default)]
+    pub prioritized: bool,
     pub method: CtmMethod,
     /// Ordered list of referenced sprite tiles. None represents `<skip>` or `<default>`.
     pub tiles: Vec<Option<ResourceLocation>>,
@@ -192,7 +201,7 @@ pub struct CtmRule {
 }
 
 impl CtmRule {
-    /// Returns the tile location and normalized UV sub-rectangle for `idx`.
+    /// Returns the tile location, normalized UV sub-rectangle, and optional tint override for `idx`.
     #[inline]
     pub(crate) fn tile_ref(&self, idx: usize) -> Option<CtmTileRef> {
         let location = self.tiles.get(idx)?.clone()?;
@@ -201,7 +210,25 @@ impl CtmRule {
             .get(idx)
             .copied()
             .unwrap_or([0.0, 0.0, 1.0, 1.0]);
-        Some(CtmTileRef { location, uv_rect })
+        Some(CtmTileRef {
+            location,
+            uv_rect,
+            tint_index: self.tint_index,
+            tint_block: self.tint_block.clone(),
+        })
+    }
+
+    /// Continuity-aligned rule precedence comparator (higher precedence sorts earlier).
+    ///
+    /// Order: `prioritized` (desc) -> `pack_priority` (desc) -> `priority` / `weight` (desc) ->
+    /// `source_path` (asc).
+    pub(crate) fn cmp_precedence(&self, other: &Self) -> std::cmp::Ordering {
+        other
+            .prioritized
+            .cmp(&self.prioritized)
+            .then_with(|| other.pack_priority.cmp(&self.pack_priority))
+            .then_with(|| other.priority.cmp(&self.priority))
+            .then_with(|| self.source_path.cmp(&other.source_path))
     }
     /// Checks whether this rule could potentially match any of the given block states or base texture identifiers.
     pub fn applies_to_scene(

@@ -58,10 +58,12 @@ fn build_ctm_tile_shading<'a>(
             Vec2::new(u_min + su * u_span, v_min + (1.0 - sv) * v_span)
         });
         let ctm_key = tile.location.as_string();
+        let effective_tint_index = tile.tint_index.map(|i| i as i16).unwrap_or(tint_index);
+        let effective_tint_block = tile.tint_block.as_deref().unwrap_or(state_str);
         let (td, tc) = compute_face_tint(
             &ctm_key,
-            state_str,
-            tint_index,
+            effective_tint_block,
+            effective_tint_index,
             config.biome_resolver.as_deref(),
             config.colormaps.as_deref(),
         );
@@ -84,10 +86,12 @@ fn build_ctm_tile_shading<'a>(
         })
     } else {
         let ctm_key = tile.location.as_string();
+        let effective_tint_index = tile.tint_index.map(|i| i as i16).unwrap_or(tint_index);
+        let effective_tint_block = tile.tint_block.as_deref().unwrap_or(state_str);
         let (td, tc) = compute_face_tint(
             &ctm_key,
-            state_str,
-            tint_index,
+            effective_tint_block,
+            effective_tint_index,
             config.biome_resolver.as_deref(),
             config.colormaps.as_deref(),
         );
@@ -173,13 +177,16 @@ fn resolve_ctm_face_output<'a>(
 }
 
 /// Dynamically resolves CTM overrides for a BakedModel face, falling back to pre-resolved shading.
+#[allow(clippy::too_many_arguments)]
 pub fn resolve_model_face_shading<'a, 'b, F>(
     mf: &'a PreResolvedModelFace,
     state_str: &str,
     block_pos: IVec3,
+    biome: Option<&str>,
     config: &MesherConfig,
     ctm_active: bool,
     get_neighbor_state: F,
+    get_neighbor_tile: Option<mtk_resource::NeighborTileLookup<'_>>,
 ) -> ResolvedFaceOutput<'a>
 where
     F: Fn(IVec3) -> Option<&'b str>,
@@ -202,8 +209,9 @@ where
             tangents,
             block_pos,
             base_loc.as_ref(),
-            None,
+            biome,
             get_neighbor_state,
+            get_neighbor_tile,
         ) {
             if let Some(output) = resolve_ctm_face_output(
                 &resolved,
@@ -232,14 +240,17 @@ where
 }
 
 /// Dynamically resolves CTM overrides for a unit cube face, falling back to pre-resolved shading.
+#[allow(clippy::too_many_arguments)]
 pub fn resolve_unit_cube_face_shading<'a, 'b, F>(
     pre_face: &'a PreResolvedFace,
     dir: Direction,
     state_str: &str,
     block_pos: IVec3,
+    biome: Option<&str>,
     config: &MesherConfig,
     ctm_active: bool,
     get_neighbor_state: F,
+    get_neighbor_tile: Option<mtk_resource::NeighborTileLookup<'_>>,
 ) -> ResolvedFaceOutput<'a>
 where
     F: Fn(IVec3) -> Option<&'b str>,
@@ -251,13 +262,15 @@ where
         path.push_str("block/");
         path.push_str(clean_block);
         let base_loc = mtk_resource::ResourceLocation::new("minecraft", path);
-        if let Some(resolved) = solver.resolve_face(
+        if let Some(resolved) = solver.resolve_face_with_tangents(
             state_str,
             dir,
+            dir.canonical_face_tangents(),
             block_pos,
             Some(&base_loc),
-            None,
+            biome,
             get_neighbor_state,
+            get_neighbor_tile,
         ) {
             if let Some(output) = resolve_ctm_face_output(
                 &resolved,

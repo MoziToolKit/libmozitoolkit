@@ -423,6 +423,7 @@ impl SectionStorage {
             padded_voxels: padded,
             is_empty: self.is_empty(),
             biome_data: None,
+            biome_column_names: None,
             block_entities: self.block_entities.clone(),
             static_entities: self.static_entities.clone(),
         }
@@ -445,6 +446,10 @@ pub struct PaddedVoxelArray {
     /// Precomputed smoothed biome columns (lx * 16 + lz in 0..256), if available.
     #[cfg_attr(feature = "serde", serde(default))]
     pub biome_data: Option<Vec<crate::biome::SmoothedBiomeColumn>>,
+    /// Compact `(palette, indices)` of center biome names per column (`lx * 16 + lz` in `0..256`)
+    /// for CTM `biomes=` rule matching.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub biome_column_names: Option<(Vec<String>, Vec<u16>)>,
     /// RFC v3.2: Sparse block entities from the core 16x16x16 section.
     #[cfg_attr(feature = "serde", serde(default))]
     pub block_entities: HashMap<u16, mtk_model::BlockEntityData>,
@@ -466,6 +471,8 @@ struct PaddedVoxelArrayDef {
     #[serde(default)]
     biome_data: Option<Vec<crate::biome::SmoothedBiomeColumn>>,
     #[serde(default)]
+    biome_column_names: Option<(Vec<String>, Vec<u16>)>,
+    #[serde(default)]
     block_entities: HashMap<u16, mtk_model::BlockEntityData>,
     #[serde(default)]
     static_entities: Vec<mtk_model::StaticEntityData>,
@@ -482,6 +489,7 @@ impl TryFrom<PaddedVoxelArrayDef> for PaddedVoxelArray {
             padded_voxels: def.padded_voxels,
             is_empty: def.is_empty,
             biome_data: def.biome_data,
+            biome_column_names: def.biome_column_names,
             block_entities: def.block_entities,
             static_entities: def.static_entities,
         };
@@ -491,6 +499,20 @@ impl TryFrom<PaddedVoxelArrayDef> for PaddedVoxelArray {
 }
 
 impl PaddedVoxelArray {
+    /// Returns the center biome identifier at local block `(lx, ly, lz)` (`0..16`), supporting
+    /// both 2D (256-entry) and 3D (1024-entry, 4x4x4 quart) biome arrays.
+    #[inline]
+    pub fn biome_name_at(&self, lx: usize, ly: usize, lz: usize) -> Option<&str> {
+        let (palette, indices) = self.biome_column_names.as_ref()?;
+        let flat_idx = if indices.len() == 1024 {
+            (ly >> 2) * 256 + lx * 16 + lz
+        } else {
+            lx * 16 + lz
+        };
+        let &idx = indices.get(flat_idx)?;
+        palette.get(idx as usize).map(String::as_str)
+    }
+
     /// Validates internal integrity of padded array palette and voxel indices.
     pub fn validate(&self) -> Result<(), VoxelError> {
         if self.palette.is_empty() {

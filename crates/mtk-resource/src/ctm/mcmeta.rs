@@ -94,6 +94,8 @@ fn make_rule(
         name,
         source_path: source_path.to_string(),
         priority: CHISEL_CTM_DEFAULT_PRIORITY,
+        pack_priority: 0,
+        prioritized: true,
         method,
         tiles,
         tile_uv_rects,

@@ -4,14 +4,24 @@ use crate::ctm::algorithms::{
     solve_overlay_with_tangents, solve_random, solve_repeat_with_tangents, solve_top_with_tangents,
     solve_vertical_horizontal_with_tangents, solve_vertical_with_tangents,
 };
-use crate::ctm::types::{extract_block_name, ConnectLogic, CtmMethod, CtmResolvedFace, CtmRule};
+use crate::ctm::types::{
+    extract_block_name, ConnectLogic, CtmMethod, CtmResolvedFace, CtmRule, CtmTileRef,
+};
 use crate::identifier::{ResourceLocation, DEFAULT_NAMESPACE};
 use glam::IVec3;
 use mtk_core::Direction;
 use std::collections::HashMap;
 
+/// Maximum number of chained CTM passes per face (mirrors Continuity `CtmBlockStateModel.PASSES`).
+const MAX_CTM_PASSES: usize = 4;
+
+/// Optional callback returning the base atlas sprite of a neighboring block on `face`, used for
+/// `connect=tile` (`ConnectLogic::SameTile`) and `connectTiles=` (`ConnectLogic::Textures`).
+pub type NeighborTileLookup<'a> = &'a dyn Fn(IVec3, Direction) -> Option<ResourceLocation>;
+
 impl CtmRule {
-    /// Solves the final CTM face output (single tile or 4-quadrant compact split) with explicit 2D face tangents `(up, left)`.
+    /// Solves the final CTM face output (single tile or 4-quadrant compact split) with explicit
+    /// 2D face tangents `(up, left)`.
     pub fn solve_face_with_tangents<F, S>(
         &self,
         state: &str,
@@ -19,6 +29,24 @@ impl CtmRule {
         tangents: (Direction, Direction),
         world_pos: IVec3,
         get_block: &F,
+    ) -> Option<CtmResolvedFace>
+    where
+        F: Fn(IVec3) -> Option<S>,
+        S: AsRef<str>,
+    {
+        self.solve_face_inner(state, face, tangents, world_pos, None, get_block, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn solve_face_inner<F, S>(
+        &self,
+        state: &str,
+        face: Direction,
+        tangents: (Direction, Direction),
+        world_pos: IVec3,
+        base_tile: Option<&ResourceLocation>,
+        get_block: &F,
+        get_neighbor_tile: Option<NeighborTileLookup<'_>>,
     ) -> Option<CtmResolvedFace>
     where
         F: Fn(IVec3) -> Option<S>,
@@ -44,8 +72,19 @@ impl CtmRule {
                         };
                         names.contains(&canonical)
                     }
-                    ConnectLogic::SameTile | ConnectLogic::Textures(_) => {
-                        extract_block_name(state) == extract_block_name(n_str)
+                    ConnectLogic::SameTile => {
+                        if let (Some(tile_fn), Some(bt)) = (get_neighbor_tile, base_tile) {
+                            tile_fn(n_pos, face).as_ref() == Some(bt)
+                        } else {
+                            extract_block_name(state) == extract_block_name(n_str)
+                        }
+                    }
+                    ConnectLogic::Textures(allowed) => {
+                        if let Some(tile_fn) = get_neighbor_tile {
+                            tile_fn(n_pos, face).is_some_and(|nt| allowed.contains(&nt))
+                        } else {
+                            extract_block_name(state) == extract_block_name(n_str)
+                        }
                     }
                 }
             } else {
@@ -156,9 +195,10 @@ pub struct CtmSolver {
 }
 
 impl CtmSolver {
-    /// Creates a new `CtmSolver` from an array of loaded `CtmRule`s, sorting by priority.
+    /// Creates a new `CtmSolver` from an array of loaded `CtmRule`s, sorting by Continuity
+    /// precedence (`prioritized` -> `pack_priority` -> `weight` -> `source_path`).
     pub fn new(mut rules: Vec<CtmRule>) -> Self {
-        rules.sort_by_key(|r| std::cmp::Reverse(r.priority));
+        rules.sort_by(|a, b| a.cmp_precedence(b));
 
         let mut rules_by_block: HashMap<String, Vec<usize>> = HashMap::new();
         let mut rules_by_tile: HashMap<ResourceLocation, Vec<usize>> = HashMap::new();
@@ -184,11 +224,6 @@ impl CtmSolver {
 
     /// Whether any rule can match `state`, by block name or by the base tile the mesher derives
     /// from it.
-    ///
-    /// Exact by construction: [`Self::resolve_face`] only looks up these two keys, so `false`
-    /// means it would return `None` and the caller's pre-resolved fallback would be used
-    /// unchanged. The voxel mesher resolves this once per blockstate instead of paying a
-    /// `ResourceLocation` + `String` allocation on every one of millions of faces.
     pub fn applies_to_state(&self, state: &str) -> bool {
         if self.rules.is_empty() {
             return false;
@@ -205,14 +240,12 @@ impl CtmSolver {
             }
         }
 
-        // Mirror the base tile the mesher builds in `resolve_unit_cube_face_shading`.
         let clean_block = block_name.strip_prefix("minecraft:").unwrap_or(block_name);
         let base_tile = ResourceLocation::new("minecraft", format!("block/{clean_block}"));
         self.rules_by_tile.contains_key(&base_tile)
     }
 
-    /// Resolves the final CTM face output for a block face given its state, orientation, position, and neighbor query closure.
-    /// Uses canonical face tangents.
+    /// Resolves the final CTM face output for a block face using canonical face tangents.
     pub fn resolve_face<F, S>(
         &self,
         state: &str,
@@ -234,10 +267,14 @@ impl CtmSolver {
             base_tile,
             biome,
             get_block,
+            None,
         )
     }
 
-    /// Resolves the final CTM face output for a block face with explicit 2D face tangents `(up, left)`.
+    /// Resolves the final CTM face output for a block face with explicit 2D face tangents
+    /// `(up, left)`, Continuity multipass chaining (up to 4 passes), and optional neighbor tile
+    /// lookup for `connect=tile` / `connectTiles`.
+    #[allow(clippy::too_many_arguments)]
     pub fn resolve_face_with_tangents<F, S>(
         &self,
         state: &str,
@@ -247,6 +284,7 @@ impl CtmSolver {
         base_tile: Option<&ResourceLocation>,
         biome: Option<&str>,
         get_block: F,
+        get_neighbor_tile: Option<NeighborTileLookup<'_>>,
     ) -> Option<CtmResolvedFace>
     where
         F: Fn(IVec3) -> Option<S>,
@@ -263,37 +301,115 @@ impl CtmSolver {
             format!("{}:{}", DEFAULT_NAMESPACE, block_name)
         };
 
-        // 1. Try match by block
-        if let Some(rule_indices) = self.rules_by_block.get(&canonical_name) {
-            for &idx in rule_indices {
+        let block_candidates: &[usize] = self
+            .rules_by_block
+            .get(&canonical_name)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let tile_candidates: &[usize] = base_tile
+            .and_then(|t| self.rules_by_tile.get(t))
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+
+        // Pass 0: walk merged (block_candidates, tile_candidates) in ascending rule index order
+        // so Continuity's `(prioritized, pack_priority, weight, source_path)` order is strictly
+        // respected regardless of whether a rule matched by block or by tile.
+        let mut applied_rules = [usize::MAX; MAX_CTM_PASSES];
+        let mut applied_count = 0usize;
+        let mut current: Option<CtmResolvedFace> = None;
+
+        let mut bi = 0usize;
+        let mut ti = 0usize;
+        while bi < block_candidates.len() || ti < tile_candidates.len() {
+            let idx = match (block_candidates.get(bi), tile_candidates.get(ti)) {
+                (Some(&b), Some(&t)) if b < t => {
+                    bi += 1;
+                    b
+                }
+                (Some(&b), Some(&t)) if t < b => {
+                    ti += 1;
+                    t
+                }
+                (Some(&b), Some(_)) => {
+                    bi += 1;
+                    ti += 1;
+                    b
+                }
+                (Some(&b), None) => {
+                    bi += 1;
+                    b
+                }
+                (None, Some(&t)) => {
+                    ti += 1;
+                    t
+                }
+                (None, None) => break,
+            };
+
+            let rule = &self.rules[idx];
+            if rule.matches_block(state, face, world_pos, base_tile, biome) {
+                if let Some(resolved) = rule.solve_face_inner(
+                    state,
+                    face,
+                    tangents,
+                    world_pos,
+                    base_tile,
+                    &get_block,
+                    get_neighbor_tile,
+                ) {
+                    applied_rules[applied_count] = idx;
+                    applied_count += 1;
+                    current = Some(resolved);
+                    break;
+                }
+            }
+        }
+
+        let mut resolved = current?;
+
+        // Passes 1..MAX_CTM_PASSES: Continuity multipass chaining. Only `Single` outputs feed
+        // subsequent passes (`ctm_compact` quadrants are not valid for multipass), and only
+        // `matchTiles` rules targeting the newly produced sprite participate.
+        for _pass in 1..MAX_CTM_PASSES {
+            let prev_tile: CtmTileRef = match &resolved {
+                CtmResolvedFace::Single(t) => t.clone(),
+                CtmResolvedFace::Quadrants(_) => break,
+            };
+            let Some(next_candidates) = self.rules_by_tile.get(&prev_tile.location) else {
+                break;
+            };
+            let mut advanced = false;
+            for &idx in next_candidates {
+                if applied_rules[..applied_count].contains(&idx) {
+                    continue;
+                }
                 let rule = &self.rules[idx];
-                if rule.matches_block(state, face, world_pos, base_tile, biome) {
-                    if let Some(resolved) =
-                        rule.solve_face_with_tangents(state, face, tangents, world_pos, &get_block)
-                    {
-                        return Some(resolved);
-                    }
+                if !rule.matches_block(state, face, world_pos, Some(&prev_tile.location), biome) {
+                    continue;
                 }
+                if let Some(mut next_resolved) = rule.solve_face_inner(
+                    state,
+                    face,
+                    tangents,
+                    world_pos,
+                    Some(&prev_tile.location),
+                    &get_block,
+                    get_neighbor_tile,
+                ) {
+                    inherit_tint_override(&mut next_resolved, &prev_tile);
+                    applied_rules[applied_count] = idx;
+                    applied_count += 1;
+                    resolved = next_resolved;
+                    advanced = true;
+                    break;
+                }
+            }
+            if !advanced {
+                break;
             }
         }
 
-        // 2. Try match by base tile
-        if let Some(tile_loc) = base_tile {
-            if let Some(rule_indices) = self.rules_by_tile.get(tile_loc) {
-                for &idx in rule_indices {
-                    let rule = &self.rules[idx];
-                    if rule.matches_block(state, face, world_pos, base_tile, biome) {
-                        if let Some(resolved) = rule
-                            .solve_face_with_tangents(state, face, tangents, world_pos, &get_block)
-                        {
-                            return Some(resolved);
-                        }
-                    }
-                }
-            }
-        }
-
-        None
+        Some(resolved)
     }
 
     /// Serializes internal rules list to a JSON string.
@@ -305,6 +421,25 @@ impl CtmSolver {
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
         let rules: Vec<CtmRule> = serde_json::from_str(json)?;
         Ok(Self::new(rules))
+    }
+}
+
+fn inherit_tint_override(resolved: &mut CtmResolvedFace, prev: &CtmTileRef) {
+    let apply = |tile: &mut CtmTileRef| {
+        if tile.tint_index.is_none() {
+            tile.tint_index = prev.tint_index;
+        }
+        if tile.tint_block.is_none() {
+            tile.tint_block = prev.tint_block.clone();
+        }
+    };
+    match resolved {
+        CtmResolvedFace::Single(tile) => apply(tile),
+        CtmResolvedFace::Quadrants(quads) => {
+            for tile in quads {
+                apply(tile);
+            }
+        }
     }
 }
 
@@ -324,7 +459,6 @@ mod tests {
         let solver = solver("matchBlocks=minecraft:bookshelf\nmethod=horizontal\ntiles=0-3\n");
         assert!(solver.applies_to_state("minecraft:bookshelf"));
         assert!(solver.applies_to_state("minecraft:bookshelf[waterlogged=false]"));
-        // Un-namespaced states canonicalize exactly like `resolve_face` does.
         assert!(solver.applies_to_state("bookshelf"));
         assert!(!solver.applies_to_state("minecraft:stone"));
         assert!(!solver.applies_to_state("minecraft:oak_bookshelf"));
@@ -335,8 +469,6 @@ mod tests {
         let solver = solver("matchTiles=glass\nmethod=ctm\ntiles=0-46\n");
         assert!(solver.applies_to_state("minecraft:glass"));
         assert!(!solver.applies_to_state("minecraft:black_stained_glass"));
-        // The mesher derives `block/<clean block id>`, not the real texture of every model, so a
-        // rule keyed on a model's own texture must not be reported as matching here...
         assert!(!solver.applies_to_state("minecraft:oak_door"));
     }
 

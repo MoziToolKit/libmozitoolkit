@@ -246,3 +246,48 @@ fn test_ctm_compact_emits_quadrant_subquads_only_on_connected_faces() {
         "Expected 2 single-quad end caps + 8*4 quadrant-split side faces = 34 quads"
     );
 }
+
+#[test]
+fn test_ctm_biome_filter_and_tint_block_override_in_mesher() {
+    let mut world = VoxelStorage::new();
+    world.set_bounds(0, 0, 0, 16, 16, 16);
+    world.set_block(2, 2, 2, "minecraft:stone", Some("minecraft:desert"));
+    world.set_block(6, 2, 2, "minecraft:stone", Some("minecraft:plains"));
+
+    let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let culler = FaceCuller::default();
+    let rule = CtmRule::parse_properties(
+        "optifine/ctm/desert_stone.properties",
+        "minecraft",
+        "matchBlocks=minecraft:stone\nmethod=fixed\ntiles=0\nbiomes=minecraft:desert\ntintBlock=minecraft:grass_block\ntintIndex=0\n",
+    )
+    .unwrap();
+
+    let config = MesherConfig {
+        ctm_solver: Some(Arc::new(CtmSolver::new(vec![rule]))),
+        enable_greedy_meshing: false,
+        ..Default::default()
+    };
+
+    let mesh = SectionMesher::mesh_section(&padded, &culler, |_| ModelSource::None, &config);
+    // Stone in desert gets CTM tile `minecraft:optifine/ctm/0`; stone in plains keeps vanilla `stone`.
+    let keys = common::face_texture_keys(&mesh);
+    let has_ctm_mat = keys.iter().any(|m| m.contains("optifine/ctm/0"));
+    let has_base_mat = keys.iter().any(|m| !m.contains("optifine/ctm/0"));
+    assert!(
+        has_ctm_mat && has_base_mat,
+        "expected biome-filtered CTM to apply only in desert; keys={:?}",
+        keys
+    );
+    // CTM rule set `tintBlock=minecraft:grass_block` + `tintIndex=0`, so desert stone faces get
+    // tinted vertex colors (non-grayscale grass color) while plains stone stays untinted.
+    let has_tinted_color = mesh.colors.as_ref().is_some_and(|cols| {
+        cols.iter()
+            .any(|c| (c[0] - c[1]).abs() > 0.01 || (c[1] - c[2]).abs() > 0.01)
+    });
+    assert!(
+        has_tinted_color,
+        "expected tintBlock/tintIndex override to apply biome tint color on CTM faces; colors={:?}",
+        mesh.colors.as_ref().map(|c| &c[..c.len().min(8)])
+    );
+}
