@@ -916,3 +916,194 @@ fn standard_overlay_respects_solid_and_full_cube_checks() {
     assert_eq!(res_open.len(), 1);
     assert!(res_open[0].location.path.ends_with("/9"));
 }
+
+#[test]
+fn chisel_ctm_connect_inside_ignore_states_connect_to_and_plane_types() {
+    use mtk_resource::{CtmResolvedFace, MemoryPack, ResourceLocation, ResourcePackStack};
+
+    let mut pack = MemoryPack::new("chisel_parity");
+    // 1. Default Chisel `ctm` (`connect_inside` omitted -> false -> `inner_seams = true`; `ignore_states` -> false -> SameState)
+    pack.insert(
+        "assets/yuushya/textures/block/framed.png.mcmeta",
+        br#"{"ctm":{"ctm_version":1,"type":"CTM","textures":["yuushya:block/framed_ctm"]}}"#
+            .to_vec(),
+    );
+    // 2. Explicit `connect_inside: true` + `ignore_states: true`
+    pack.insert(
+        "assets/yuushya/textures/block/framed_inside.png.mcmeta",
+        br#"{"ctm":{"ctm_version":1,"type":"CTM","textures":["yuushya:block/framed_ctm"],"extra":{"connect_inside":true,"ignore_states":true}}}"#
+            .to_vec(),
+    );
+    // 3. `connect_to` predicate + `ctm_horizontal`
+    pack.insert(
+        "assets/yuushya/textures/block/horiz.png.mcmeta",
+        br#"{"ctm":{"ctm_version":1,"type":"ctm_horizontal","extra":{"connect_to":[{"block":"minecraft:stone"}]}}}"#
+            .to_vec(),
+    );
+
+    let mut stack = ResourcePackStack::new();
+    stack.append_pack(Box::new(pack));
+    let solver = stack.build_ctm_solver().expect("build chisel solver");
+
+    let framed = ResourceLocation::new("yuushya", "block/framed");
+    let framed_in = ResourceLocation::new("yuushya", "block/framed_inside");
+    let horiz = ResourceLocation::new("yuushya", "block/horiz");
+
+    // T-pillar overhang scenario on North face (-Z):
+    // Center at (0,0,0), neighbor above at (0,1,0), overhang in front of above at (0,1,-1).
+    let pillar_with_overhang = |p: IVec3| {
+        matches!((p.x, p.y, p.z), (0, 1, 0) | (0, 1, -1)).then_some("yuushya:framed[axis=y]")
+    };
+    // Default Chisel (`connect_inside=false` -> `inner_seams=true`): must NOT connect upward -> Single(isolated base)
+    match solver
+        .resolve_face(
+            "yuushya:framed[axis=y]",
+            Direction::North,
+            IVec3::ZERO,
+            Some(&framed),
+            None,
+            pillar_with_overhang,
+        )
+        .unwrap()
+    {
+        CtmResolvedFace::Single(t) => {
+            assert_eq!(t.location, framed, "overhang must break connection")
+        }
+        other => panic!("expected Single(isolated), got {other:?}"),
+    }
+    // With `connect_inside=true`: connects upward even with overhang -> Quadrants
+    assert!(matches!(
+        solver
+            .resolve_face(
+                "yuushya:framed[axis=y]",
+                Direction::North,
+                IVec3::ZERO,
+                Some(&framed_in),
+                None,
+                pillar_with_overhang,
+            )
+            .unwrap(),
+        CtmResolvedFace::Quadrants(_)
+    ));
+
+    // Default `ignore_states=false` (SameState): different blockstate does NOT connect
+    let diff_state = |p: IVec3| (p == IVec3::new(0, 1, 0)).then_some("yuushya:framed[axis=x]");
+    assert!(matches!(
+        solver
+            .resolve_face(
+                "yuushya:framed[axis=y]",
+                Direction::North,
+                IVec3::ZERO,
+                Some(&framed),
+                None,
+                diff_state,
+            )
+            .unwrap(),
+        CtmResolvedFace::Single(_)
+    ));
+    // With `ignore_states=true` (SameBlock): connects across different blockstates
+    assert!(matches!(
+        solver
+            .resolve_face(
+                "yuushya:framed[axis=y]",
+                Direction::North,
+                IVec3::ZERO,
+                Some(&framed_in),
+                None,
+                diff_state,
+            )
+            .unwrap(),
+        CtmResolvedFace::Quadrants(_)
+    ));
+
+    // `ctm_horizontal` + `connect_to: [minecraft:stone]`: right neighbor (-1,0,0) on North face -> tile 0 = BL [0,0.5,0.5,1]
+    let stone_right = |p: IVec3| (p == IVec3::new(-1, 0, 0)).then_some("minecraft:stone");
+    match solver
+        .resolve_face(
+            "yuushya:horiz",
+            Direction::North,
+            IVec3::ZERO,
+            Some(&horiz),
+            None,
+            stone_right,
+        )
+        .unwrap()
+    {
+        CtmResolvedFace::Single(t) => assert_eq!(t.uv_rect, [0.0, 0.5, 0.5, 1.0]),
+        other => panic!("expected Single(BL), got {other:?}"),
+    }
+}
+
+#[test]
+fn fusion_model_and_mcmeta_connections_predicate_tree() {
+    use mtk_resource::{CtmResolvedFace, MemoryPack, ResourceLocation, ResourcePackStack};
+
+    let mut pack = MemoryPack::new("fusion_preds");
+    // Model specifies `and(is_same_block, is_face_visible)` for `oak_planks_framed`
+    pack.insert(
+        "assets/minecraft/models/block/oak_planks.json",
+        br#"{
+            "loader": "fusion:model",
+            "type": "connecting",
+            "connections": {
+                "type": "and",
+                "predicates": [
+                    {"type": "is_same_block"},
+                    {"type": "is_face_visible"}
+                ]
+            },
+            "parent": "minecraft:block/cube_all",
+            "textures": {"all": "minecraft:block/oak_planks_framed"}
+        }"#
+        .to_vec(),
+    );
+    pack.insert(
+        "assets/minecraft/textures/block/oak_planks_framed.png",
+        fake_png_header(128, 128),
+    );
+    pack.insert(
+        "assets/minecraft/textures/block/oak_planks_framed.png.mcmeta",
+        br#"{"fusion":{"type":"connecting","layout":"full"}}"#.to_vec(),
+    );
+
+    let mut stack = ResourcePackStack::new();
+    stack.append_pack(Box::new(pack));
+    let solver = stack.build_ctm_solver().expect("build fusion pred solver");
+    let oak = ResourceLocation::new("minecraft", "block/oak_planks_framed");
+
+    // Overhang at (0,1,-1) occludes North face of (0,1,0) -> `is_face_visible` returns false -> isolated (0,0)
+    let occluded = |p: IVec3| {
+        matches!((p.x, p.y, p.z), (0, 1, 0) | (0, 1, -1)).then_some("minecraft:oak_planks")
+    };
+    match solver
+        .resolve_face(
+            "minecraft:oak_planks",
+            Direction::North,
+            IVec3::ZERO,
+            Some(&oak),
+            None,
+            occluded,
+        )
+        .unwrap()
+    {
+        CtmResolvedFace::Single(t) => assert_eq!(t.uv_rect, [0.0, 0.0, 0.125, 0.125]),
+        other => panic!("expected isolated (0,0), got {other:?}"),
+    }
+
+    // Without overhang, (0,1,0) is visible -> connects upward (OptiFine 36 -> Fusion (0,3) = [0, 0.375, 0.125, 0.5])
+    let open = |p: IVec3| (p == IVec3::new(0, 1, 0)).then_some("minecraft:oak_planks");
+    match solver
+        .resolve_face(
+            "minecraft:oak_planks",
+            Direction::North,
+            IVec3::ZERO,
+            Some(&oak),
+            None,
+            open,
+        )
+        .unwrap()
+    {
+        CtmResolvedFace::Single(t) => assert_eq!(t.uv_rect, [0.0, 0.375, 0.125, 0.5]),
+        other => panic!("expected up-only (0,3), got {other:?}"),
+    }
+}

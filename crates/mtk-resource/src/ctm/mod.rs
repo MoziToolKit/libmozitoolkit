@@ -1,6 +1,7 @@
 mod algorithms;
 pub(crate) mod mcmeta;
 pub(crate) mod parser;
+pub(crate) mod predicates;
 mod solver;
 mod tables;
 mod types;
@@ -9,8 +10,9 @@ use parser::parse_ctm_properties;
 
 pub use solver::{CtmSolver, NeighborSolidLookup, NeighborTileLookup};
 pub use types::{
-    extract_block_name, extract_state_axis, BlockMatch, ConnectLogic, CtmMethod,
-    CtmOrientationMode, CtmOverlayLayer, CtmResolvedFace, CtmRule, CtmSymmetry, CtmTileRef,
+    extract_block_name, extract_state_axis, BlockMatch, ConnectLogic, CtmConnectPredicate,
+    CtmMethod, CtmOrientationMode, CtmOverlayLayer, CtmResolvedFace, CtmRule, CtmSymmetry,
+    CtmTileRef,
 };
 
 impl CtmRule {

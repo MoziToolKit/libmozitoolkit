@@ -1,3 +1,4 @@
+use crate::ctm::predicates::{parse_chisel_connect_to, parse_fusion_connection_predicate};
 use crate::ctm::types::{
     ConnectLogic, CtmMethod, CtmOrientationMode, CtmOverlayLayer, CtmRule, CtmSymmetry,
 };
@@ -21,6 +22,7 @@ struct FusionCtmMeta {
     #[serde(rename = "type")]
     fusion_type: Option<String>,
     layout: Option<String>,
+    connections: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -38,6 +40,9 @@ struct ChiselCtmExtra {
     width: Option<u32>,
     height: Option<u32>,
     size: Option<u32>,
+    connect_inside: Option<bool>,
+    ignore_states: Option<bool>,
+    connect_to: Option<serde_json::Value>,
 }
 
 pub(crate) enum ChiselParsedEntry {
@@ -93,6 +98,8 @@ fn make_rule(
     method: CtmMethod,
     tiles: Vec<Option<ResourceLocation>>,
     tile_uv_rects: Vec<[f32; 4]>,
+    connect_logic: ConnectLogic,
+    inner_seams: bool,
 ) -> CtmRule {
     let name = base_sprite
         .path
@@ -118,13 +125,13 @@ fn make_rule(
         tile_uv_rects,
         match_blocks: Vec::new(),
         match_tiles: vec![base_sprite.clone()],
-        connect_logic: ConnectLogic::SameBlock,
+        connect_logic,
         connect_blocks: Vec::new(),
         connect_tiles: Vec::new(),
         orientation_mode,
         overlay_layer: CtmOverlayLayer::Cutout,
         faces: DirMask::ALL,
-        inner_seams: false,
+        inner_seams,
         biomes: None,
         biomes_negated: false,
         height_ranges: None,
@@ -134,6 +141,12 @@ fn make_rule(
 }
 
 /// Parses a Chisel / CTM Mod `.png.mcmeta` payload if it contains a `"ctm"` block.
+///
+/// Matches official `Chisel-Team/ConnectedTexturesMod` defaults (`TextureCTM.java`,
+/// `ConnectionCheck.java`, `TexturePlane.java`):
+/// - `extra.connect_inside` defaults to `false` (`inner_seams = true`);
+/// - `extra.ignore_states` defaults to `false` (`ConnectLogic::SameState`);
+/// - `extra.connect_to` overrides connection matching with explicit block/state predicates.
 pub(crate) fn parse_chisel_ctm_mcmeta(
     base_sprite: &ResourceLocation,
     source_path: &str,
@@ -150,6 +163,31 @@ pub(crate) fn parse_chisel_ctm_mcmeta(
             target,
         });
     }
+
+    // Chisel `ConnectionCheck.java:70`: `connect_inside` defaults to false -> `inner_seams = true`.
+    let inner_seams = !ctm
+        .extra
+        .as_ref()
+        .and_then(|e| e.connect_inside)
+        .unwrap_or(false);
+    // Chisel `TextureCTM.java:76-77`: `connect_to` overrides, else `ignore_states` (default false).
+    let connect_logic = if let Some(pred) = ctm
+        .extra
+        .as_ref()
+        .and_then(|e| e.connect_to.as_ref())
+        .and_then(parse_chisel_connect_to)
+    {
+        ConnectLogic::Predicate(pred)
+    } else if ctm
+        .extra
+        .as_ref()
+        .and_then(|e| e.ignore_states)
+        .unwrap_or(false)
+    {
+        ConnectLogic::SameBlock
+    } else {
+        ConnectLogic::SameState
+    };
 
     let ctm_type = ctm.ctm_type.as_deref()?.trim().to_ascii_lowercase();
     match ctm_type.as_str() {
@@ -184,15 +222,45 @@ pub(crate) fn parse_chisel_ctm_mcmeta(
                     },
                     tiles,
                     tile_uv_rects,
+                    connect_logic,
+                    inner_seams,
                 ),
             })
         }
-        "pillar" => {
+        "ctmh" | "ctm_horizontal" => {
             let sheet = ctm
                 .textures
                 .first()
-                .and_then(|t| parse_chisel_texture_ref(t, &base_sprite.namespace))?;
-            // Chisel pillar 2x2 sheet: TL=isolated(3), TR=top(2), BL=middle(1), BR=bottom(0)
+                .and_then(|t| parse_chisel_texture_ref(t, &base_sprite.namespace))
+                .unwrap_or_else(|| base_sprite.clone());
+            // Chisel `TexturePlane.java:43-47`: 2x2 sheet -> 0(right)=BL, 1(both)=TR, 2(left)=BR, 3(none)=TL
+            let tiles = vec![Some(sheet); 4];
+            let tile_uv_rects = vec![
+                [0.0, 0.5, 0.5, 1.0], // 0: right only (BL)
+                [0.5, 0.0, 1.0, 0.5], // 1: both (TR)
+                [0.5, 0.5, 1.0, 1.0], // 2: left only (BR)
+                [0.0, 0.0, 0.5, 0.5], // 3: isolated (TL)
+            ];
+            Some(ChiselParsedEntry::Rule {
+                base_sprite: base_sprite.clone(),
+                rule: make_rule(
+                    base_sprite,
+                    source_path,
+                    CtmMethod::Horizontal,
+                    tiles,
+                    tile_uv_rects,
+                    connect_logic,
+                    inner_seams,
+                ),
+            })
+        }
+        "pillar" | "ctm_vertical" => {
+            let sheet = ctm
+                .textures
+                .first()
+                .and_then(|t| parse_chisel_texture_ref(t, &base_sprite.namespace))
+                .unwrap_or_else(|| base_sprite.clone());
+            // Chisel `TexturePlane.java:39-42`: 2x2 sheet -> 0(up)=BR, 1(both)=BL, 2(down)=TR, 3(none)=TL
             let tiles = vec![Some(sheet); 4];
             let tile_uv_rects = vec![
                 [0.5, 0.5, 1.0, 1.0], // 0: bottom (up && !down)
@@ -208,6 +276,8 @@ pub(crate) fn parse_chisel_ctm_mcmeta(
                     CtmMethod::Vertical,
                     tiles,
                     tile_uv_rects,
+                    connect_logic,
+                    inner_seams,
                 ),
             })
         }
@@ -241,6 +311,8 @@ pub(crate) fn parse_chisel_ctm_mcmeta(
                     },
                     tiles,
                     tile_uv_rects,
+                    connect_logic,
+                    false,
                 ),
             })
         }
@@ -268,7 +340,15 @@ pub(crate) fn parse_chisel_ctm_mcmeta(
             };
             Some(ChiselParsedEntry::Rule {
                 base_sprite: base_sprite.clone(),
-                rule: make_rule(base_sprite, source_path, method, tiles, tile_uv_rects),
+                rule: make_rule(
+                    base_sprite,
+                    source_path,
+                    method,
+                    tiles,
+                    tile_uv_rects,
+                    connect_logic,
+                    false,
+                ),
             })
         }
         _ => None,
@@ -326,6 +406,8 @@ pub(crate) fn finalize_chisel_entries(entries: Vec<ChiselParsedEntry>) -> Vec<Ct
                 CtmMethod::Fixed,
                 vec![Some(cursor)],
                 Vec::new(),
+                ConnectLogic::SameBlock,
+                false,
             ));
         }
     }
@@ -491,6 +573,14 @@ pub(crate) fn parse_fusion_ctm_mcmeta(
         .trim()
         .to_ascii_lowercase();
 
+    let connect_logic = fusion
+        .connections
+        .as_ref()
+        .and_then(parse_fusion_connection_predicate)
+        .map(ConnectLogic::Predicate)
+        // Fusion `ConnectingTextureType.java:55`: `FALLBACK_PREDICATE = isSameState()`.
+        .unwrap_or(ConnectLogic::SameState);
+
     match layout.as_str() {
         "pieced" => {
             let tiles = vec![Some(base_sprite.clone()); 5];
@@ -503,6 +593,8 @@ pub(crate) fn parse_fusion_ctm_mcmeta(
                 },
                 tiles,
                 rects,
+                connect_logic,
+                false,
             ))
         }
         "compact" => {
@@ -517,6 +609,8 @@ pub(crate) fn parse_fusion_ctm_mcmeta(
                 CtmMethod::Full,
                 tiles,
                 rects,
+                connect_logic,
+                false,
             ))
         }
         "horizontal" => {
@@ -529,6 +623,8 @@ pub(crate) fn parse_fusion_ctm_mcmeta(
                 CtmMethod::Horizontal,
                 tiles,
                 rects,
+                connect_logic,
+                false,
             ))
         }
         "vertical" => {
@@ -541,6 +637,8 @@ pub(crate) fn parse_fusion_ctm_mcmeta(
                 CtmMethod::Vertical,
                 tiles,
                 rects,
+                connect_logic,
+                false,
             ))
         }
         "simple" => {
@@ -555,6 +653,8 @@ pub(crate) fn parse_fusion_ctm_mcmeta(
                 CtmMethod::Full,
                 tiles,
                 rects,
+                connect_logic,
+                false,
             ))
         }
         "full" => {
@@ -576,6 +676,8 @@ pub(crate) fn parse_fusion_ctm_mcmeta(
                 CtmMethod::Full,
                 tiles,
                 rects,
+                connect_logic,
+                false,
             ))
         }
         _ => None,

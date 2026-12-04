@@ -115,6 +115,11 @@ where
                         .and_then(|tile_fn| tile_fn(n_pos, face))
                         .is_some_and(|nt| allowed.contains(&nt))
             }
+            ConnectLogic::Predicate(pred) => {
+                let front_opt = get_block(n_pos + face_off);
+                n_block != self_block
+                    && !pred.evaluate(state, n_state, front_opt.as_ref().map(|s| s.as_ref()))
+            }
         }
     };
 

@@ -46,6 +46,8 @@ impl ResourcePackStack {
             let pack_priority = (pack_count - 1 - pack_idx) as i32;
             let mut pack_files = pack.list_files("assets/");
             pack_files.sort();
+            let mut fusion_rule_indices: Vec<usize> = Vec::new();
+            let mut candidate_model_files: Vec<String> = Vec::new();
 
             for file in pack_files {
                 // Skip if a higher-priority pack hid this path via `filter.block` or already
@@ -120,8 +122,40 @@ impl ResourcePackStack {
                                     )
                                 {
                                     fusion_rule.pack_priority = pack_priority;
+                                    fusion_rule_indices.push(rules.len());
                                     rules.push(fusion_rule);
                                 }
+                            }
+                        }
+                    }
+                } else if file.ends_with(".json") && file.contains("/models/block/") {
+                    candidate_model_files.push(file);
+                }
+            }
+
+            // Fusion models (`"loader": "fusion:model"`) can specify `"connections"` per texture
+            // separately from the `.png.mcmeta` layout. Bind them only when this pack has Fusion rules.
+            if !fusion_rule_indices.is_empty() && !candidate_model_files.is_empty() {
+                let mut model_preds: HashMap<ResourceLocation, crate::ctm::CtmConnectPredicate> =
+                    HashMap::new();
+                for model_file in candidate_model_files {
+                    if let Some(bytes) = pack.open(&model_file)? {
+                        for (tex_loc, pred) in
+                            crate::ctm::predicates::extract_fusion_model_connections(&bytes)
+                        {
+                            model_preds.entry(tex_loc).or_insert(pred);
+                        }
+                    }
+                }
+                if !model_preds.is_empty() {
+                    for idx in fusion_rule_indices {
+                        let rule = &mut rules[idx];
+                        // Fusion `ConnectingTextureType.java:168`: model predicate takes precedence
+                        // over `.mcmeta` fallback when present.
+                        if let Some(base_tile) = rule.match_tiles.first() {
+                            if let Some(pred) = model_preds.get(base_tile) {
+                                rule.connect_logic =
+                                    crate::ctm::ConnectLogic::Predicate(pred.clone());
                             }
                         }
                     }

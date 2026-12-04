@@ -97,6 +97,10 @@ impl CtmRule {
                             extract_block_name(state) == extract_block_name(n_str)
                         }
                     }
+                    ConnectLogic::Predicate(pred) => {
+                        let front_opt = get_block(n_pos + face_offset);
+                        pred.evaluate(state, n_str, front_opt.as_ref().map(|s| s.as_ref()))
+                    }
                 }
             } else {
                 false
