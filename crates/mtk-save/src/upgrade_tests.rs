@@ -50,6 +50,25 @@ fn test_upgrade_block_states_and_chained_renames() {
         upgrade_block_state("minecraft:chain", &mut props, 2724),
         "minecraft:iron_chain"
     );
+    // Target-version-bounded upgrade: a 1.21.1 base pack (`world_version = 3955`) keeps
+    // `minecraft:chain` instead of upgrading to 1.21.9+ `minecraft:iron_chain` (4541),
+    // while still upgrading pre-1.20.3 `minecraft:grass` -> `minecraft:short_grass` (3692).
+    assert_eq!(
+        upgrade_block_state_to_target("minecraft:chain", &mut props, 3955, 3955),
+        "minecraft:chain"
+    );
+    assert_eq!(
+        upgrade_block_state_to_target("minecraft:chain", &mut props, 2724, 3955),
+        "minecraft:chain"
+    );
+    assert_eq!(
+        upgrade_block_state_to_target("minecraft:grass", &mut props, 2724, 3955),
+        "minecraft:short_grass"
+    );
+    assert_eq!(
+        upgrade_block_state_to_target("minecraft:chain", &mut props, 3955, 4903),
+        "minecraft:iron_chain"
+    );
     assert_eq!(
         upgrade_block_state("minecraft:sign", &mut props, 1631),
         "minecraft:oak_sign"

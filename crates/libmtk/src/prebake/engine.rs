@@ -515,6 +515,7 @@ fn precompile_all_assets_inner(
     let mut manifest = crate::PackageManifest::new_cache(fingerprint.clone(), stack.len());
     manifest.atlas_chunks = chunk_count;
     manifest.baked_models = baked_count;
+    manifest.base_world_version = stack.base_vanilla_version().and_then(|v| v.world_version);
 
     profiler.measure("finalize", "bake", |_| -> Result<_, MtkError> {
         writer.add_json_chunk(

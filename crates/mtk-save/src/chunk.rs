@@ -11,6 +11,14 @@ pub(crate) use mtk_voxel::SectionBiomes;
 ///
 /// Example: `minecraft:oak_stairs[facing=north,half=bottom,waterlogged=false]`
 pub(crate) fn format_canonical_blockstate(block_comp: &NbtCompound, data_version: i32) -> String {
+    format_canonical_blockstate_to_target(block_comp, data_version, i32::MAX)
+}
+
+pub(crate) fn format_canonical_blockstate_to_target(
+    block_comp: &NbtCompound,
+    data_version: i32,
+    target_data_version: i32,
+) -> String {
     let name = block_comp
         .string("Name")
         .map(|s| s.to_string_lossy())
@@ -28,8 +36,12 @@ pub(crate) fn format_canonical_blockstate(block_comp: &NbtCompound, data_version
         }
     }
 
-    let upgraded_name =
-        crate::upgrade::upgrade_block_state(name.as_ref(), &mut prop_list, data_version);
+    let upgraded_name = crate::upgrade::upgrade_block_state_to_target(
+        name.as_ref(),
+        &mut prop_list,
+        data_version,
+        target_data_version,
+    );
     if upgraded_name == "minecraft:air" {
         return "minecraft:air".to_string();
     }
@@ -58,6 +70,7 @@ impl ChunkParser {
         chunk_coord: IVec3,
         section_comp: &NbtCompound,
         data_version: i32,
+        target_data_version: i32,
     ) -> Result<Option<SectionStorage>, SaveError> {
         let sec_y = Self::read_section_y(section_comp).ok_or_else(|| {
             SaveError::InvalidChunkData("Section missing 'Y' coordinate".to_string())
@@ -88,7 +101,8 @@ impl ChunkParser {
         let mut palette: Vec<String> = Vec::with_capacity(palette_compounds.len());
         let mut all_air = true;
         for b in palette_compounds {
-            let state = format_canonical_blockstate(&b, data_version);
+            let state =
+                format_canonical_blockstate_to_target(&b, data_version, target_data_version);
             if state != "minecraft:air" {
                 all_air = false;
             }
@@ -322,10 +336,21 @@ impl ChunkParser {
 
     /// Parses decompressed chunk bytes, querying sections within `min_section_y..=max_section_y`,
     /// returning populated sections.
+    #[cfg(test)]
     pub(crate) fn parse_chunk(
         decompressed_bytes: &[u8],
         min_section_y: i32,
         max_section_y: i32,
+    ) -> Result<Vec<SectionStorage>, SaveError> {
+        Self::parse_chunk_to_target(decompressed_bytes, min_section_y, max_section_y, i32::MAX)
+    }
+
+    /// Parses decompressed chunk bytes upgrading blockstates only up to `target_data_version`.
+    pub(crate) fn parse_chunk_to_target(
+        decompressed_bytes: &[u8],
+        min_section_y: i32,
+        max_section_y: i32,
+        target_data_version: i32,
     ) -> Result<Vec<SectionStorage>, SaveError> {
         let nbt = crate::nbt::read(&mut Cursor::new(decompressed_bytes))?;
         let base = match nbt {
@@ -399,9 +424,12 @@ impl ChunkParser {
                             .as_deref()
                             .and_then(|b| Self::parse_legacy_section_biomes(b, sec_y))
                     });
-                    if let Some(mut section) =
-                        Self::parse_section(chunk_coord, &sec_comp, data_version)?
-                    {
+                    if let Some(mut section) = Self::parse_section(
+                        chunk_coord,
+                        &sec_comp,
+                        data_version,
+                        target_data_version,
+                    )? {
                         section.biomes = biome_data;
                         sections.push(section);
                     }

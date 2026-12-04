@@ -178,6 +178,7 @@ fn progress_callback_runs_on_the_calling_thread() {
         IVec3::new(-64, -64, -64),
         IVec3::new(511, 319, 511),
         &mut storage,
+        None,
         Some(progress),
     )
     .expect("save import must succeed");

@@ -233,19 +233,23 @@ impl SaveLoader {
         storage: &mut VoxelStorage,
     ) -> Result<usize, SaveError> {
         Self::load_box_into_storage_with_progress(
-            save_dir, dimension, min_block, max_block, storage, None,
+            save_dir, dimension, min_block, max_block, storage, None, None,
         )
     }
 
-    /// Loads only the required chunk sections within `[min_block, max_block]` into a target `VoxelStorage` with progress reporting.
+    /// Loads only the required chunk sections within `[min_block, max_block]` into a target
+    /// `VoxelStorage` with optional `target_data_version` (from the active base pack's
+    /// `version.json` `world_version`) and progress reporting.
     pub fn load_box_into_storage_with_progress(
         save_dir: &Path,
         dimension: &str,
         min_block: IVec3,
         max_block: IVec3,
         storage: &mut VoxelStorage,
+        target_data_version: Option<i32>,
         progress: Option<ProgressCallback>,
     ) -> Result<usize, SaveError> {
+        let target_dv = target_data_version.unwrap_or(i32::MAX);
         let region_dir = Self::resolve_dimension_region_dir(save_dir, dimension)
             .ok_or_else(|| SaveError::RegionDirNotFound(save_dir.to_path_buf()))?;
 
@@ -274,7 +278,7 @@ impl SaveLoader {
             mtk_core::threading::install(|| {
                 plans
                     .par_iter()
-                    .map(|plan| decode_region_file(plan, &sel))
+                    .map(|plan| decode_region_file(plan, &sel, target_dv))
                     .collect()
             })
         };
@@ -282,7 +286,7 @@ impl SaveLoader {
         #[cfg(not(feature = "parallel"))]
         let decoded: Result<Vec<Vec<(IVec3, SectionStorage)>>, SaveError> = plans
             .iter()
-            .map(|plan| decode_region_file(plan, &sel))
+            .map(|plan| decode_region_file(plan, &sel, target_dv))
             .collect();
 
         let loaded_sections =
@@ -352,6 +356,7 @@ impl SaveLoader {
                     sel.region_chunk_range_x(region.rx),
                     sel.region_chunk_range_z(region.rz),
                     &sel,
+                    i32::MAX,
                 )
             };
 
@@ -426,12 +431,19 @@ struct RegionPlan {
 fn decode_region_file(
     plan: &RegionPlan,
     sel: &BoxSelectionBounds,
+    target_data_version: i32,
 ) -> Result<Vec<(IVec3, SectionStorage)>, SaveError> {
     let mut region_file = match RegionFile::open(&plan.path) {
         Ok(region_file) => region_file,
         Err(_) => return Ok(Vec::new()),
     };
-    decode_region_reader(&mut region_file, plan.xs.clone(), plan.zs.clone(), sel)
+    decode_region_reader(
+        &mut region_file,
+        plan.xs.clone(),
+        plan.zs.clone(),
+        sel,
+        target_data_version,
+    )
 }
 
 fn decode_region_reader<'a, R: Read + Seek>(
@@ -439,6 +451,7 @@ fn decode_region_reader<'a, R: Read + Seek>(
     xs: RangeInclusive<i32>,
     zs: RangeInclusive<i32>,
     sel: &BoxSelectionBounds,
+    target_data_version: i32,
 ) -> Result<Vec<(IVec3, SectionStorage)>, SaveError> {
     let mut out: Vec<(IVec3, SectionStorage)> = Vec::new();
     for cx in xs {
@@ -452,7 +465,12 @@ fn decode_region_reader<'a, R: Read + Seek>(
                 None => continue,
             };
 
-            let sections = ChunkParser::parse_chunk(&decompressed, sel.min_sec_y, sel.max_sec_y)?;
+            let sections = ChunkParser::parse_chunk_to_target(
+                &decompressed,
+                sel.min_sec_y,
+                sel.max_sec_y,
+                target_data_version,
+            )?;
 
             for mut section in sections {
                 if !section.block_entities.is_empty() {

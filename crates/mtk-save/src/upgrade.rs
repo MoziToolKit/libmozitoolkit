@@ -156,18 +156,31 @@ pub(crate) fn upgrade_biome_name(name: &str, data_version: i32) -> String {
     current
 }
 
-/// Upgrades a block name and its mutable `(key, value)` properties according to `data_version`.
+/// Upgrades a block name and its mutable `(key, value)` properties according to `data_version`
+/// up to the latest known target version (`i32::MAX`).
 pub(crate) fn upgrade_block_state(
     name: &str,
     props: &mut Vec<(String, String)>,
     data_version: i32,
+) -> String {
+    upgrade_block_state_to_target(name, props, data_version, i32::MAX)
+}
+
+/// Upgrades a block name and its mutable `(key, value)` properties from `data_version` up to
+/// `target_data_version` (the active base pack's `world_version`), stopping before migrations
+/// introduced in versions newer than the base pack.
+pub(crate) fn upgrade_block_state_to_target(
+    name: &str,
+    props: &mut Vec<(String, String)>,
+    data_version: i32,
+    target_data_version: i32,
 ) -> String {
     let norm = mtk_model::normalize_canonical_blockstate(name);
     if norm == "minecraft:air" {
         return "minecraft:air".to_string();
     }
     let mut current = ensure_namespaced(norm);
-    if data_version <= 0 {
+    if data_version <= 0 || data_version >= target_data_version {
         return current;
     }
 
@@ -359,11 +372,11 @@ pub(crate) fn upgrade_block_state(
         current = "minecraft:flowering_azalea_leaves".to_string();
     }
 
-    if data_version < 3692 && current == "minecraft:grass" {
+    if data_version < 3692 && 3692 <= target_data_version && current == "minecraft:grass" {
         current = "minecraft:short_grass".to_string();
     }
 
-    if data_version < 4541 && current == "minecraft:chain" {
+    if data_version < 4541 && 4541 <= target_data_version && current == "minecraft:chain" {
         current = "minecraft:iron_chain".to_string();
     }
 

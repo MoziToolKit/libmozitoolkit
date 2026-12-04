@@ -176,6 +176,15 @@ pub fn load_and_mesh_minecraft_save(
         .map(PyProgressCallback::as_core_callback);
     let progress_ref: Option<mtk_core::ProgressCallback<'_>> = on_progress.as_deref();
 
+    let cache_reader = cache_package_path
+        .as_deref()
+        .and_then(|pkg_path| libmtk::AssetCacheReader::open(pkg_path).ok());
+    let target_data_version = cache_reader
+        .as_ref()
+        .and_then(|r| r.manifest().ok())
+        .and_then(|m| m.base_world_version)
+        .map(|v| v as i32);
+
     let mut storage = VoxelStorage::new();
     // Must detach: the loader decodes regions on rayon workers, and any progress callback
     // re-attaches to Python. Holding the GIL here deadlocks the process the moment the first
@@ -188,6 +197,7 @@ pub fn load_and_mesh_minecraft_save(
                 min_coord,
                 max_coord,
                 &mut storage,
+                target_data_version,
                 progress_ref,
             )
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))
