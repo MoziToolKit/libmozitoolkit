@@ -355,3 +355,65 @@ fn test_bubble_column_and_waterlogged_continuous_fluid_mesh_no_hollow_wall() {
         "All 4 adjacent fluid blocks (water, bubble_column, waterlogged light, water) must emit top fluid surfaces"
     );
 }
+
+#[test]
+fn test_pure_fluid_section_preserves_per_loop_uvs_and_colors_after_welding() {
+    use glam::IVec3;
+    use mtk_core::UvLayout;
+    use mtk_cull::FaceCuller;
+    use mtk_voxel::VoxelWorld;
+
+    let mut storage = VoxelStorage::new();
+    storage.set_bounds(0, 16, 0, 32, 16, 16);
+
+    // Section (0, 1, 0): pure lava pool (typical Nether lava ocean section at Y=16..31)
+    for x in 0..4 {
+        for z in 0..4 {
+            storage.set_block(x, 31, z, "minecraft:lava[level=0]", None);
+        }
+    }
+
+    // Section (1, 1, 0): solid netherrack terrain
+    for x in 16..20 {
+        for z in 0..4 {
+            storage.set_block(x, 31, z, "minecraft:netherrack", None);
+        }
+    }
+
+    let config = MesherConfig::default(); // WeldMode::Manifold
+    let culler = FaceCuller::default();
+    let fluid_padded = storage.get_section_padded_array(IVec3::new(0, 1, 0));
+    let fluid_mesh =
+        SectionMesher::mesh_section(&fluid_padded, &culler, |_| ModelSource::None, &config);
+
+    assert_eq!(
+        fluid_mesh.uv_layout,
+        UvLayout::PerLoop,
+        "Pure-fluid section must set UvLayout::PerLoop so weld_vertices preserves per-loop UVs"
+    );
+    assert_eq!(
+        fluid_mesh.uvs.len(),
+        fluid_mesh.loop_count(),
+        "Pure-fluid section UVs must match loop_count after manifold welding"
+    );
+    assert_eq!(
+        fluid_mesh.colors.as_ref().map(|c| c.len()),
+        Some(fluid_mesh.loop_count()),
+        "Pure-fluid section colors must match loop_count after manifold welding"
+    );
+
+    let mut world = VoxelWorld::from_storage(storage, Some(config), Some(culler), None);
+    let merged = world.rebuild_all().expect("world rebuild");
+
+    assert_eq!(merged.uv_layout, UvLayout::PerLoop);
+    assert_eq!(
+        merged.uvs.len(),
+        merged.loop_count(),
+        "Merged world mesh UVs must match loop_count across fluid-only and solid sections"
+    );
+    assert_eq!(
+        merged.colors.as_ref().map(|c| c.len()),
+        Some(merged.loop_count()),
+        "Merged world mesh colors must match loop_count across fluid-only and solid sections"
+    );
+}

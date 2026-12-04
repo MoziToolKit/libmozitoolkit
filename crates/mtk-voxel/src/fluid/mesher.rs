@@ -3,8 +3,7 @@
 use std::sync::Arc;
 
 use glam::Vec3;
-use mtk_core::Direction;
-use mtk_core::MeshData;
+use mtk_core::{Direction, MeshData, UvLayout};
 use mtk_cull::{parse_block_name_and_props, BlockCullMeta, CullCategory, FaceCuller};
 
 use crate::fluid::uv::{get_fluid_side_uvs, get_fluid_top_uvs};
@@ -278,6 +277,7 @@ where
                     )
                 };
 
+            mesh.uv_layout = UvLayout::PerLoop;
             for i in 0..4 {
                 let p = config.transform_position(verts[i]);
                 mesh.positions.push([p.x, p.y, p.z]);

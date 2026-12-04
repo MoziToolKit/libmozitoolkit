@@ -608,3 +608,68 @@ fn test_weld_vertices_avoids_duplicate_face_index_sets() {
         assert!(quad_sets.insert(s), "duplicate unordered quad set {s:?}");
     }
 }
+
+#[test]
+fn test_merge_mixed_uv_layouts_preserves_per_loop_invariant() {
+    // 2 quads sharing an edge (6 vertices, 8 loops) using PerVertex UVs
+    let per_vertex = MeshData {
+        positions: vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [2.0, 1.0, 0.0],
+        ],
+        normals: vec![[0.0, 0.0, 1.0]; 6],
+        indices: vec![0, 1, 2, 0, 2, 3, 1, 4, 5, 1, 5, 2],
+        quad_indices: Some(vec![0, 1, 2, 3, 1, 4, 5, 2]),
+        uvs: vec![
+            [0.0, 0.0],
+            [0.5, 0.0],
+            [0.5, 1.0],
+            [0.0, 1.0],
+            [1.0, 0.0],
+            [1.0, 1.0],
+        ],
+        uv_layout: UvLayout::PerVertex,
+        face_materials: vec![0, 0],
+        face_tint_indices: vec![-1, -1],
+        ..Default::default()
+    };
+
+    // 1 quad (4 vertices, 4 loops) using PerLoop UVs
+    let per_loop = MeshData {
+        positions: vec![
+            [3.0, 0.0, 0.0],
+            [4.0, 0.0, 0.0],
+            [4.0, 1.0, 0.0],
+            [3.0, 1.0, 0.0],
+        ],
+        normals: vec![[0.0, 0.0, 1.0]; 4],
+        indices: vec![0, 1, 2, 0, 2, 3],
+        quad_indices: Some(vec![0, 1, 2, 3]),
+        uvs: vec![[0.1, 0.1], [0.2, 0.1], [0.2, 0.2], [0.1, 0.2]],
+        uv_layout: UvLayout::PerLoop,
+        face_materials: vec![1],
+        face_tint_indices: vec![-1],
+        ..Default::default()
+    };
+
+    let merged_all = MeshData::merge_all_refs(&[&per_vertex, &per_loop]);
+    assert_eq!(merged_all.uv_layout, UvLayout::PerLoop);
+    assert_eq!(merged_all.uvs.len(), merged_all.loop_count());
+    assert_eq!(merged_all.uvs.len(), 12);
+
+    let merged_welded =
+        MeshData::merge_welded_sections(&[&per_vertex, &per_loop], 1e-4, crate::WeldMode::Manifold);
+    assert_eq!(merged_welded.uv_layout, UvLayout::PerLoop);
+    assert_eq!(merged_welded.uvs.len(), merged_welded.loop_count());
+    assert_eq!(merged_welded.uvs.len(), 12);
+
+    let mut appended = per_vertex.clone();
+    appended.append_mesh(&per_loop);
+    assert_eq!(appended.uv_layout, UvLayout::PerLoop);
+    assert_eq!(appended.uvs.len(), appended.loop_count());
+    assert_eq!(appended.uvs.len(), 12);
+}

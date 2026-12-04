@@ -59,11 +59,13 @@ impl MergedMeshPrealloc {
             total_indices.max(total_uvs).max(total_faces * 3)
         };
 
-        let uv_layout = meshes
-            .iter()
-            .map(|m| m.uv_layout)
-            .find(|layout| *layout != super::UvLayout::None)
-            .unwrap_or_default();
+        let uv_layout = if meshes.iter().any(|m| m.uv_layout == UvLayout::PerLoop) {
+            UvLayout::PerLoop
+        } else if meshes.iter().any(|m| m.uv_layout == UvLayout::PerVertex) {
+            UvLayout::PerVertex
+        } else {
+            UvLayout::None
+        };
 
         let mut merged = MeshData {
             positions: Vec::with_capacity(total_verts),
@@ -154,7 +156,12 @@ impl MeshData {
         let prev_corners = self.loop_count();
 
         let base_idx = self.positions.len() as u32;
-        if self.uv_layout == UvLayout::None {
+        if self.uv_layout != UvLayout::PerLoop && other.uv_layout == UvLayout::PerLoop {
+            if !self.positions.is_empty() {
+                self.uvs = self.loop_uvs_expanded();
+            }
+            self.uv_layout = UvLayout::PerLoop;
+        } else if self.uv_layout == UvLayout::None {
             self.uv_layout = other.uv_layout;
         }
 
@@ -183,7 +190,11 @@ impl MeshData {
 
         self.positions.extend_from_slice(&other.positions);
         self.normals.extend_from_slice(&other.normals);
-        self.uvs.extend_from_slice(&other.uvs);
+        if self.uv_layout == UvLayout::PerLoop && other.uv_layout != UvLayout::PerLoop {
+            self.uvs.extend(other.loop_uvs_expanded());
+        } else {
+            self.uvs.extend_from_slice(&other.uvs);
+        }
 
         let old_idx_len = self.indices.len();
         self.indices.extend_from_slice(&other.indices);
@@ -296,7 +307,11 @@ impl MeshData {
             let base_idx = merged.positions.len() as u32;
             merged.positions.extend_from_slice(&m.positions);
             merged.normals.extend_from_slice(&m.normals);
-            merged.uvs.extend_from_slice(&m.uvs);
+            if merged.uv_layout == UvLayout::PerLoop && m.uv_layout != UvLayout::PerLoop {
+                merged.uvs.extend(m.loop_uvs_expanded());
+            } else {
+                merged.uvs.extend_from_slice(&m.uvs);
+            }
 
             let old_idx_len = merged.indices.len();
             merged.indices.extend_from_slice(&m.indices);
@@ -479,7 +494,11 @@ impl MeshData {
             }
 
             // Direct contiguous memory copies for per-loop and per-face attributes
-            merged.uvs.extend_from_slice(&m.uvs);
+            if merged.uv_layout == UvLayout::PerLoop && m.uv_layout != UvLayout::PerLoop {
+                merged.uvs.extend(m.loop_uvs_expanded());
+            } else {
+                merged.uvs.extend_from_slice(&m.uvs);
+            }
             merged.face_materials.extend_from_slice(&m.face_materials);
             merged
                 .face_tint_indices
