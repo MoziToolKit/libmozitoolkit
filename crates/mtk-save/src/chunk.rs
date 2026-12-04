@@ -1,5 +1,6 @@
 use crate::error::SaveError;
 use crate::nbt::{Nbt, NbtCompound};
+use crate::upgrade::UpgradeContext;
 use glam::IVec3;
 use mtk_core::constants::voxel::{block_index, SECTION_VOLUME};
 use mtk_voxel::SectionStorage;
@@ -7,18 +8,11 @@ use std::io::Cursor;
 
 pub(crate) use mtk_voxel::SectionBiomes;
 
-/// Formats a blockstate and its properties into a canonical sorted, DataVersion-upgraded string.
+/// Formats a blockstate and its properties into a canonical sorted, DataVersion-upgraded string
+/// bounded by `ctx`.
 ///
 /// Example: `minecraft:oak_stairs[facing=north,half=bottom,waterlogged=false]`
-pub(crate) fn format_canonical_blockstate(block_comp: &NbtCompound, data_version: i32) -> String {
-    format_canonical_blockstate_to_target(block_comp, data_version, i32::MAX)
-}
-
-pub(crate) fn format_canonical_blockstate_to_target(
-    block_comp: &NbtCompound,
-    data_version: i32,
-    target_data_version: i32,
-) -> String {
+pub(crate) fn format_canonical_blockstate(block_comp: &NbtCompound, ctx: UpgradeContext) -> String {
     let name = block_comp
         .string("Name")
         .map(|s| s.to_string_lossy())
@@ -36,12 +30,7 @@ pub(crate) fn format_canonical_blockstate_to_target(
         }
     }
 
-    let upgraded_name = crate::upgrade::upgrade_block_state_to_target(
-        name.as_ref(),
-        &mut prop_list,
-        data_version,
-        target_data_version,
-    );
+    let upgraded_name = crate::upgrade::upgrade_block_state(name.as_ref(), &mut prop_list, ctx);
     if upgraded_name == "minecraft:air" {
         return "minecraft:air".to_string();
     }
@@ -69,8 +58,7 @@ impl ChunkParser {
     pub(crate) fn parse_section(
         chunk_coord: IVec3,
         section_comp: &NbtCompound,
-        data_version: i32,
-        target_data_version: i32,
+        ctx: UpgradeContext,
     ) -> Result<Option<SectionStorage>, SaveError> {
         let sec_y = Self::read_section_y(section_comp).ok_or_else(|| {
             SaveError::InvalidChunkData("Section missing 'Y' coordinate".to_string())
@@ -101,8 +89,7 @@ impl ChunkParser {
         let mut palette: Vec<String> = Vec::with_capacity(palette_compounds.len());
         let mut all_air = true;
         for b in palette_compounds {
-            let state =
-                format_canonical_blockstate_to_target(&b, data_version, target_data_version);
+            let state = format_canonical_blockstate(&b, ctx);
             if state != "minecraft:air" {
                 all_air = false;
             }
@@ -134,8 +121,8 @@ impl ChunkParser {
         };
         let min_bits =
             (32 - ((palette.len() as u32).saturating_sub(1)).leading_zeros()).max(4) as usize;
-        let aligned = if data_version > 0 {
-            data_version >= 2527
+        let aligned = if ctx.data_version > 0 {
+            ctx.data_version >= 2527
         } else {
             data.len() >= SECTION_VOLUME.div_ceil(64 / min_bits)
         };
@@ -240,7 +227,7 @@ impl ChunkParser {
     /// Parses the 1.18+ `biomes` paletted container from a section compound tag.
     pub(crate) fn parse_biomes(
         section_comp: &NbtCompound,
-        data_version: i32,
+        ctx: UpgradeContext,
     ) -> Option<SectionBiomes> {
         let biomes_comp = section_comp.compound("biomes")?;
         let pal_strings = biomes_comp.list("palette").and_then(|l| l.strings())?;
@@ -250,7 +237,7 @@ impl ChunkParser {
 
         let palette: Vec<String> = pal_strings
             .iter()
-            .map(|s| crate::upgrade::upgrade_biome_name(s.as_str(), data_version))
+            .map(|s| crate::upgrade::upgrade_biome_name(s.as_str(), ctx))
             .collect();
 
         if palette.len() <= 1 {
@@ -360,6 +347,7 @@ impl ChunkParser {
 
         let root = base.as_compound();
         let data_version = root.int("DataVersion").unwrap_or(0);
+        let ctx = UpgradeContext::new(data_version, target_data_version);
 
         // Modern 1.18+ chunks place `sections` at root; 1.2–1.17.1 chunks wrap data in `Level`.
         let (chunk_body, sections_list, be_list, legacy_biomes) = if let Some(modern_sections) =
@@ -392,6 +380,7 @@ impl ChunkParser {
                     IVec3::new(cx, 0, cz),
                     min_section_y,
                     max_section_y,
+                    target_data_version,
                 );
             }
             (
@@ -419,17 +408,12 @@ impl ChunkParser {
         for sec_comp in sections_list {
             if let Some(sec_y) = Self::read_section_y(&sec_comp) {
                 if sec_y >= min_section_y && sec_y <= max_section_y {
-                    let biome_data = Self::parse_biomes(&sec_comp, data_version).or_else(|| {
+                    let biome_data = Self::parse_biomes(&sec_comp, ctx).or_else(|| {
                         legacy_biomes
                             .as_deref()
                             .and_then(|b| Self::parse_legacy_section_biomes(b, sec_y))
                     });
-                    if let Some(mut section) = Self::parse_section(
-                        chunk_coord,
-                        &sec_comp,
-                        data_version,
-                        target_data_version,
-                    )? {
+                    if let Some(mut section) = Self::parse_section(chunk_coord, &sec_comp, ctx)? {
                         section.biomes = biome_data;
                         sections.push(section);
                     }
@@ -441,7 +425,7 @@ impl ChunkParser {
         if let Some(be_list) = be_list {
             for be_comp in be_list {
                 if let Some(entity_data) =
-                    crate::block_entity::decode_block_entity(&be_comp, false, data_version)
+                    crate::block_entity::decode_block_entity(&be_comp, false, ctx)
                 {
                     let x = be_comp.int("x").unwrap_or(0);
                     let y = be_comp.int("y").unwrap_or(0);

@@ -32,7 +32,8 @@ fn decodes_modern_painting_with_block_pos() {
     put(&mut comp, "facing", NbtTag::Byte(2)); // North
     put(&mut comp, "variant", str_tag("minecraft:alban"));
 
-    let ent = decode_static_entity(&comp, i32::MAX).expect("must decode painting");
+    let ent = decode_static_entity(&comp, crate::upgrade::UpgradeContext::latest(i32::MAX))
+        .expect("must decode painting");
     assert_eq!(ent.block_pos, [10, 65, 20]);
     assert_eq!(ent.facing, Direction::North);
     assert_eq!(
@@ -75,7 +76,8 @@ fn decodes_glow_item_frame_with_player_head_and_dyed_item() {
     put(&mut frame, "Invisible", NbtTag::Byte(1));
     put(&mut frame, "Item", NbtTag::Compound(item));
 
-    let ent = decode_static_entity(&frame, i32::MAX).expect("must decode glow_item_frame");
+    let ent = decode_static_entity(&frame, crate::upgrade::UpgradeContext::latest(i32::MAX))
+        .expect("must decode glow_item_frame");
     assert_eq!(ent.block_pos, [4, 70, -3]);
     assert_eq!(ent.facing, Direction::East);
     match ent.kind {
@@ -118,8 +120,11 @@ fn decodes_framed_item_block_state_component_and_legacy_tag() {
     );
     put(&mut statue_item, "components", NbtTag::Compound(comps));
 
-    let decoded =
-        decode_framed_item(&statue_item, i32::MAX).expect("must decode copper golem statue");
+    let decoded = decode_framed_item(
+        &statue_item,
+        crate::upgrade::UpgradeContext::latest(i32::MAX),
+    )
+    .expect("must decode copper golem statue");
     assert_eq!(decoded.item_id, "minecraft:weathered_copper_golem_statue");
     assert_eq!(
         decoded
@@ -146,7 +151,8 @@ fn decodes_framed_item_block_state_component_and_legacy_tag() {
     put(&mut hive_item, "tag", NbtTag::Compound(legacy_tag));
 
     let decoded_hive =
-        decode_framed_item(&hive_item, i32::MAX).expect("must decode legacy bee_nest");
+        decode_framed_item(&hive_item, crate::upgrade::UpgradeContext::latest(i32::MAX))
+            .expect("must decode legacy bee_nest");
     assert_eq!(
         decoded_hive
             .block_state_properties
@@ -188,7 +194,8 @@ fn decodes_item_model_override_trim_and_custom_model_data() {
     put(&mut item, "id", str_tag("minecraft:stick"));
     put(&mut item, "components", NbtTag::Compound(comps));
 
-    let decoded = decode_framed_item(&item, i32::MAX).expect("must decode custom item");
+    let decoded = decode_framed_item(&item, crate::upgrade::UpgradeContext::latest(i32::MAX))
+        .expect("must decode custom item");
     assert_eq!(decoded.item_model.as_deref(), Some("mymod:wand"));
     assert_eq!(decoded.item_model_key(), "mymod:item/wand");
     assert_eq!(decoded.trim_material.as_deref(), Some("minecraft:quartz"));
@@ -221,7 +228,8 @@ fn decodes_pre_1_13_item_frame_2d_facing_and_damage_map_id() {
         put(&mut frame, "Facing", NbtTag::Byte(raw_facing));
         put(&mut frame, "Item", NbtTag::Compound(map_item.clone()));
 
-        let ent = decode_static_entity(&frame, 1343).expect("must decode 1.12.2 item_frame");
+        let ent = decode_static_entity(&frame, crate::upgrade::UpgradeContext::latest(1343))
+            .expect("must decode 1.12.2 item_frame");
         assert_eq!(ent.facing, expected_dir);
         match ent.kind {
             StaticEntityKind::ItemFrame {
@@ -247,7 +255,8 @@ fn decodes_pre_1_8_direction_offset_and_item_rotation_doubling() {
     put(&mut frame, "Direction", NbtTag::Byte(0)); // South -> +Z
     put(&mut frame, "ItemRotation", NbtTag::Byte(2)); // 2 * 2 = 4 (180 deg)
 
-    let ent = decode_static_entity(&frame, 0).expect("must decode 1.7.10 ItemFrame");
+    let ent = decode_static_entity(&frame, crate::upgrade::UpgradeContext::latest(0))
+        .expect("must decode 1.7.10 ItemFrame");
     assert_eq!(ent.facing, Direction::South);
     assert_eq!(ent.block_pos, [5, 64, 11]);
     match ent.kind {
@@ -263,7 +272,8 @@ fn decodes_pre_1_8_direction_offset_and_item_rotation_doubling() {
     put(&mut painting, "Direction", NbtTag::Byte(1)); // West -> -X
     put(&mut painting, "Motive", str_tag("donkeykong"));
 
-    let p_ent = decode_static_entity(&painting, 0).expect("must decode 1.7.10 Painting");
+    let p_ent = decode_static_entity(&painting, crate::upgrade::UpgradeContext::latest(0))
+        .expect("must decode 1.7.10 Painting");
     assert_eq!(p_ent.facing, Direction::West);
     assert_eq!(p_ent.block_pos, [7, 65, 3]);
     assert_eq!(
@@ -286,7 +296,9 @@ fn decodes_pre_1_13_flattened_items_skull_banner_wool_and_dye() {
     put(&mut skull_item, "Damage", NbtTag::Short(3));
     put(&mut skull_item, "tag", NbtTag::Compound(skull_tag));
 
-    let decoded_skull = decode_framed_item(&skull_item, 1343).expect("must decode 1.12 skull");
+    let decoded_skull =
+        decode_framed_item(&skull_item, crate::upgrade::UpgradeContext::latest(1343))
+            .expect("must decode 1.12 skull");
     assert_eq!(decoded_skull.item_id, "minecraft:player_head");
     match decoded_skull.block_entity {
         Some(BlockEntityData::Skull {
@@ -314,7 +326,9 @@ fn decodes_pre_1_13_flattened_items_skull_banner_wool_and_dye() {
     put(&mut banner_item, "Damage", NbtTag::Short(1)); // 15 - 1 = 14 (red)
     put(&mut banner_item, "tag", NbtTag::Compound(banner_tag));
 
-    let decoded_banner = decode_framed_item(&banner_item, 1343).expect("must decode 1.12 banner");
+    let decoded_banner =
+        decode_framed_item(&banner_item, crate::upgrade::UpgradeContext::latest(1343))
+            .expect("must decode 1.12 banner");
     assert_eq!(decoded_banner.item_id, "minecraft:red_banner");
     match decoded_banner.block_entity {
         Some(BlockEntityData::Banner {
@@ -333,7 +347,9 @@ fn decodes_pre_1_13_flattened_items_skull_banner_wool_and_dye() {
     put(&mut wool, "id", str_tag("minecraft:wool"));
     put(&mut wool, "Damage", NbtTag::Short(14));
     assert_eq!(
-        decode_framed_item(&wool, 1343).unwrap().item_id,
+        decode_framed_item(&wool, crate::upgrade::UpgradeContext::latest(1343))
+            .unwrap()
+            .item_id,
         "minecraft:red_wool"
     );
 
@@ -341,7 +357,9 @@ fn decodes_pre_1_13_flattened_items_skull_banner_wool_and_dye() {
     put(&mut dye, "id", str_tag("minecraft:dye"));
     put(&mut dye, "Damage", NbtTag::Short(1));
     assert_eq!(
-        decode_framed_item(&dye, 1343).unwrap().item_id,
+        decode_framed_item(&dye, crate::upgrade::UpgradeContext::latest(1343))
+            .unwrap()
+            .item_id,
         "minecraft:red_dye"
     );
 }

@@ -4,6 +4,7 @@
 //! supporting both pre-1.20.5 Tag structures and 1.20.5+ Data Component structures.
 
 use crate::nbt::{Nbt, NbtCompound};
+use crate::upgrade::UpgradeContext;
 use mtk_model::banner::BannerPatternLayer;
 use mtk_model::skull::{PlayerProfileData, SkullKind};
 use mtk_model::{BlockEntityData, TransformedBlockLayer};
@@ -21,7 +22,11 @@ pub fn decode_block_entity_nbt(nbt_bytes: &[u8], data_version: i32) -> Option<Bl
     let Nbt::Some(base) = crate::nbt::read(&mut cursor).ok()? else {
         return None;
     };
-    decode_block_entity(base.as_compound(), false, data_version)
+    decode_block_entity(
+        base.as_compound(),
+        false,
+        UpgradeContext::latest(data_version),
+    )
 }
 
 /// Decodes an NBT Compound from a chunk's `block_entities` list into a typed `BlockEntityData`.
@@ -32,7 +37,7 @@ pub fn decode_block_entity_nbt(nbt_bytes: &[u8], data_version: i32) -> Option<Bl
 pub(crate) fn decode_block_entity(
     comp: &NbtCompound,
     invert_legacy_banner_colors: bool,
-    data_version: i32,
+    ctx: UpgradeContext,
 ) -> Option<BlockEntityData> {
     let id_str = comp
         .string("id")
@@ -45,15 +50,15 @@ pub(crate) fn decode_block_entity(
         "decorated_pot" => decode_decorated_pot(comp),
         "banner" => decode_banner(comp, invert_legacy_banner_colors),
         "skull" => decode_skull(comp, None),
-        "shelf" => decode_shelf(comp, data_version),
-        "yuushya:showblockentity" => decode_yuushya_showblock(comp, data_version),
+        "shelf" => decode_shelf(comp, ctx),
+        "yuushya:showblockentity" => decode_yuushya_showblock(comp, ctx),
         _ => None,
     }
 }
 
 /// Decodes a Yuushya Modelling `yuushya:showblockentity` (`Blocks` list of `TransformData`
 /// compounds) into the host-agnostic [`BlockEntityData::TransformedBlocks`] representation.
-fn decode_yuushya_showblock(comp: &NbtCompound, data_version: i32) -> Option<BlockEntityData> {
+fn decode_yuushya_showblock(comp: &NbtCompound, ctx: UpgradeContext) -> Option<BlockEntityData> {
     let entries = comp.list("Blocks").and_then(|l| l.compounds())?;
     let mut layers = Vec::with_capacity(entries.len());
 
@@ -64,7 +69,7 @@ fn decode_yuushya_showblock(comp: &NbtCompound, data_version: i32) -> Option<Blo
         let Some(bs_comp) = entry.compound("BlockState") else {
             continue;
         };
-        let block_state = crate::chunk::format_canonical_blockstate(bs_comp, data_version);
+        let block_state = crate::chunk::format_canonical_blockstate(bs_comp, ctx);
         if matches!(
             block_state.as_str(),
             "" | "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air"
@@ -120,7 +125,7 @@ fn read_vec3_f32(comp: &NbtCompound, key: &str, default: [f32; 3]) -> [f32; 3] {
 
 /// Decodes a vanilla 1.21.9+ / 26.2 `minecraft:shelf` block entity (`Items` with `Slot: 0..2`
 /// and `align_items_to_bottom`). Returns `None` when all 3 slots are empty.
-pub(crate) fn decode_shelf(comp: &NbtCompound, data_version: i32) -> Option<BlockEntityData> {
+pub(crate) fn decode_shelf(comp: &NbtCompound, ctx: UpgradeContext) -> Option<BlockEntityData> {
     let align_items_to_bottom = comp.byte("align_items_to_bottom").unwrap_or(0) != 0;
     let mut items: [Option<mtk_model::FramedItemData>; 3] = [None, None, None];
 
@@ -133,8 +138,7 @@ pub(crate) fn decode_shelf(comp: &NbtCompound, data_version: i32) -> Option<Bloc
             let Some(slot) = slot_opt.filter(|&s| (0..3).contains(&s)) else {
                 continue;
             };
-            if let Some(framed) = crate::static_entity::decode_framed_item(item_comp, data_version)
-            {
+            if let Some(framed) = crate::static_entity::decode_framed_item(item_comp, ctx) {
                 items[slot as usize] = Some(framed);
             }
         }

@@ -142,7 +142,7 @@ fn test_parse_1_12_2_chunk_with_blocks_data_biomes_and_tile_entities() {
     ));
 
     let sections =
-        parse_pre_flattening_chunk(&level, IVec3::ZERO, 0, 15).expect("parse 1.12 chunk");
+        parse_pre_flattening_chunk(&level, IVec3::ZERO, 0, 15, i32::MAX).expect("parse 1.12 chunk");
     assert_eq!(sections.len(), 1);
     let sec = &sections[0];
     assert!(

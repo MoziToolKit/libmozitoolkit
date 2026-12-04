@@ -300,7 +300,7 @@ impl SaveLoader {
             .map(|p| p.join("entities"))
             .filter(|p| p.is_dir());
         let static_entities =
-            load_static_entities_in_box(entities_dir.as_deref(), &region_dir, &sel)?;
+            load_static_entities_in_box(entities_dir.as_deref(), &region_dir, &sel, target_dv)?;
         let mut referenced_map_ids = std::collections::HashSet::new();
         for entity in static_entities {
             if let mtk_model::StaticEntityKind::ItemFrame {
@@ -512,6 +512,7 @@ fn load_static_entities_in_box(
     entities_dir: Option<&Path>,
     region_dir: &Path,
     sel: &BoxSelectionBounds,
+    target_data_version: i32,
 ) -> Result<Vec<mtk_model::StaticEntityData>, SaveError> {
     let mut plans: Vec<EntityRegionPlan> = Vec::new();
     for rx in sel.min_reg_x..=sel.max_reg_x {
@@ -573,7 +574,9 @@ fn load_static_entities_in_box(
                     let Some(decompressed) = decompressed else {
                         continue;
                     };
-                    for entity in parse_static_entities_from_chunk(&decompressed)? {
+                    for entity in
+                        parse_static_entities_from_chunk(&decompressed, target_data_version)?
+                    {
                         let [wx, wy, wz] = entity.block_pos;
                         if wx >= sel.true_min.x
                             && wx <= sel.true_max.x

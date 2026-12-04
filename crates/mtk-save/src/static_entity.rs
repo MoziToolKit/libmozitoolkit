@@ -15,8 +15,8 @@ use mtk_model::{
 
 use crate::block_entity::{decode_banner, decode_decorated_pot, decode_skull};
 use crate::error::SaveError;
-use crate::legacy_item::{upgrade_legacy_item_id, DV_ITEM_FLATTENING};
 use crate::nbt::{self, Nbt, NbtCompound, NbtList, NbtTag};
+use crate::upgrade::UpgradeContext;
 
 /// `DataVersion` where `ItemFrame.Facing` switched from 2D horizontal indices (`0..=3`)
 /// to 3D `Direction` indices (`0..=5`) (`EntityItemFrameDirectionFix`).
@@ -38,12 +38,13 @@ pub fn decode_static_entity_nbt(nbt_bytes: &[u8]) -> Option<StaticEntityData> {
     };
     let comp = base.as_compound();
     let data_version = comp.int("DataVersion").unwrap_or(i32::MAX);
-    decode_static_entity(comp, data_version)
+    decode_static_entity(comp, UpgradeContext::latest(data_version))
 }
 
 /// Parses all supported static entities from a decompressed entity-chunk (or legacy region-chunk) NBT payload.
 pub(crate) fn parse_static_entities_from_chunk(
     nbt_bytes: &[u8],
+    target_data_version: i32,
 ) -> Result<Vec<StaticEntityData>, SaveError> {
     let mut cursor = Cursor::new(nbt_bytes);
     let Nbt::Some(base) = nbt::read(&mut cursor)? else {
@@ -51,6 +52,7 @@ pub(crate) fn parse_static_entities_from_chunk(
     };
     let root_comp = base.as_compound();
     let data_version = root_comp.int("DataVersion").unwrap_or(0);
+    let ctx = UpgradeContext::new(data_version, target_data_version);
 
     let entities_list = root_comp.list("Entities").or_else(|| {
         root_comp
@@ -64,7 +66,7 @@ pub(crate) fn parse_static_entities_from_chunk(
 
     let mut out = Vec::new();
     for comp in &compounds {
-        if let Some(entity) = decode_static_entity(comp, data_version) {
+        if let Some(entity) = decode_static_entity(comp, ctx) {
             out.push(entity);
         }
     }
@@ -75,7 +77,7 @@ pub(crate) fn parse_static_entities_from_chunk(
 /// vanilla static entity (`painting`, `item_frame`, `glow_item_frame`).
 pub(crate) fn decode_static_entity(
     comp: &NbtCompound,
-    data_version: i32,
+    ctx: UpgradeContext,
 ) -> Option<StaticEntityData> {
     let raw_id = comp.string("id").or_else(|| comp.string("Id"))?;
     let id_str = raw_id.as_str();
@@ -83,8 +85,8 @@ pub(crate) fn decode_static_entity(
 
     match clean_id {
         "painting" | "Painting" => decode_painting(comp),
-        "item_frame" | "ItemFrame" => decode_item_frame(comp, false, data_version),
-        "glow_item_frame" => decode_item_frame(comp, true, data_version),
+        "item_frame" | "ItemFrame" => decode_item_frame(comp, false, ctx),
+        "glow_item_frame" => decode_item_frame(comp, true, ctx),
         _ => None,
     }
 }
@@ -225,7 +227,7 @@ fn decode_painting(comp: &NbtCompound) -> Option<StaticEntityData> {
 fn decode_item_frame(
     comp: &NbtCompound,
     glowing: bool,
-    data_version: i32,
+    ctx: UpgradeContext,
 ) -> Option<StaticEntityData> {
     let (pos, mut block_pos) = extract_pos_and_block_pos(comp)?;
 
@@ -235,7 +237,7 @@ fn decode_item_frame(
     // - Pre-1.8: `Direction` (2D + TileX/Y/Z offset + ItemRotation * 2) or `Dir` (2D) (EntityPaintingItemFrameDirectionFix).
     let mut pre_1_8_direction_tag = false;
     let facing = if let Some(b) = comp.byte("Facing").or_else(|| comp.byte("facing")) {
-        if data_version < DV_ITEM_FRAME_DIRECTION_3D {
+        if ctx.data_version < DV_ITEM_FRAME_DIRECTION_3D {
             direction_from_2d_id(b)
         } else {
             direction_from_3d_id(b)
@@ -265,7 +267,7 @@ fn decode_item_frame(
 
     let item = comp
         .compound("Item")
-        .and_then(|c| decode_framed_item(c, data_version));
+        .and_then(|c| decode_framed_item(c, ctx));
 
     Some(StaticEntityData {
         entity_uuid: None,
@@ -284,7 +286,7 @@ fn decode_item_frame(
 
 pub(crate) fn decode_framed_item(
     item_comp: &NbtCompound,
-    data_version: i32,
+    ctx: UpgradeContext,
 ) -> Option<FramedItemData> {
     let raw_id_nbt = item_comp.string("id")?;
     let raw_id = raw_id_nbt.as_str();
@@ -296,9 +298,9 @@ pub(crate) fn decode_framed_item(
         Some(NbtTag::Int(i)) => *i,
         _ => 0,
     };
-    let item_id = upgrade_legacy_item_id(raw_id, legacy_damage, data_version);
+    let item_id = crate::legacy_item::upgrade_legacy_item_id(raw_id, legacy_damage, ctx);
     let clean = item_id.strip_prefix("minecraft:").unwrap_or(&item_id);
-    let invert_legacy_banner = data_version < DV_ITEM_FLATTENING;
+    let invert_legacy_banner = ctx.data_version < crate::legacy_item::DV_ITEM_FLATTENING;
 
     let components = item_comp.compound("components");
     let legacy_tag = item_comp.compound("tag");
@@ -364,7 +366,7 @@ pub(crate) fn decode_framed_item(
         .and_then(|c| c.int("minecraft:map_id").or_else(|| c.int("map_id")))
         .or_else(|| legacy_tag.and_then(|t| t.int("map")))
         .or_else(|| {
-            if clean == "filled_map" && data_version < DV_ITEM_FLATTENING {
+            if clean == "filled_map" && ctx.data_version < crate::legacy_item::DV_ITEM_FLATTENING {
                 match item_comp.get("Damage") {
                     Some(NbtTag::Short(s)) => Some(i32::from(*s)),
                     Some(NbtTag::Int(i)) => Some(*i),

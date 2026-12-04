@@ -37,7 +37,8 @@ fn test_multi_biome_section_unpacking() {
         .entries
         .push((NbtStr::from_borrowed("biomes"), NbtTag::Compound(comp)));
 
-    let parsed = ChunkParser::parse_biomes(&sec_comp, 0).expect("Should parse biomes");
+    let parsed = ChunkParser::parse_biomes(&sec_comp, crate::upgrade::UpgradeContext::latest(0))
+        .expect("Should parse biomes");
     assert_eq!(parsed.palette.len(), 2);
     assert_eq!(parsed.indices.len(), 64);
 
@@ -215,8 +216,12 @@ fn test_parse_block_states_missing_data_longs_and_empty_palette() {
         NbtTag::Compound(bs_compound),
     ));
 
-    let parsed =
-        ChunkParser::parse_section(chunk_coord, &sec_comp, 0, i32::MAX).expect("parse section");
+    let parsed = ChunkParser::parse_section(
+        chunk_coord,
+        &sec_comp,
+        crate::upgrade::UpgradeContext::latest(0),
+    )
+    .expect("parse section");
     assert!(parsed.is_some());
     let sec = parsed.unwrap();
     assert_eq!(sec.palette.len(), 2); // air + stone
@@ -236,8 +241,12 @@ fn test_parse_block_states_missing_data_longs_and_empty_palette() {
         NbtStr::from_borrowed("block_states"),
         NbtTag::Compound(empty_bs),
     ));
-    let parsed_empty =
-        ChunkParser::parse_section(chunk_coord, &sec_comp_empty, 0, i32::MAX).expect("parse empty");
+    let parsed_empty = ChunkParser::parse_section(
+        chunk_coord,
+        &sec_comp_empty,
+        crate::upgrade::UpgradeContext::latest(0),
+    )
+    .expect("parse empty");
     assert!(parsed_empty.is_none());
 
     // Case 3: Multi-state palette with MISSING data_longs -> returns Ok(Some(sec)) without panic
@@ -267,8 +276,12 @@ fn test_parse_block_states_missing_data_longs_and_empty_palette() {
         NbtStr::from_borrowed("block_states"),
         NbtTag::Compound(multi_bs),
     ));
-    let parsed_multi =
-        ChunkParser::parse_section(chunk_coord, &sec_comp_multi, 0, i32::MAX).expect("parse multi");
+    let parsed_multi = ChunkParser::parse_section(
+        chunk_coord,
+        &sec_comp_multi,
+        crate::upgrade::UpgradeContext::latest(0),
+    )
+    .expect("parse multi");
     assert!(parsed_multi.is_some());
 }
 

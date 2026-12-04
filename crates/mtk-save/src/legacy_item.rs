@@ -34,8 +34,10 @@ fn color_by_meta(damage: i32) -> &'static str {
     DYE_COLORS[(damage.clamp(0, 15)) as usize]
 }
 
-/// Upgrades a raw item identifier (and pre-1.13 `Damage` metadata) according to `data_version`.
-pub(crate) fn upgrade_legacy_item_id(raw_id: &str, damage: i32, data_version: i32) -> String {
+use crate::upgrade::UpgradeContext;
+
+/// Upgrades a raw item identifier (and pre-1.13 `Damage` metadata) bounded by `ctx`.
+pub(crate) fn upgrade_legacy_item_id(raw_id: &str, damage: i32, ctx: UpgradeContext) -> String {
     let namespaced = if raw_id.contains(':') {
         raw_id.to_string()
     } else {
@@ -46,13 +48,13 @@ pub(crate) fn upgrade_legacy_item_id(raw_id: &str, damage: i32, data_version: i3
         return namespaced;
     };
 
-    let flattened: String = if data_version < DV_ITEM_FLATTENING {
+    let flattened: String = if ctx.data_version < DV_ITEM_FLATTENING {
         flatten_pre_1_13_item(clean, damage).unwrap_or_else(|| namespaced.clone())
     } else {
         namespaced
     };
 
-    upgrade_post_1_13_item_renames(flattened, data_version)
+    upgrade_post_1_13_item_renames(flattened, ctx)
 }
 
 /// Pre-1.13 (`DataVersion < 1451`) `ItemStackTheFlatteningFix` mapping.
@@ -263,21 +265,21 @@ fn flatten_pre_1_13_item(clean: &str, damage: i32) -> Option<String> {
     }
 }
 
-/// Post-1.13 vanilla item renames so 1.13–1.21.8 item frames match modern 1.21.9+/26.2 models.
-fn upgrade_post_1_13_item_renames(item_id: String, data_version: i32) -> String {
+/// Post-1.13 vanilla item renames bounded by `ctx`.
+fn upgrade_post_1_13_item_renames(item_id: String, ctx: UpgradeContext) -> String {
     let Some(clean) = item_id.strip_prefix("minecraft:") else {
         return item_id;
     };
     let renamed = match clean {
-        "cactus_green" if data_version < 1929 => Some("minecraft:green_dye"),
-        "rose_red" if data_version < 1929 => Some("minecraft:red_dye"),
-        "dandelion_yellow" if data_version < 1929 => Some("minecraft:yellow_dye"),
-        "sign" if data_version < 1931 => Some("minecraft:oak_sign"),
-        "stone_slab" if data_version < 1920 => Some("minecraft:smooth_stone_slab"),
-        "clownfish" if data_version < 1510 => Some("minecraft:tropical_fish"),
-        "grass" if data_version < 3685 => Some("minecraft:short_grass"),
-        "scute" if data_version < 3800 => Some("minecraft:turtle_scute"),
-        "chain" if data_version < 4541 => Some("minecraft:iron_chain"),
+        "cactus_green" if ctx.should_apply(1929) => Some("minecraft:green_dye"),
+        "rose_red" if ctx.should_apply(1929) => Some("minecraft:red_dye"),
+        "dandelion_yellow" if ctx.should_apply(1929) => Some("minecraft:yellow_dye"),
+        "sign" if ctx.should_apply(1931) => Some("minecraft:oak_sign"),
+        "stone_slab" if ctx.should_apply(1920) => Some("minecraft:smooth_stone_slab"),
+        "clownfish" if ctx.should_apply(1510) => Some("minecraft:tropical_fish"),
+        "grass" if ctx.should_apply(3685) => Some("minecraft:short_grass"),
+        "scute" if ctx.should_apply(3800) => Some("minecraft:turtle_scute"),
+        "chain" if ctx.should_apply(4541) => Some("minecraft:iron_chain"),
         _ => None,
     };
     renamed.map(str::to_string).unwrap_or(item_id)

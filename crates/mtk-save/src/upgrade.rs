@@ -4,6 +4,44 @@
 //! to modern canonical identifiers so modern resource packs and `mtk-material` palettes resolve
 //! them uniformly without exposing version differences above `mtk-save`.
 
+/// Bounded Minecraft DataVersion upgrade context (`data_version -> target_data_version`).
+///
+/// Every block, block-entity, item, and biome migration in `mtk-save` goes through
+/// [`Self::should_apply`], guaranteeing no decoder ever overshoots the active base pack's
+/// `world_version`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct UpgradeContext {
+    pub data_version: i32,
+    pub target_data_version: i32,
+}
+
+impl UpgradeContext {
+    #[inline]
+    pub(crate) const fn new(data_version: i32, target_data_version: i32) -> Self {
+        Self {
+            data_version,
+            target_data_version,
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn latest(data_version: i32) -> Self {
+        Self {
+            data_version,
+            target_data_version: i32::MAX,
+        }
+    }
+
+    /// Returns `true` iff a migration introduced at `threshold` applies:
+    /// the source chunk is older than `threshold` AND the target base pack is at least `threshold`.
+    #[inline]
+    pub(crate) const fn should_apply(self, threshold: i32) -> bool {
+        self.data_version > 0
+            && self.data_version < threshold
+            && threshold <= self.target_data_version
+    }
+}
+
 /// Maps a pre-1.18 numeric biome ID (`0..=255`) to its modern canonical biome identifier.
 pub(crate) fn biome_name_from_legacy_id(id: i32) -> &'static str {
     match id & 0xFF {
@@ -87,18 +125,18 @@ fn ensure_namespaced(id: &str) -> String {
     }
 }
 
-/// Upgrades a biome identifier according to the chunk's `DataVersion`.
-pub(crate) fn upgrade_biome_name(name: &str, data_version: i32) -> String {
+/// Upgrades a biome identifier bounded by `ctx`.
+pub(crate) fn upgrade_biome_name(name: &str, ctx: UpgradeContext) -> String {
     let mut current = ensure_namespaced(name);
-    if data_version <= 0 {
+    if ctx.data_version <= 0 || ctx.data_version >= ctx.target_data_version {
         return current;
     }
 
-    if data_version < 2552 && current == "minecraft:nether" {
+    if ctx.should_apply(2552) && current == "minecraft:nether" {
         current = "minecraft:nether_wastes".to_string();
     }
 
-    if data_version < 2838 {
+    if ctx.should_apply(2838) {
         let renamed = match current.as_str() {
             "minecraft:badlands_plateau" => Some("minecraft:badlands"),
             "minecraft:bamboo_jungle_hills" => Some("minecraft:bamboo_jungle"),
@@ -149,46 +187,33 @@ pub(crate) fn upgrade_biome_name(name: &str, data_version: i32) -> String {
         }
     }
 
-    if data_version < 2843 && current == "minecraft:deep_warm_ocean" {
+    if ctx.should_apply(2843) && current == "minecraft:deep_warm_ocean" {
         current = "minecraft:warm_ocean".to_string();
     }
 
     current
 }
 
-/// Upgrades a block name and its mutable `(key, value)` properties according to `data_version`
-/// up to the latest known target version (`i32::MAX`).
+/// Upgrades a block name and its mutable `(key, value)` properties bounded by `ctx`.
 pub(crate) fn upgrade_block_state(
     name: &str,
     props: &mut Vec<(String, String)>,
-    data_version: i32,
-) -> String {
-    upgrade_block_state_to_target(name, props, data_version, i32::MAX)
-}
-
-/// Upgrades a block name and its mutable `(key, value)` properties from `data_version` up to
-/// `target_data_version` (the active base pack's `world_version`), stopping before migrations
-/// introduced in versions newer than the base pack.
-pub(crate) fn upgrade_block_state_to_target(
-    name: &str,
-    props: &mut Vec<(String, String)>,
-    data_version: i32,
-    target_data_version: i32,
+    ctx: UpgradeContext,
 ) -> String {
     let norm = mtk_model::normalize_canonical_blockstate(name);
     if norm == "minecraft:air" {
         return "minecraft:air".to_string();
     }
     let mut current = ensure_namespaced(norm);
-    if data_version <= 0 || data_version >= target_data_version {
+    if ctx.data_version <= 0 || ctx.data_version >= ctx.target_data_version {
         return current;
     }
 
-    if data_version < 1474 && current == "minecraft:purple_shulker_box" {
+    if ctx.should_apply(1474) && current == "minecraft:purple_shulker_box" {
         current = "minecraft:shulker_box".to_string();
     }
 
-    if data_version < 1475 {
+    if ctx.should_apply(1475) {
         match current.as_str() {
             "minecraft:flowing_water" => current = "minecraft:water".to_string(),
             "minecraft:flowing_lava" => current = "minecraft:lava".to_string(),
@@ -196,13 +221,13 @@ pub(crate) fn upgrade_block_state_to_target(
         }
     }
 
-    if data_version < 1480 {
+    if ctx.should_apply(1480) {
         if let Some(target) = rename_coral(current.as_str()) {
             current = target.to_string();
         }
     }
 
-    if data_version < 1484 {
+    if ctx.should_apply(1484) {
         match current.as_str() {
             "minecraft:sea_grass" => current = "minecraft:seagrass".to_string(),
             "minecraft:tall_sea_grass" => current = "minecraft:tall_seagrass".to_string(),
@@ -210,7 +235,7 @@ pub(crate) fn upgrade_block_state_to_target(
         }
     }
 
-    if data_version < 1487 {
+    if ctx.should_apply(1487) {
         match current.as_str() {
             "minecraft:prismarine_bricks_slab" => {
                 current = "minecraft:prismarine_brick_slab".to_string();
@@ -222,7 +247,7 @@ pub(crate) fn upgrade_block_state_to_target(
         }
     }
 
-    if data_version < 1488 {
+    if ctx.should_apply(1488) {
         match current.as_str() {
             "minecraft:kelp_top" => current = "minecraft:kelp".to_string(),
             "minecraft:kelp" => current = "minecraft:kelp_plant".to_string(),
@@ -230,11 +255,11 @@ pub(crate) fn upgrade_block_state_to_target(
         }
     }
 
-    if data_version < 1490 && current == "minecraft:melon_block" {
+    if ctx.should_apply(1490) && current == "minecraft:melon_block" {
         current = "minecraft:melon".to_string();
     }
 
-    if data_version < 1496
+    if ctx.should_apply(1496)
         && current.ends_with("_leaves")
         && props
             .iter()
@@ -258,13 +283,13 @@ pub(crate) fn upgrade_block_state_to_target(
         }
     }
 
-    if data_version < 1510 {
+    if ctx.should_apply(1510) {
         if let Some(target) = rename_entity_renaming_block(current.as_str()) {
             current = target.to_string();
         }
     }
 
-    if data_version < 1515 {
+    if ctx.should_apply(1515) {
         if let Some(target) = match current.as_str() {
             "minecraft:tube_coral_fan" => Some("minecraft:tube_coral_wall_fan"),
             "minecraft:brain_coral_fan" => Some("minecraft:brain_coral_wall_fan"),
@@ -277,7 +302,7 @@ pub(crate) fn upgrade_block_state_to_target(
         }
     }
 
-    if data_version < 1802 {
+    if ctx.should_apply(1802) {
         match current.as_str() {
             "minecraft:stone_slab" => current = "minecraft:smooth_stone_slab".to_string(),
             "minecraft:sign" => current = "minecraft:oak_sign".to_string(),
@@ -286,11 +311,11 @@ pub(crate) fn upgrade_block_state_to_target(
         }
     }
 
-    if data_version < 2209 && current == "minecraft:bee_hive" {
+    if ctx.should_apply(2209) && current == "minecraft:bee_hive" {
         current = "minecraft:beehive".to_string();
     }
 
-    if data_version < 2503 && is_classic_wall_block(current.as_str()) {
+    if ctx.should_apply(2503) && is_classic_wall_block(current.as_str()) {
         for (k, v) in props.iter_mut() {
             if matches!(k.as_str(), "north" | "south" | "east" | "west") {
                 *v = if v == "true" {
@@ -302,7 +327,7 @@ pub(crate) fn upgrade_block_state_to_target(
         }
     }
 
-    if data_version < 2508 {
+    if ctx.should_apply(2508) {
         match current.as_str() {
             "minecraft:warped_fungi" => current = "minecraft:warped_fungus".to_string(),
             "minecraft:crimson_fungi" => current = "minecraft:crimson_fungus".to_string(),
@@ -310,7 +335,7 @@ pub(crate) fn upgrade_block_state_to_target(
         }
     }
 
-    if data_version < 2528 {
+    if ctx.should_apply(2528) {
         match current.as_str() {
             "minecraft:soul_fire_torch" => current = "minecraft:soul_torch".to_string(),
             "minecraft:soul_fire_wall_torch" => current = "minecraft:soul_wall_torch".to_string(),
@@ -319,7 +344,7 @@ pub(crate) fn upgrade_block_state_to_target(
         }
     }
 
-    if data_version < 2679 && current == "minecraft:cauldron" {
+    if ctx.should_apply(2679) && current == "minecraft:cauldron" {
         let level = props
             .iter()
             .find(|(k, _)| k == "level")
@@ -332,17 +357,17 @@ pub(crate) fn upgrade_block_state_to_target(
         }
     }
 
-    if data_version < 2680 && current == "minecraft:grass_path" {
+    if ctx.should_apply(2680) && current == "minecraft:grass_path" {
         current = "minecraft:dirt_path".to_string();
     }
 
-    if data_version < 2690 {
+    if ctx.should_apply(2690) {
         if let Some(target) = rename_copper_oxidized_terms(current.as_str()) {
             current = target.to_string();
         }
     }
 
-    if data_version < 2691 {
+    if ctx.should_apply(2691) {
         if let Some(target) = match current.as_str() {
             "minecraft:waxed_copper" => Some("minecraft:waxed_copper_block"),
             "minecraft:oxidized_copper_block" => Some("minecraft:oxidized_copper"),
@@ -354,13 +379,13 @@ pub(crate) fn upgrade_block_state_to_target(
         }
     }
 
-    if data_version < 2696 {
+    if ctx.should_apply(2696) {
         if let Some(target) = rename_grimstone_to_deepslate(current.as_str()) {
             current = target.to_string();
         }
     }
 
-    if data_version < 2700 {
+    if ctx.should_apply(2700) {
         match current.as_str() {
             "minecraft:cave_vines_head" => current = "minecraft:cave_vines".to_string(),
             "minecraft:cave_vines_body" => current = "minecraft:cave_vines_plant".to_string(),
@@ -368,15 +393,15 @@ pub(crate) fn upgrade_block_state_to_target(
         }
     }
 
-    if data_version < 2717 && current == "minecraft:azalea_leaves_flowers" {
+    if ctx.should_apply(2717) && current == "minecraft:azalea_leaves_flowers" {
         current = "minecraft:flowering_azalea_leaves".to_string();
     }
 
-    if data_version < 3692 && 3692 <= target_data_version && current == "minecraft:grass" {
+    if ctx.should_apply(3692) && current == "minecraft:grass" {
         current = "minecraft:short_grass".to_string();
     }
 
-    if data_version < 4541 && 4541 <= target_data_version && current == "minecraft:chain" {
+    if ctx.should_apply(4541) && current == "minecraft:chain" {
         current = "minecraft:iron_chain".to_string();
     }
 

@@ -29,7 +29,12 @@ fn test_decode_banner_legacy_and_components() {
         NbtTag::List(NbtList::Compound(vec![p1])),
     ));
 
-    let decoded = decode_block_entity(&banner_comp, false, 3953).expect("Must decode banner");
+    let decoded = decode_block_entity(
+        &banner_comp,
+        false,
+        crate::upgrade::UpgradeContext::latest(3953),
+    )
+    .expect("Must decode banner");
     if let BlockEntityData::Banner {
         base_color,
         patterns,
@@ -73,8 +78,12 @@ fn test_decode_banner_pre_1_20_5_integer_colors() {
         NbtTag::List(NbtList::Compound(vec![p1, p2])),
     ));
 
-    let decoded =
-        decode_block_entity(&banner_comp, false, 3953).expect("Must decode integer-color banner");
+    let decoded = decode_block_entity(
+        &banner_comp,
+        false,
+        crate::upgrade::UpgradeContext::latest(3953),
+    )
+    .expect("Must decode integer-color banner");
     if let BlockEntityData::Banner { patterns, .. } = decoded {
         assert_eq!(patterns.len(), 2);
         assert_eq!(patterns[0].pattern, "cre");
@@ -128,7 +137,12 @@ fn test_decode_player_head_with_profile() {
         NbtTag::Compound(owner_comp),
     ));
 
-    let decoded = decode_block_entity(&skull_comp, false, 3953).expect("Must decode skull");
+    let decoded = decode_block_entity(
+        &skull_comp,
+        false,
+        crate::upgrade::UpgradeContext::latest(3953),
+    )
+    .expect("Must decode skull");
     if let BlockEntityData::Skull {
         kind,
         rotation,
@@ -191,8 +205,12 @@ fn test_decode_player_head_with_modern_profile_component() {
         NbtTag::Compound(prof_comp),
     ));
 
-    let decoded =
-        decode_block_entity(&skull_comp, false, 3953).expect("Must decode modern 1.20.5+ skull");
+    let decoded = decode_block_entity(
+        &skull_comp,
+        false,
+        crate::upgrade::UpgradeContext::latest(3953),
+    )
+    .expect("Must decode modern 1.20.5+ skull");
     if let BlockEntityData::Skull { kind, profile, .. } = decoded {
         assert_eq!(kind, SkullKind::Player);
         let prof = profile.expect("Profile must be present");
@@ -241,8 +259,12 @@ fn test_decode_pre_1_13_banner_inverted_colors_and_legacy_id() {
         NbtTag::List(NbtList::Compound(vec![p1, p2])),
     ));
 
-    let decoded = decode_block_entity(&banner_comp, true, 0)
-        .expect("Must decode pre-1.13 inverted-color banner");
+    let decoded = decode_block_entity(
+        &banner_comp,
+        true,
+        crate::upgrade::UpgradeContext::latest(0),
+    )
+    .expect("Must decode pre-1.13 inverted-color banner");
     if let BlockEntityData::Banner {
         base_color,
         patterns,
@@ -320,7 +342,12 @@ fn test_decode_yuushya_showblockentity() {
         NbtTag::List(NbtList::Compound(vec![slot0, slot1])),
     ));
 
-    let decoded = decode_block_entity(&comp, false, 3953).expect("Must decode showblockentity");
+    let decoded = decode_block_entity(
+        &comp,
+        false,
+        crate::upgrade::UpgradeContext::new(3953, 3953),
+    )
+    .expect("Must decode showblockentity");
     match decoded {
         BlockEntityData::TransformedBlocks { layers } => {
             assert_eq!(layers.len(), 1);

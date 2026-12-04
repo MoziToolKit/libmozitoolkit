@@ -15,7 +15,7 @@ use crate::block_entity::{decode_block_entity, dye_color_id_to_name};
 use crate::chunk::ChunkParser;
 use crate::error::SaveError;
 use crate::nbt::NbtCompound;
-use crate::upgrade::upgrade_block_state;
+use crate::upgrade::{upgrade_block_state, UpgradeContext};
 
 const LEGACY_TABLE_TSV: &str = include_str!("legacy_blockstates.tsv");
 const TABLE_LEN: usize = 4096;
@@ -60,7 +60,7 @@ fn upgrade_tsv_entry(raw_state: &str) -> String {
             }
         }
     }
-    let upgraded_name = upgrade_block_state(name, &mut props, 1451);
+    let upgraded_name = upgrade_block_state(name, &mut props, UpgradeContext::latest(1451));
     format_state(&upgraded_name, &mut props)
 }
 
@@ -182,7 +182,9 @@ pub(crate) fn parse_pre_flattening_chunk(
     chunk_coord: IVec3,
     min_section_y: i32,
     max_section_y: i32,
+    target_data_version: i32,
 ) -> Result<Vec<SectionStorage>, SaveError> {
+    let _ = target_data_version;
     let table = legacy_blockstate_table();
     let sections_list = match level.list("Sections").and_then(|l| l.compounds()) {
         Some(list) => list,
@@ -330,7 +332,9 @@ pub(crate) fn parse_pre_flattening_chunk(
         let sec_y_max = sec_y_min + SECTION_VOLUME;
         for (&pos, be_comp) in &tile_entities {
             if pos >= sec_y_min && pos < sec_y_max {
-                if let Some(mut entity_data) = decode_block_entity(be_comp, true, 0) {
+                if let Some(mut entity_data) =
+                    decode_block_entity(be_comp, true, UpgradeContext::new(0, target_data_version))
+                {
                     let local_mc = pos & 4095;
                     let lx = local_mc & 15;
                     let lz = (local_mc >> 4) & 15;
