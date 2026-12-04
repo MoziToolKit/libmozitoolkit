@@ -106,15 +106,22 @@ impl ResourcePackStack {
                                 &bytes,
                             ) {
                                 chisel_entries.push((pack_priority, entry));
-                            } else if let Some(mut fusion_rule) =
-                                crate::ctm::mcmeta::parse_fusion_ctm_mcmeta(
-                                    &base_sprite,
-                                    &file,
-                                    &bytes,
-                                )
-                            {
-                                fusion_rule.pack_priority = pack_priority;
-                                rules.push(fusion_rule);
+                            } else {
+                                let png_dims = file
+                                    .strip_suffix(".mcmeta")
+                                    .and_then(|png_path| pack.open(png_path).ok().flatten())
+                                    .and_then(|png_bytes| read_png_dimensions(&png_bytes));
+                                if let Some(mut fusion_rule) =
+                                    crate::ctm::mcmeta::parse_fusion_ctm_mcmeta(
+                                        &base_sprite,
+                                        &file,
+                                        &bytes,
+                                        png_dims,
+                                    )
+                                {
+                                    fusion_rule.pack_priority = pack_priority;
+                                    rules.push(fusion_rule);
+                                }
                             }
                         }
                     }
@@ -464,6 +471,16 @@ fn resolve_cached<'a>(
         cache.insert(loc.clone(), companions);
     }
     Ok(&cache[loc])
+}
+
+fn read_png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    const PNG_SIG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+    if bytes.len() < 24 || &bytes[0..8] != PNG_SIG || &bytes[12..16] != b"IHDR" {
+        return None;
+    }
+    let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+    let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+    Some((w, h))
 }
 
 fn open_raw_cached(

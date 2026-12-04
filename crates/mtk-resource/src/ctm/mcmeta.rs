@@ -1,4 +1,6 @@
-use crate::ctm::types::{ConnectLogic, CtmMethod, CtmRule, CtmSymmetry};
+use crate::ctm::types::{
+    ConnectLogic, CtmMethod, CtmOrientationMode, CtmOverlayLayer, CtmRule, CtmSymmetry,
+};
 use crate::identifier::ResourceLocation;
 use mtk_core::DirMask;
 use serde::Deserialize;
@@ -98,6 +100,12 @@ fn make_rule(
         .next()
         .unwrap_or(&base_sprite.path)
         .to_string();
+    let orientation_mode = match method {
+        CtmMethod::Repeat { .. } | CtmMethod::Random { .. } | CtmMethod::Fixed => {
+            CtmOrientationMode::None
+        }
+        _ => CtmOrientationMode::Texture,
+    };
     CtmRule {
         name,
         source_path: source_path.to_string(),
@@ -111,6 +119,10 @@ fn make_rule(
         match_blocks: Vec::new(),
         match_tiles: vec![base_sprite.clone()],
         connect_logic: ConnectLogic::SameBlock,
+        connect_blocks: Vec::new(),
+        connect_tiles: Vec::new(),
+        orientation_mode,
+        overlay_layer: CtmOverlayLayer::Cutout,
         faces: DirMask::ALL,
         inner_seams: false,
         biomes: None,
@@ -167,7 +179,9 @@ pub(crate) fn parse_chisel_ctm_mcmeta(
                 rule: make_rule(
                     base_sprite,
                     source_path,
-                    CtmMethod::Compact,
+                    CtmMethod::Compact {
+                        tile_replacements: BTreeMap::new(),
+                    },
                     tiles,
                     tile_uv_rects,
                 ),
@@ -220,7 +234,11 @@ pub(crate) fn parse_chisel_ctm_mcmeta(
                 rule: make_rule(
                     base_sprite,
                     source_path,
-                    CtmMethod::Repeat { width, height },
+                    CtmMethod::Repeat {
+                        width,
+                        height,
+                        symmetry: CtmSymmetry::None,
+                    },
                     tiles,
                     tile_uv_rects,
                 ),
@@ -246,6 +264,7 @@ pub(crate) fn parse_chisel_ctm_mcmeta(
                 total_weight: count as f32,
                 symmetry: CtmSymmetry::None,
                 linked: false,
+                random_loops: 0,
             };
             Some(ChiselParsedEntry::Rule {
                 base_sprite: base_sprite.clone(),
@@ -314,19 +333,144 @@ pub(crate) fn finalize_chisel_entries(entries: Vec<ChiselParsedEntry>) -> Vec<Ct
     out
 }
 
+/// Fusion `layout = "full"` `(col, row)` coordinates on an 8-column sheet, indexed by OptiFine's
+/// 47-tile index (`0..47`). Verified 1:1 against `SuperMartijn642/Fusion` `FullLayoutHandler.java`
+/// (all 47 cells unique; `(1, 5)` is unused).
+const FUSION_FULL_TILE_COORDS: [(u32, u32); 47] = [
+    (0, 0),
+    (1, 0),
+    (2, 0),
+    (3, 0),
+    (4, 0),
+    (5, 0),
+    (6, 0),
+    (7, 0),
+    (4, 5),
+    (4, 4),
+    (3, 5),
+    (2, 5),
+    (0, 1),
+    (1, 1),
+    (2, 1),
+    (3, 1),
+    (4, 1),
+    (5, 1),
+    (6, 1),
+    (7, 1),
+    (5, 5),
+    (5, 4),
+    (3, 4),
+    (2, 4),
+    (0, 2),
+    (1, 2),
+    (2, 2),
+    (3, 2),
+    (6, 2),
+    (7, 2),
+    (4, 2),
+    (5, 2),
+    (6, 4),
+    (7, 4),
+    (0, 4),
+    (0, 5),
+    (0, 3),
+    (1, 3),
+    (2, 3),
+    (3, 3),
+    (6, 3),
+    (7, 3),
+    (4, 3),
+    (5, 3),
+    (6, 5),
+    (7, 5),
+    (1, 4),
+];
+
+/// Fusion `layout = "simple"` `(col, row)` coordinates on a 4×4 sheet, indexed by OptiFine's
+/// 47-tile index (`0..47`). Verified 1:1 against `SuperMartijn642/Fusion` `SimpleLayoutHandler.java`.
+const FUSION_SIMPLE_TILE_COORDS: [(u32, u32); 47] = [
+    (0, 0),
+    (2, 1),
+    (0, 1),
+    (3, 0),
+    (2, 2),
+    (3, 2),
+    (0, 2),
+    (1, 2),
+    (1, 0),
+    (1, 0),
+    (1, 0),
+    (1, 0),
+    (2, 0),
+    (2, 2),
+    (1, 2),
+    (3, 2),
+    (2, 3),
+    (3, 3),
+    (0, 3),
+    (1, 3),
+    (1, 0),
+    (1, 0),
+    (1, 0),
+    (1, 0),
+    (1, 1),
+    (0, 2),
+    (1, 0),
+    (1, 3),
+    (0, 2),
+    (1, 2),
+    (0, 2),
+    (1, 2),
+    (1, 0),
+    (1, 0),
+    (1, 0),
+    (1, 0),
+    (3, 1),
+    (2, 3),
+    (0, 3),
+    (3, 3),
+    (0, 3),
+    (1, 3),
+    (0, 3),
+    (1, 3),
+    (1, 0),
+    (1, 0),
+    (1, 0),
+];
+
+/// Fusion `layout = "compact"` column index on a 5×1 sheet, indexed by OptiFine's 47-tile index
+/// (`0..47`). Verified 1:1 against `SuperMartijn642/Fusion` `CompactLayoutHandler.java`.
+const FUSION_COMPACT_TILE_COLS: [u32; 47] = [
+    0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 1, 2, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 4,
+];
+
+#[inline]
+fn cell_uv_rect(col: u32, row: u32, cols: u32, rows: u32) -> [f32; 4] {
+    let w = cols as f32;
+    let h = rows as f32;
+    [
+        col as f32 / w,
+        row as f32 / h,
+        (col + 1) as f32 / w,
+        (row + 1) as f32 / h,
+    ]
+}
+
 /// Parses a Fusion Mod `.png.mcmeta` payload if it contains `"fusion": { "type": "connecting", ... }`.
 ///
-/// Supported Fusion connecting layouts:
-/// - `pieced` / `compact`: 5x1 horizontal strip (`80x16`) matching `CtmMethod::Compact`
-///   (`0=isolated, 1=inner, 2=vertical, 3=horizontal, 4=inner_corner`).
-/// - `horizontal`: 4x1 horizontal strip (`64x16`) (`[isolated, right, both, left]`).
-/// - `vertical`: 1x4 vertical strip (`16x64`) (`[isolated, down, both, up]`).
-/// - `simple`: 2x2 grid (`[isolated, inner, vertical, horizontal]`).
-/// - `full` (or omitted): 8x8 sheet (47 tiles).
+/// Supported Fusion connecting layouts (matched against `SuperMartijn642/Fusion`):
+/// - `pieced`: 5×1 horizontal strip (`PiecedLayoutHandler`, 4-quadrant `CtmMethod::Compact`).
+/// - `compact`: 5×1 horizontal strip (`CompactLayoutHandler`, whole-face 47→5 selector).
+/// - `horizontal`: 4×1 horizontal strip (`[isolated, right, both, left]`).
+/// - `vertical`: 1×4 vertical strip (`[isolated, down, both, up]`).
+/// - `simple`: 4×4 grid (`SimpleLayoutHandler`, 16 cardinal patterns).
+/// - `full` (or omitted): 8×6 modern or 8×8 legacy square sheet (`FullLayoutHandler`, 47 tiles).
 pub(crate) fn parse_fusion_ctm_mcmeta(
     base_sprite: &ResourceLocation,
     source_path: &str,
     json_bytes: &[u8],
+    image_dims: Option<(u32, u32)>,
 ) -> Option<CtmRule> {
     let root: McmetaRoot = serde_json::from_slice(json_bytes).ok()?;
     let fusion = root.fusion?;
@@ -348,13 +492,29 @@ pub(crate) fn parse_fusion_ctm_mcmeta(
         .to_ascii_lowercase();
 
     match layout.as_str() {
-        "pieced" | "compact" => {
+        "pieced" => {
             let tiles = vec![Some(base_sprite.clone()); 5];
             let rects = grid_uv_rects(5, 1);
             Some(make_rule(
                 base_sprite,
                 source_path,
-                CtmMethod::Compact,
+                CtmMethod::Compact {
+                    tile_replacements: BTreeMap::new(),
+                },
+                tiles,
+                rects,
+            ))
+        }
+        "compact" => {
+            let tiles = vec![Some(base_sprite.clone()); 47];
+            let rects = FUSION_COMPACT_TILE_COLS
+                .iter()
+                .map(|&col| cell_uv_rect(col, 0, 5, 1))
+                .collect();
+            Some(make_rule(
+                base_sprite,
+                source_path,
+                CtmMethod::Full,
                 tiles,
                 rects,
             ))
@@ -384,22 +544,32 @@ pub(crate) fn parse_fusion_ctm_mcmeta(
             ))
         }
         "simple" => {
-            let r = grid_uv_rects(2, 2);
-            let tiles = vec![Some(base_sprite.clone()); 5];
-            // 2x2 simple sheet: [isolated, inner, vertical, horizontal] + inner for inner_corner
-            let rects = vec![r[0], r[1], r[2], r[3], r[1]];
+            let tiles = vec![Some(base_sprite.clone()); 47];
+            let rects = FUSION_SIMPLE_TILE_COORDS
+                .iter()
+                .map(|&(col, row)| cell_uv_rect(col, row, 4, 4))
+                .collect();
             Some(make_rule(
                 base_sprite,
                 source_path,
-                CtmMethod::Compact,
+                CtmMethod::Full,
                 tiles,
                 rects,
             ))
         }
         "full" => {
+            // Fusion `ConnectingTextureType.java:66`: legacy square `full` sheets (e.g. 128x128)
+            // place the 6 active rows in the top 6/8 of the image; modern 8:6 sheets (e.g. 128x96)
+            // fill all 6 rows. Default to 8 when dimensions are unknown (most packs use 128x128).
+            let grid_rows = match image_dims {
+                Some((w, h)) if w > 0 && h > 0 && w != h && w * 6 == h * 8 => 6,
+                _ => 8,
+            };
             let tiles = vec![Some(base_sprite.clone()); 47];
-            let mut rects = grid_uv_rects(8, 8);
-            rects.truncate(47);
+            let rects = FUSION_FULL_TILE_COORDS
+                .iter()
+                .map(|&(col, row)| cell_uv_rect(col, row, 8, grid_rows))
+                .collect();
             Some(make_rule(
                 base_sprite,
                 source_path,

@@ -8,7 +8,7 @@ use crate::types::MesherConfig;
 
 use super::anim::{extract_anim_metrics, lookup_animated_from_cache};
 use super::types::{
-    PreResolvedFace, PreResolvedModelFace, ResolvedFaceOutput, ResolvedFaceShading,
+    CompactSubQuad, PreResolvedFace, PreResolvedModelFace, ResolvedFaceOutput, ResolvedFaceShading,
 };
 
 const UNIT_CUBE_IMAGE_UVS: [Vec2; 4] = [
@@ -123,7 +123,68 @@ fn build_ctm_tile_shading<'a>(
     }
 }
 
-/// Resolves a `CtmResolvedFace` (`Single` or 4-quadrant `Quadrants`) into `ResolvedFaceOutput`.
+#[inline]
+fn bilerp_vec2(uv: [Vec2; 4], a: f32, b: f32) -> Vec2 {
+    let e0 = uv[0].lerp(uv[1], b);
+    let e1 = uv[3].lerp(uv[2], b);
+    e0.lerp(e1, a)
+}
+
+/// Finds the parameter `t in (0, 1)` where a quad edge pair crosses `0.5` along `u` or `v`.
+fn find_axis_mid_split(c0: f32, c1: f32, d0: f32, d1: f32) -> Option<f32> {
+    const EPS: f32 = 1e-5;
+    let s0 = c0 - 0.5;
+    let s1 = c1 - 0.5;
+    let r0 = d0 - 0.5;
+    let r1 = d1 - 0.5;
+    if s0 * s1 < -EPS * EPS && r0 * r1 < -EPS * EPS {
+        let t0 = (0.5 - c0) / (c1 - c0);
+        let t1 = (0.5 - d0) / (d1 - d0);
+        let t = ((t0 + t1) * 0.5).clamp(EPS, 1.0 - EPS);
+        Some(t)
+    } else {
+        None
+    }
+}
+
+/// Builds a fallback `ResolvedFaceShading` for a `<skip>` quadrant using the base `pre_face`
+/// texture remapped onto the sub-quad's UV slice.
+fn build_base_subquad_shading<'a>(
+    sub_uv: [Vec2; 4],
+    pre_face: &'a PreResolvedFace,
+    config: &MesherConfig,
+) -> ResolvedFaceShading<'a> {
+    let override_uvs = if let Some(atlas) = &config.atlas_address_map {
+        mtk_resource::ResourceLocation::parse(&pre_face.source_texture_key)
+            .ok()
+            .and_then(|loc| atlas.lookup(&loc))
+            .map(|atlas_loc| {
+                let b = atlas_loc.frame_0_uv_bounds;
+                let u_span = b[2] - b[0];
+                let v_span = b[3] - b[1];
+                sub_uv.map(|uv| Vec2::new(b[0] + uv.x * u_span, b[1] + (1.0 - uv.y) * v_span))
+            })
+            .or(pre_face.override_uvs)
+    } else {
+        Some(sub_uv.map(|uv| Vec2::new(uv.x, 1.0 - uv.y)))
+    };
+
+    ResolvedFaceShading {
+        texture_key: Cow::Borrowed(pre_face.source_texture_key.as_str()),
+        override_uvs,
+        mat_slot: pre_face.mat_slot,
+        chunk_id: pre_face.chunk_id,
+        tint_data: pre_face.tint_data,
+        tint_color: pre_face.tint_color,
+        anim_timing: pre_face.anim_timing,
+        anim_frame_size: pre_face.anim_frame_size,
+        average_color: pre_face.average_color,
+    }
+}
+
+/// Resolves a `CtmResolvedFace` (`Single` or 4-quadrant `Quadrants`) into `ResolvedFaceOutput`,
+/// clipping `Quadrants` only along the sprite's `u=0.5` / `v=0.5` center lines (Continuity
+/// `CompactCtmQuadProcessor` parity for slabs, stairs, partial and rotated UVs).
 fn resolve_ctm_face_output<'a>(
     resolved: &mtk_resource::CtmResolvedFace,
     face_image_uvs: [Vec2; 4],
@@ -145,38 +206,68 @@ fn resolve_ctm_face_output<'a>(
         .map(ResolvedFaceOutput::Single),
         mtk_resource::CtmResolvedFace::Quadrants(quads) => {
             let [u0, u1, u2, u3] = face_image_uvs;
-            let m01 = (u0 + u1) * 0.5;
-            let m12 = (u1 + u2) * 0.5;
-            let m23 = (u2 + u3) * 0.5;
-            let m30 = (u3 + u0) * 0.5;
-            let uc = (u0 + u1 + u2 + u3) * 0.25;
+            // `a` runs along 0->3 and 1->2; `b` runs along 0->1 and 3->2.
+            let a_split = find_axis_mid_split(u0.x, u3.x, u1.x, u2.x)
+                .or_else(|| find_axis_mid_split(u0.y, u3.y, u1.y, u2.y));
+            let b_split = find_axis_mid_split(u0.y, u1.y, u3.y, u2.y)
+                .or_else(|| find_axis_mid_split(u0.x, u1.x, u3.x, u2.x));
 
-            let sub_uvs = [
-                [u0, m01, uc, m30],
-                [m01, u1, m12, uc],
-                [uc, m12, u2, m23],
-                [m30, uc, m23, u3],
-            ];
-
-            let mut out: [Option<ResolvedFaceShading<'a>>; 4] = [None, None, None, None];
-            for (k, sub_uv) in sub_uvs.into_iter().enumerate() {
-                let centroid = (sub_uv[0] + sub_uv[1] + sub_uv[2] + sub_uv[3]) * 0.25;
-                let q_idx =
-                    (if centroid.y >= 0.5 { 2 } else { 0 }) + usize::from(centroid.x >= 0.5);
-                out[k] = build_ctm_tile_shading(
-                    &quads[q_idx],
-                    sub_uv,
-                    true,
-                    state_str,
-                    tint_index,
-                    pre_face,
-                    config,
-                );
-            }
-            let [Some(s0), Some(s1), Some(s2), Some(s3)] = out else {
-                return None;
+            let a_segs: &[(f32, f32)] = match a_split {
+                Some(t) => &[(0.0, t), (t, 1.0)],
+                None => &[(0.0, 1.0)],
             };
-            Some(ResolvedFaceOutput::Quadrants(Box::new([s0, s1, s2, s3])))
+            let b_segs: &[(f32, f32)] = match b_split {
+                Some(t) => &[(0.0, t), (t, 1.0)],
+                None => &[(0.0, 1.0)],
+            };
+
+            let mut cells: Vec<([[f32; 2]; 4], [Vec2; 4], usize)> =
+                Vec::with_capacity(a_segs.len() * b_segs.len());
+            for &(a0, a1) in a_segs {
+                for &(b0, b1) in b_segs {
+                    let bary = [[a0, b0], [a0, b1], [a1, b1], [a1, b0]];
+                    let sub_uv = [
+                        bilerp_vec2(face_image_uvs, a0, b0),
+                        bilerp_vec2(face_image_uvs, a0, b1),
+                        bilerp_vec2(face_image_uvs, a1, b1),
+                        bilerp_vec2(face_image_uvs, a1, b0),
+                    ];
+                    let centroid = (sub_uv[0] + sub_uv[1] + sub_uv[2] + sub_uv[3]) * 0.25;
+                    let q_idx =
+                        (if centroid.y >= 0.5 { 2 } else { 0 }) + usize::from(centroid.x >= 0.5);
+                    cells.push((bary, sub_uv, q_idx));
+                }
+            }
+
+            // Collapse to a single quad if all covered sub-regions pick the exact same tile.
+            let first_tile = &quads[cells[0].2];
+            if cells.iter().all(|(_, _, q)| &quads[*q] == first_tile) {
+                return match first_tile {
+                    Some(tile) => build_ctm_tile_shading(
+                        tile,
+                        face_image_uvs,
+                        false,
+                        state_str,
+                        tint_index,
+                        pre_face,
+                        config,
+                    )
+                    .map(ResolvedFaceOutput::Single),
+                    None => None,
+                };
+            }
+
+            let mut out = Vec::with_capacity(cells.len());
+            for (bary, sub_uv, q_idx) in cells {
+                let shading = match &quads[q_idx] {
+                    Some(tile) => build_ctm_tile_shading(
+                        tile, sub_uv, true, state_str, tint_index, pre_face, config,
+                    )?,
+                    None => build_base_subquad_shading(sub_uv, pre_face, config),
+                };
+                out.push(CompactSubQuad { bary, shading });
+            }
+            Some(ResolvedFaceOutput::SubQuads(out))
         }
     }
 }
@@ -308,6 +399,7 @@ where
 #[allow(clippy::too_many_arguments)]
 pub fn resolve_model_face_overlays<'a, 'b, F>(
     mf: &'a PreResolvedModelFace,
+    resolved_texture_key: Option<&str>,
     state_str: &str,
     block_pos: IVec3,
     biome: Option<&str>,
@@ -315,6 +407,7 @@ pub fn resolve_model_face_overlays<'a, 'b, F>(
     ctm_active: bool,
     get_neighbor_state: F,
     get_neighbor_tile: Option<mtk_resource::NeighborTileLookup<'_>>,
+    get_neighbor_solid: Option<mtk_resource::NeighborSolidLookup<'_>>,
 ) -> Vec<ResolvedFaceShading<'a>>
 where
     F: Fn(IVec3) -> Option<&'b str>,
@@ -323,8 +416,11 @@ where
         return Vec::new();
     };
     let face = &mf.face;
-    let base_loc = if !face.texture.is_empty() {
-        mtk_resource::ResourceLocation::parse(&face.texture).ok()
+    let effective_tex = resolved_texture_key
+        .filter(|s| !s.is_empty())
+        .unwrap_or(face.texture.as_str());
+    let base_loc = if !effective_tex.is_empty() {
+        mtk_resource::ResourceLocation::parse(effective_tex).ok()
     } else {
         None
     };
@@ -339,6 +435,7 @@ where
         biome,
         get_neighbor_state,
         get_neighbor_tile,
+        get_neighbor_solid,
     );
     tiles
         .iter()
@@ -353,6 +450,7 @@ where
 #[allow(clippy::too_many_arguments)]
 pub fn resolve_unit_cube_face_overlays<'a, 'b, F>(
     pre_face: &'a PreResolvedFace,
+    resolved_texture_key: Option<&str>,
     dir: Direction,
     state_str: &str,
     block_pos: IVec3,
@@ -361,6 +459,7 @@ pub fn resolve_unit_cube_face_overlays<'a, 'b, F>(
     ctm_active: bool,
     get_neighbor_state: F,
     get_neighbor_tile: Option<mtk_resource::NeighborTileLookup<'_>>,
+    get_neighbor_solid: Option<mtk_resource::NeighborSolidLookup<'_>>,
 ) -> Vec<ResolvedFaceShading<'a>>
 where
     F: Fn(IVec3) -> Option<&'b str>,
@@ -368,9 +467,14 @@ where
     let Some(solver) = config.ctm_solver.as_ref().filter(|_| ctm_active) else {
         return Vec::new();
     };
-    let block_name = mtk_resource::extract_block_name(state_str);
-    let clean_block = block_name.strip_prefix("minecraft:").unwrap_or(block_name);
-    let base_loc = mtk_resource::ResourceLocation::new("minecraft", format!("block/{clean_block}"));
+    let base_loc = resolved_texture_key
+        .filter(|s| !s.is_empty())
+        .and_then(|s| mtk_resource::ResourceLocation::parse(s).ok())
+        .unwrap_or_else(|| {
+            let block_name = mtk_resource::extract_block_name(state_str);
+            let clean_block = block_name.strip_prefix("minecraft:").unwrap_or(block_name);
+            mtk_resource::ResourceLocation::new("minecraft", format!("block/{clean_block}"))
+        });
     let tiles = solver.resolve_overlays_with_tangents(
         state_str,
         dir,
@@ -380,6 +484,7 @@ where
         biome,
         get_neighbor_state,
         get_neighbor_tile,
+        get_neighbor_solid,
     );
     tiles
         .iter()

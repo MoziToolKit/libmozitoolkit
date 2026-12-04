@@ -7,10 +7,10 @@ mod types;
 
 use parser::parse_ctm_properties;
 
-pub use solver::{CtmSolver, NeighborTileLookup};
+pub use solver::{CtmSolver, NeighborSolidLookup, NeighborTileLookup};
 pub use types::{
-    extract_block_name, BlockMatch, ConnectLogic, CtmMethod, CtmResolvedFace, CtmRule, CtmSymmetry,
-    CtmTileRef,
+    extract_block_name, extract_state_axis, BlockMatch, ConnectLogic, CtmMethod,
+    CtmOrientationMode, CtmOverlayLayer, CtmResolvedFace, CtmRule, CtmSymmetry, CtmTileRef,
 };
 
 impl CtmRule {
@@ -121,19 +121,9 @@ tiles=0 1 2 3
         use mtk_core::Direction;
         let dummy = |_: IVec3| None::<&str>;
 
-        // (0, 0, 0) -> u=0, v=0 -> tile 0
+        // Continuity RepeatSpriteProvider on North face: spriteX = -x - 1, spriteY = -y
+        // (-1, 0, 0) -> u=0, v=0 -> tile 0
         let t0 = unwrap_single_loc(solver.resolve_face(
-            "minecraft:sandstone",
-            Direction::North,
-            IVec3::new(0, 0, 0),
-            None,
-            None,
-            dummy,
-        ));
-        assert_eq!(t0.path, "optifine/ctm/0");
-
-        // (-1, 0, 0) -> Right (West) -> u=1, v=0 -> tile 1
-        let t1 = unwrap_single_loc(solver.resolve_face(
             "minecraft:sandstone",
             Direction::North,
             IVec3::new(-1, 0, 0),
@@ -141,24 +131,35 @@ tiles=0 1 2 3
             None,
             dummy,
         ));
+        assert_eq!(t0.path, "optifine/ctm/0");
+
+        // (-2, 0, 0) -> Right (West) -> u=1, v=0 -> tile 1
+        let t1 = unwrap_single_loc(solver.resolve_face(
+            "minecraft:sandstone",
+            Direction::North,
+            IVec3::new(-2, 0, 0),
+            None,
+            None,
+            dummy,
+        ));
         assert_eq!(t1.path, "optifine/ctm/1");
 
-        // (0, -1, 0) -> Down -> u=0, v=1 -> tile 2
+        // (-1, -1, 0) -> Down -> u=0, v=1 -> tile 2
         let t2 = unwrap_single_loc(solver.resolve_face(
             "minecraft:sandstone",
             Direction::North,
-            IVec3::new(0, -1, 0),
+            IVec3::new(-1, -1, 0),
             None,
             None,
             dummy,
         ));
         assert_eq!(t2.path, "optifine/ctm/2");
 
-        // (-1, -1, 0) -> Right + Down -> u=1, v=1 -> tile 3
+        // (-2, -1, 0) -> Right + Down -> u=1, v=1 -> tile 3
         let t3 = unwrap_single_loc(solver.resolve_face(
             "minecraft:sandstone",
             Direction::North,
-            IVec3::new(-1, -1, 0),
+            IVec3::new(-2, -1, 0),
             None,
             None,
             dummy,
@@ -374,10 +375,22 @@ tiles=0-4
             .unwrap()
         {
             CtmResolvedFace::Quadrants(q) => {
-                assert_eq!(q[0].location.path, "optifine/ctm/compact/0"); // TL: isolated
-                assert_eq!(q[1].location.path, "optifine/ctm/compact/3"); // TR: horizontal
-                assert_eq!(q[2].location.path, "optifine/ctm/compact/2"); // BL: vertical
-                assert_eq!(q[3].location.path, "optifine/ctm/compact/1"); // BR: full inner
+                assert_eq!(
+                    q[0].as_ref().unwrap().location.path,
+                    "optifine/ctm/compact/0"
+                ); // TL: isolated
+                assert_eq!(
+                    q[1].as_ref().unwrap().location.path,
+                    "optifine/ctm/compact/3"
+                ); // TR: horizontal
+                assert_eq!(
+                    q[2].as_ref().unwrap().location.path,
+                    "optifine/ctm/compact/2"
+                ); // BL: vertical
+                assert_eq!(
+                    q[3].as_ref().unwrap().location.path,
+                    "optifine/ctm/compact/1"
+                ); // BR: full inner
             }
             other => panic!("expected Quadrants, got {:?}", other),
         }
@@ -398,7 +411,10 @@ tiles=0-4
             .unwrap()
         {
             CtmResolvedFace::Quadrants(q) => {
-                assert_eq!(q[3].location.path, "optifine/ctm/compact/4");
+                assert_eq!(
+                    q[3].as_ref().unwrap().location.path,
+                    "optifine/ctm/compact/4"
+                );
             }
             other => panic!("expected Quadrants, got {:?}", other),
         }
@@ -463,21 +479,22 @@ tiles=0-4
             .unwrap()
         {
             CtmResolvedFace::Quadrants(q) => {
-                assert_eq!(q[0].location, framed);
-                assert_eq!(q[0].uv_rect, [0.0, 0.0, 1.0, 1.0]);
-                assert_eq!(q[1].uv_rect, [0.0, 0.5, 0.5, 1.0]); // BL cell = horizontal
-                assert_eq!(q[2].uv_rect, [0.5, 0.0, 1.0, 0.5]); // TR cell = vertical
-                assert_eq!(q[3].uv_rect, [0.0, 0.0, 0.5, 0.5]); // TL cell = inner
+                assert_eq!(q[0].as_ref().unwrap().location, framed);
+                assert_eq!(q[0].as_ref().unwrap().uv_rect, [0.0, 0.0, 1.0, 1.0]);
+                assert_eq!(q[1].as_ref().unwrap().uv_rect, [0.0, 0.5, 0.5, 1.0]); // BL cell = horizontal
+                assert_eq!(q[2].as_ref().unwrap().uv_rect, [0.5, 0.0, 1.0, 0.5]); // TR cell = vertical
+                assert_eq!(q[3].as_ref().unwrap().uv_rect, [0.0, 0.0, 0.5, 0.5]);
+                // TL cell = inner
             }
             other => panic!("expected Quadrants, got {:?}", other),
         }
 
-        // Proxy blackboard resolves to blackboard_ctm pattern sub-rect
+        // Proxy blackboard resolves to blackboard_ctm pattern sub-rect (North: sx = -x - 1)
         match solver
             .resolve_face(
                 "yuushya:blackboard",
                 Direction::North,
-                IVec3::ZERO,
+                IVec3::new(-1, 0, 0),
                 Some(&bb_base),
                 None,
                 |_| None::<&str>,

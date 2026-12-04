@@ -1,4 +1,4 @@
-use crate::ctm::solver::NeighborTileLookup;
+use crate::ctm::solver::{NeighborSolidLookup, NeighborTileLookup};
 use crate::ctm::types::{extract_block_name, ConnectLogic, CtmRule};
 use crate::identifier::{ResourceLocation, DEFAULT_NAMESPACE};
 use glam::IVec3;
@@ -44,6 +44,7 @@ pub(crate) fn solve_standard_overlay_tiles<F, S>(
     base_tile: Option<&ResourceLocation>,
     get_block: &F,
     get_neighbor_tile: Option<NeighborTileLookup<'_>>,
+    get_neighbor_solid: Option<NeighborSolidLookup<'_>>,
 ) -> Vec<usize>
 where
     F: Fn(IVec3) -> Option<S>,
@@ -58,9 +59,14 @@ where
     let self_block = canonical_block_name(state);
 
     let is_unoccluded_front = |n_pos: IVec3| -> bool {
-        match get_block(n_pos + face_off) {
-            None => true,
-            Some(front) => is_air_state(front.as_ref()),
+        let front_pos = n_pos + face_off;
+        if let Some(solid_fn) = get_neighbor_solid {
+            !solid_fn(front_pos).1
+        } else {
+            match get_block(front_pos) {
+                None => true,
+                Some(front) => is_air_state(front.as_ref()),
+            }
         }
     };
 
@@ -68,29 +74,47 @@ where
         if is_air_state(n_state) {
             return false;
         }
-        let n_block = canonical_block_name(n_state);
-        // Never overlay a block onto itself.
-        if n_block == self_block {
+        // Continuity `StandardOverlayQuadProcessor.java:101`: only full-block neighbors apply overlays.
+        if let Some(solid_fn) = get_neighbor_solid {
+            if !solid_fn(n_pos).0 {
+                return false;
+            }
+        }
+        // Continuity `StandardOverlayQuadProcessor.java:104-114`: AND-combine `connectBlocks`,
+        // `connectTiles`, and `!connectionPredicate.shouldConnect`.
+        if !rule.connect_blocks.is_empty()
+            && !rule.connect_blocks.iter().any(|m| m.matches(n_state))
+        {
             return false;
         }
-        match &rule.connect_logic {
-            ConnectLogic::BlockNames(names) => names.iter().any(|b| b == n_block.as_ref()),
-            ConnectLogic::Textures(allowed) => {
-                if let Some(tile_fn) = get_neighbor_tile {
-                    tile_fn(n_pos, face).is_some_and(|nt| allowed.contains(&nt))
-                } else {
-                    false
-                }
+        if !rule.connect_tiles.is_empty() {
+            let Some(tile_fn) = get_neighbor_tile else {
+                return false;
+            };
+            if !tile_fn(n_pos, face).is_some_and(|nt| rule.connect_tiles.contains(&nt)) {
+                return false;
             }
+        }
+        let n_block = canonical_block_name(n_state);
+        match &rule.connect_logic {
+            ConnectLogic::SameBlock => n_block != self_block,
+            ConnectLogic::SameState => state != n_state,
             ConnectLogic::SameTile => {
                 if let (Some(tile_fn), Some(bt)) = (get_neighbor_tile, base_tile) {
                     tile_fn(n_pos, face).as_ref() != Some(bt)
                 } else {
-                    true
+                    n_block != self_block
                 }
             }
-            ConnectLogic::SameBlock => true,
-            ConnectLogic::SameState => state != n_state,
+            ConnectLogic::BlockNames(names) => {
+                n_block != self_block && names.iter().any(|b| b == n_block.as_ref())
+            }
+            ConnectLogic::Textures(allowed) => {
+                n_block != self_block
+                    && get_neighbor_tile
+                        .and_then(|tile_fn| tile_fn(n_pos, face))
+                        .is_some_and(|nt| allowed.contains(&nt))
+            }
         }
     };
 

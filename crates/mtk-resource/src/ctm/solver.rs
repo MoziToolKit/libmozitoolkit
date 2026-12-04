@@ -20,6 +20,11 @@ const MAX_CTM_PASSES: usize = 4;
 /// `connect=tile` (`ConnectLogic::SameTile`) and `connectTiles=` (`ConnectLogic::Textures`).
 pub type NeighborTileLookup<'a> = &'a dyn Fn(IVec3, Direction) -> Option<ResourceLocation>;
 
+/// Optional callback returning `(is_full_cube, is_solid_render)` for a neighboring block position,
+/// used by `method=overlay` (`StandardOverlayQuadProcessor`) to match Continuity's full-block and
+/// front-occlusion checks.
+pub type NeighborSolidLookup<'a> = &'a dyn Fn(IVec3) -> (bool, bool);
+
 impl CtmRule {
     /// Solves the final CTM face output (single tile or 4-quadrant compact split) with explicit
     /// 2D face tangents `(up, left)`.
@@ -107,53 +112,91 @@ impl CtmRule {
             }
         };
 
+        let effective_tangents = self
+            .orientation_mode
+            .resolve_tangents(face, state, tangents);
+
         match &self.method {
             CtmMethod::Full => {
-                let tile_idx = solve_full_ctm_with_tangents(face, tangents, &check_connect);
+                let tile_idx =
+                    solve_full_ctm_with_tangents(face, effective_tangents, &check_connect);
                 self.tile_ref(tile_idx).map(CtmResolvedFace::Single)
             }
-            CtmMethod::Compact => {
+            CtmMethod::Compact { tile_replacements } => {
+                if !tile_replacements.is_empty() {
+                    let ctm_idx =
+                        solve_full_ctm_with_tangents(face, effective_tangents, &check_connect)
+                            as u8;
+                    if let Some(&rep_tile) = tile_replacements.get(&ctm_idx) {
+                        return self.tile_ref(rep_tile).map(CtmResolvedFace::Single);
+                    }
+                }
                 let [q0, q1, q2, q3] =
-                    solve_compact_quadrants_with_tangents(face, tangents, &check_connect);
+                    solve_compact_quadrants_with_tangents(face, effective_tangents, &check_connect);
                 if q0 == q1 && q1 == q2 && q2 == q3 {
                     self.tile_ref(q0).map(CtmResolvedFace::Single)
                 } else {
-                    Some(CtmResolvedFace::Quadrants([
-                        self.tile_ref(q0)?,
-                        self.tile_ref(q1)?,
-                        self.tile_ref(q2)?,
-                        self.tile_ref(q3)?,
-                    ]))
+                    let resolved = [
+                        self.tile_ref(q0),
+                        self.tile_ref(q1),
+                        self.tile_ref(q2),
+                        self.tile_ref(q3),
+                    ];
+                    if resolved.iter().all(Option::is_none) {
+                        None
+                    } else {
+                        Some(CtmResolvedFace::Quadrants(resolved))
+                    }
                 }
             }
             CtmMethod::Horizontal => {
-                let tile_idx = solve_horizontal_with_tangents(face, tangents, &check_connect);
+                let tile_idx =
+                    solve_horizontal_with_tangents(face, effective_tangents, &check_connect);
                 self.tile_ref(tile_idx).map(CtmResolvedFace::Single)
             }
             CtmMethod::Vertical => {
-                let tile_idx = solve_vertical_with_tangents(face, tangents, &check_connect);
+                let tile_idx =
+                    solve_vertical_with_tangents(face, effective_tangents, &check_connect);
                 self.tile_ref(tile_idx).map(CtmResolvedFace::Single)
             }
             CtmMethod::HorizontalVertical => {
-                let tile_idx =
-                    solve_horizontal_vertical_with_tangents(face, tangents, &check_connect);
+                let tile_idx = solve_horizontal_vertical_with_tangents(
+                    face,
+                    effective_tangents,
+                    &check_connect,
+                );
                 self.tile_ref(tile_idx).map(CtmResolvedFace::Single)
             }
             CtmMethod::VerticalHorizontal => {
-                let tile_idx =
-                    solve_vertical_horizontal_with_tangents(face, tangents, &check_connect);
+                let tile_idx = solve_vertical_horizontal_with_tangents(
+                    face,
+                    effective_tangents,
+                    &check_connect,
+                );
                 self.tile_ref(tile_idx).map(CtmResolvedFace::Single)
             }
             CtmMethod::Top => {
-                if solve_top_with_tangents(face, tangents, &check_connect) {
+                if solve_top_with_tangents(face, state, effective_tangents, &check_connect) {
                     self.tile_ref(0).map(CtmResolvedFace::Single)
                 } else {
                     None
                 }
             }
-            CtmMethod::Repeat { width, height } => {
-                let tile_idx =
-                    solve_repeat_with_tangents(face, tangents, world_pos, *width, *height)?;
+            CtmMethod::Repeat {
+                width,
+                height,
+                symmetry,
+            } => {
+                let tile_idx = solve_repeat_with_tangents(
+                    face,
+                    state,
+                    tangents,
+                    self.orientation_mode,
+                    *symmetry,
+                    world_pos,
+                    *width,
+                    *height,
+                )?;
                 self.tile_ref(tile_idx).map(CtmResolvedFace::Single)
             }
             CtmMethod::Random {
@@ -161,6 +204,7 @@ impl CtmRule {
                 total_weight,
                 symmetry,
                 linked,
+                random_loops,
             } => {
                 if self.tiles.is_empty() {
                     return None;
@@ -173,6 +217,7 @@ impl CtmRule {
                     *total_weight,
                     *symmetry,
                     *linked,
+                    *random_loops,
                     self.tiles.len(),
                     get_block,
                 );
@@ -180,7 +225,8 @@ impl CtmRule {
             }
             CtmMethod::Fixed => self.tile_ref(0).map(CtmResolvedFace::Single),
             CtmMethod::Overlay => {
-                let tile_idx = solve_overlay_with_tangents(face, tangents, &check_connect)?;
+                let tile_idx =
+                    solve_overlay_with_tangents(face, effective_tangents, &check_connect)?;
                 self.tile_ref(tile_idx).map(CtmResolvedFace::Single)
             }
         }
@@ -432,6 +478,7 @@ impl CtmSolver {
         biome: Option<&str>,
         get_block: F,
         get_neighbor_tile: Option<NeighborTileLookup<'_>>,
+        get_neighbor_solid: Option<NeighborSolidLookup<'_>>,
     ) -> Vec<CtmTileRef>
     where
         F: Fn(IVec3) -> Option<S>,
@@ -502,6 +549,7 @@ impl CtmSolver {
                     base_tile,
                     &get_block,
                     get_neighbor_tile,
+                    get_neighbor_solid,
                 ) {
                     if let Some(tile_ref) = rule.tile_ref(tile_idx) {
                         overlays.push(tile_ref);
@@ -547,7 +595,7 @@ fn inherit_tint_override(resolved: &mut CtmResolvedFace, prev: &CtmTileRef) {
     match resolved {
         CtmResolvedFace::Single(tile) => apply(tile),
         CtmResolvedFace::Quadrants(quads) => {
-            for tile in quads {
+            for tile in quads.iter_mut().flatten() {
                 apply(tile);
             }
         }

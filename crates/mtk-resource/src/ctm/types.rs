@@ -2,9 +2,9 @@ use crate::identifier::{ResourceLocation, DEFAULT_NAMESPACE};
 use glam::IVec3;
 use mtk_core::{DirMask, Direction};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-/// Symmetry modes for random CTM.
+/// Symmetry modes for `random` and `repeat` CTM (mirrors Continuity `Symmetry`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum CtmSymmetry {
     #[default]
@@ -15,11 +15,165 @@ pub enum CtmSymmetry {
 
 impl CtmSymmetry {
     pub fn parse(s: &str) -> Self {
-        match s.to_lowercase().as_str() {
+        match s.trim().to_ascii_lowercase().as_str() {
             "opposite" => CtmSymmetry::Opposite,
             "all" => CtmSymmetry::All,
             _ => CtmSymmetry::None,
         }
+    }
+
+    /// Maps a face direction according to Continuity `Symmetry.apply(Direction)`.
+    #[inline]
+    pub fn apply(self, face: Direction) -> Direction {
+        match self {
+            CtmSymmetry::None => face,
+            CtmSymmetry::Opposite => match face {
+                Direction::East => Direction::West,
+                Direction::Up => Direction::Down,
+                Direction::South => Direction::North,
+                other => other,
+            },
+            CtmSymmetry::All => Direction::Down,
+        }
+    }
+}
+
+/// Orientation mode controlling how face-local 2D directions are derived
+/// (mirrors Continuity `OrientationMode`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum CtmOrientationMode {
+    None,
+    StateAxis,
+    #[default]
+    Texture,
+}
+
+impl CtmOrientationMode {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "none" => Some(Self::None),
+            "state_axis" => Some(Self::StateAxis),
+            "texture" => Some(Self::Texture),
+            _ => None,
+        }
+    }
+
+    /// Resolves effective `(up, left)` tangents for a face given the quad's texture tangents and
+    /// blockstate string (mirrors Continuity `OrientationMode.getOrientation` + `DirectionMaps`).
+    pub fn resolve_tangents(
+        self,
+        face: Direction,
+        state: &str,
+        quad_tangents: (Direction, Direction),
+    ) -> (Direction, Direction) {
+        match self {
+            Self::None => face.canonical_face_tangents(),
+            Self::Texture => quad_tangents,
+            Self::StateAxis => {
+                let (up, left) = face.canonical_face_tangents();
+                let rot = state_axis_orientation_index(face, state);
+                rotate_tangents_cw(up, left, rot)
+            }
+        }
+    }
+}
+
+/// Render layer hint for overlay CTM rules (mirrors Continuity `OverlayPropertiesSection.layer`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum CtmOverlayLayer {
+    #[default]
+    Cutout,
+    Translucent,
+}
+
+impl CtmOverlayLayer {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "cutout" => Some(Self::Cutout),
+            "translucent" => Some(Self::Translucent),
+            _ => None,
+        }
+    }
+}
+
+/// Extracts `axis=x|y|z` from a serialized blockstate string (e.g. `minecraft:oak_log[axis=x]`).
+#[inline]
+pub fn extract_state_axis(state: &str) -> Option<char> {
+    let start = state.find('[')?;
+    let body = state[start + 1..]
+        .strip_suffix(']')
+        .unwrap_or(&state[start + 1..]);
+    for part in body.split(',') {
+        if let Some((k, v)) = part.split_once('=') {
+            if k.trim() == "axis" {
+                return v.trim().chars().next().map(|c| c.to_ascii_lowercase());
+            }
+        }
+    }
+    None
+}
+
+/// Continuity `OrientationMode.AXIS_ORIENTATIONS` (indexed by `[axis][Direction.ordinal()]`):
+/// Java Direction ordinal order is `[DOWN, UP, NORTH, SOUTH, WEST, EAST]`.
+fn state_axis_orientation_index(face: Direction, state: &str) -> u8 {
+    const AXIS_ORIENTATIONS: [[u8; 6]; 3] = [
+        [3, 3, 1, 3, 0, 2], // X
+        [0, 0, 0, 0, 0, 0], // Y
+        [2, 0, 2, 0, 1, 3], // Z
+    ];
+    let axis_idx = match extract_state_axis(state) {
+        Some('x') => 0,
+        Some('y') => 1,
+        Some('z') => 2,
+        _ => return 0,
+    };
+    let face_ord = match face {
+        Direction::Down => 0,
+        Direction::Up => 1,
+        Direction::North => 2,
+        Direction::South => 3,
+        Direction::West => 4,
+        Direction::East => 5,
+    };
+    AXIS_ORIENTATIONS[axis_idx][face_ord]
+}
+
+/// Rotates `(up, left)` by `steps` quarter-turns matching Continuity `DirectionMaps`:
+/// `map[0] = [l, d, r, u]`, `map[1] = [d, r, u, l]`, `map[2] = [r, u, l, d]`, `map[3] = [u, l, d, r]`.
+#[inline]
+fn rotate_tangents_cw(up: Direction, left: Direction, steps: u8) -> (Direction, Direction) {
+    let down = up.opposite();
+    let right = left.opposite();
+    match steps & 3 {
+        0 => (up, left),
+        1 => (left, down),
+        2 => (down, right),
+        _ => (right, up),
+    }
+}
+
+/// Continuity `BaseProcessingPredicate.java:48-55`: rotates `lightFace` for `axis=x|z` blocks
+/// before checking `faces=`.
+#[inline]
+fn rotate_face_for_axis(face: Direction, state: &str) -> Direction {
+    match extract_state_axis(state) {
+        Some('x') => match face {
+            // face.getClockWise(Axis.Z): UP->EAST->DOWN->WEST->UP
+            Direction::Up => Direction::East,
+            Direction::East => Direction::Down,
+            Direction::Down => Direction::West,
+            Direction::West => Direction::Up,
+            other => other,
+        },
+        Some('z') => match face {
+            // face.getCounterClockWise(Axis.X): UP->SOUTH->DOWN->NORTH->UP
+            Direction::Up => Direction::South,
+            Direction::South => Direction::Down,
+            Direction::Down => Direction::North,
+            Direction::North => Direction::Up,
+            other => other,
+        },
+        _ => face,
     }
 }
 
@@ -28,11 +182,14 @@ impl CtmSymmetry {
 pub enum CtmMethod {
     /// 47-tile full connected textures
     Full,
-    /// 5-tile compact connected textures
-    Compact,
+    /// 5-tile compact connected textures with optional `ctm.<0..46>=<tile>` full-face replacements
+    Compact {
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        tile_replacements: BTreeMap<u8, usize>,
+    },
     /// 4-tile horizontal connection (e.g. bookshelves, logs)
     Horizontal,
-    /// 4-tile vertical connection (e.g. pillars, pillars)
+    /// 4-tile vertical connection (e.g. pillars)
     Vertical,
     /// Grid horizontal + vertical connection
     HorizontalVertical,
@@ -41,13 +198,20 @@ pub enum CtmMethod {
     /// Top/bottom capping connection
     Top,
     /// NxM large texture repeat pattern
-    Repeat { width: u32, height: u32 },
+    Repeat {
+        width: u32,
+        height: u32,
+        #[serde(default)]
+        symmetry: CtmSymmetry,
+    },
     /// Weighted pseudo-random variant selection
     Random {
         weights: Vec<f32>,
         total_weight: f32,
         symmetry: CtmSymmetry,
         linked: bool,
+        #[serde(default)]
+        random_loops: u8,
     },
     /// Direct fixed texture replacement
     Fixed,
@@ -121,23 +285,26 @@ impl BlockMatch {
         if self.properties.is_empty() {
             return true;
         }
-        if let Some(prop_start) = state.find('[') {
-            let prop_str = state[prop_start + 1..]
-                .strip_suffix(']')
-                .unwrap_or(&state[prop_start + 1..]);
-            for part in prop_str.split(',') {
-                if let Some((k, v)) = part.split_once('=') {
-                    let k = k.trim();
-                    let v = v.trim();
-                    if let Some(allowed_vals) = self.properties.get(k) {
-                        if !allowed_vals.iter().any(|val| val == v) {
-                            return false;
-                        }
+        let Some(prop_start) = state.find('[') else {
+            return false;
+        };
+        let prop_str = state[prop_start + 1..]
+            .strip_suffix(']')
+            .unwrap_or(&state[prop_start + 1..]);
+        let mut matched_keys = 0usize;
+        for part in prop_str.split(',') {
+            if let Some((k, v)) = part.split_once('=') {
+                let k = k.trim();
+                let v = v.trim();
+                if let Some(allowed_vals) = self.properties.get(k) {
+                    if !allowed_vals.iter().any(|val| val == v) {
+                        return false;
                     }
+                    matched_keys += 1;
                 }
             }
         }
-        true
+        matched_keys == self.properties.len()
     }
 }
 
@@ -157,9 +324,10 @@ pub enum CtmResolvedFace {
     /// Whole face uses a single tile (with optional sprite-sheet UV sub-rectangle).
     Single(CtmTileRef),
     /// `ctm_compact` / Chisel `CTM` 4-quadrant split: `[TL, TR, BL, BR]`.
-    /// Each entry holds the full-tile `CtmTileRef` for that quadrant; callers sample the
-    /// quadrant's own UV quarter inside `tile.uv_rect`.
-    Quadrants([CtmTileRef; 4]),
+    /// Each entry holds the full-tile `CtmTileRef` for that quadrant (`None` = `<skip>`, preserving
+    /// the original face texture for that quadrant); callers sample the quadrant's own UV quarter
+    /// inside `tile.uv_rect`.
+    Quadrants([Option<CtmTileRef>; 4]),
 }
 
 /// Fully parsed OptiFine / Continuity / Chisel CTM rule definition.
@@ -190,6 +358,18 @@ pub struct CtmRule {
     pub match_blocks: Vec<BlockMatch>,
     pub match_tiles: Vec<ResourceLocation>,
     pub connect_logic: ConnectLogic,
+    /// Optional `connectBlocks=` predicate (used by `method=overlay` AND-combined with `connect`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connect_blocks: Vec<BlockMatch>,
+    /// Optional `connectTiles=` predicate (used by `method=overlay` AND-combined with `connect`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connect_tiles: Vec<ResourceLocation>,
+    /// Orientation mode (`orient=none|state_axis|texture`).
+    #[serde(default)]
+    pub orientation_mode: CtmOrientationMode,
+    /// Render layer hint for overlay rules (`layer=cutout|translucent`).
+    #[serde(default)]
+    pub overlay_layer: CtmOverlayLayer,
     pub faces: DirMask,
     /// `innerSeams=true`: connect only when the block *behind* the neighbour does not connect.
     ///
@@ -269,7 +449,12 @@ impl CtmRule {
         base_tile: Option<&ResourceLocation>,
         biome: Option<&str>,
     ) -> bool {
-        if !self.faces.contains_dir(face) {
+        let effective_face = if self.faces != DirMask::ALL {
+            rotate_face_for_axis(face, state)
+        } else {
+            face
+        };
+        if !self.faces.contains_dir(effective_face) {
             return false;
         }
         if let Some(ref heights) = self.height_ranges {

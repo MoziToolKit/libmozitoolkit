@@ -169,10 +169,19 @@ pub struct ResolvedFaceShading<'a> {
     pub average_color: [f32; 4],
 }
 
-/// Output of dynamic CTM face shading resolution: either a single quad or a 4-quadrant split
-/// (ordered by geometric sub-quad `[near v0, near v1, near v2, near v3]`).
+/// A single sub-quad produced by `ctm_compact` sprite-centered splitting, carrying bilinear
+/// coordinates `(a, b)` in `[0, 1]^2` relative to the parent quad `(v0, v1, v2, v3)` where:
+/// `P(a, b) = (1-a)(1-b)*v0 + (1-a)*b*v1 + a*b*v2 + a*(1-b)*v3`.
+#[derive(Debug, Clone)]
+pub struct CompactSubQuad<'a> {
+    pub bary: [[f32; 2]; 4],
+    pub shading: ResolvedFaceShading<'a>,
+}
+
+/// Output of dynamic CTM face shading resolution: either a single quad or 2..=4 sprite-centered
+/// sub-quads produced by `ctm_compact` / Chisel `CTM`.
 #[derive(Debug, Clone)]
 pub enum ResolvedFaceOutput<'a> {
     Single(ResolvedFaceShading<'a>),
-    Quadrants(Box<[ResolvedFaceShading<'a>; 4]>),
+    SubQuads(Vec<CompactSubQuad<'a>>),
 }

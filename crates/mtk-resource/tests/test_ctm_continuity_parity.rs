@@ -415,6 +415,7 @@ fn standard_overlay_ctm_emits_sides_and_corners_without_replacing_base() {
         None,
         get_block,
         None,
+        None,
     );
     let paths: Vec<&str> = overlays.iter().map(|t| t.location.path.as_str()).collect();
     assert_eq!(
@@ -470,10 +471,10 @@ fn fusion_ctm_mcmeta_pieced_horizontal_vertical_and_overrides_folder() {
         .expect("pieced glass")
     {
         CtmResolvedFace::Quadrants(q) => {
-            assert_eq!(q[0].uv_rect, [0.0, 0.0, 0.2, 1.0]); // tile 0: isolated
-            assert_eq!(q[1].uv_rect, [0.6, 0.0, 0.8, 1.0]); // tile 3: horizontal
-            assert_eq!(q[2].uv_rect, [0.4, 0.0, 0.6, 1.0]); // tile 2: vertical
-            assert_eq!(q[3].uv_rect, [0.2, 0.0, 0.4, 1.0]); // tile 1: inner
+            assert_eq!(q[0].as_ref().unwrap().uv_rect, [0.0, 0.0, 0.2, 1.0]); // tile 0: isolated
+            assert_eq!(q[1].as_ref().unwrap().uv_rect, [0.6, 0.0, 0.8, 1.0]); // tile 3: horizontal
+            assert_eq!(q[2].as_ref().unwrap().uv_rect, [0.4, 0.0, 0.6, 1.0]); // tile 2: vertical
+            assert_eq!(q[3].as_ref().unwrap().uv_rect, [0.2, 0.0, 0.4, 1.0]); // tile 1: inner
         }
         other => panic!("expected Quadrants, got {other:?}"),
     }
@@ -511,4 +512,407 @@ fn fusion_ctm_mcmeta_pieced_horizontal_vertical_and_overrides_folder() {
         CtmResolvedFace::Single(t) => assert_eq!(t.uv_rect, [0.0, 0.75, 1.0, 1.0]),
         other => panic!("expected Single, got {other:?}"),
     }
+}
+
+/// Helper constructing a minimal 24-byte PNG IHDR header with given `(width, height)`.
+fn fake_png_header(w: u32, h: u32) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(24);
+    buf.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+    buf.extend_from_slice(&13u32.to_be_bytes());
+    buf.extend_from_slice(b"IHDR");
+    buf.extend_from_slice(&w.to_be_bytes());
+    buf.extend_from_slice(&h.to_be_bytes());
+    buf
+}
+
+#[test]
+fn fusion_full_8x8_and_8x6_and_simple_and_compact_layout_parity() {
+    use mtk_resource::{CtmResolvedFace, MemoryPack, ResourceLocation, ResourcePackStack};
+
+    let mut pack = MemoryPack::new("fusion_layouts");
+    // Legacy square 128x128 `full` (like Yuushya `fusion/assets/minecraft/textures/block/oak_planks_framed.png`)
+    pack.insert(
+        "assets/minecraft/textures/block/oak_planks_framed.png",
+        fake_png_header(128, 128),
+    );
+    pack.insert(
+        "assets/minecraft/textures/block/oak_planks_framed.png.mcmeta",
+        br#"{"fusion":{"type":"connecting","layout":"full"}}"#.to_vec(),
+    );
+    // Modern 128x96 (8:6) `full`
+    pack.insert(
+        "assets/minecraft/textures/block/modern_full.png",
+        fake_png_header(128, 96),
+    );
+    pack.insert(
+        "assets/minecraft/textures/block/modern_full.png.mcmeta",
+        br#"{"fusion":{"type":"connecting","layout":"full"}}"#.to_vec(),
+    );
+    // 4x4 `simple` (like Yuushya `podzol_overlay.png`)
+    pack.insert(
+        "assets/minecraft/textures/block/podzol_overlay.png",
+        fake_png_header(64, 64),
+    );
+    pack.insert(
+        "assets/minecraft/textures/block/podzol_overlay.png.mcmeta",
+        br#"{"fusion":{"type":"connecting","layout":"simple"}}"#.to_vec(),
+    );
+    // 5x1 whole-face `compact`
+    pack.insert(
+        "assets/minecraft/textures/block/compact_strip.png.mcmeta",
+        br#"{"fusion":{"type":"connecting","layout":"compact"}}"#.to_vec(),
+    );
+
+    let mut stack = ResourcePackStack::new();
+    stack.append_pack(Box::new(pack));
+    let solver = stack.build_ctm_solver().expect("build fusion solver");
+
+    let all_connected = |_: IVec3| Some("minecraft:oak_planks");
+    let isolated = |_: IVec3| None::<&str>;
+    // Front edge on Up face: up=North(0,0,-1), left=West(-1,0,0), right=East(1,0,0), UL=(-1,0,-1), UR=(1,0,-1)
+    let front_edge = |p: IVec3| {
+        matches!(
+            (p.x, p.y, p.z),
+            (0, 0, -1) | (-1, 0, 0) | (1, 0, 0) | (-1, 0, -1) | (1, 0, -1)
+        )
+        .then_some("minecraft:oak_planks")
+    };
+
+    // 1. Legacy 8x8 `full` oak_planks_framed:
+    //    - all 8 connected (OptiFine 26) -> Fusion cell (col=2, row=2) = [0.25, 0.25, 0.375, 0.375]
+    //    - isolated (OptiFine 0)         -> Fusion cell (col=0, row=0) = [0.0, 0.0, 0.125, 0.125]
+    //    - front edge (OptiFine 38)      -> Fusion cell (col=2, row=3) = [0.25, 0.375, 0.375, 0.5]
+    let oak_loc = ResourceLocation::new("minecraft", "block/oak_planks_framed");
+    match solver
+        .resolve_face(
+            "minecraft:oak_planks",
+            Direction::Up,
+            IVec3::ZERO,
+            Some(&oak_loc),
+            None,
+            all_connected,
+        )
+        .unwrap()
+    {
+        CtmResolvedFace::Single(t) => assert_eq!(t.uv_rect, [0.25, 0.25, 0.375, 0.375]),
+        other => panic!("expected Single, got {other:?}"),
+    }
+    match solver
+        .resolve_face(
+            "minecraft:oak_planks",
+            Direction::Up,
+            IVec3::ZERO,
+            Some(&oak_loc),
+            None,
+            isolated,
+        )
+        .unwrap()
+    {
+        CtmResolvedFace::Single(t) => assert_eq!(t.uv_rect, [0.0, 0.0, 0.125, 0.125]),
+        other => panic!("expected Single, got {other:?}"),
+    }
+    match solver
+        .resolve_face(
+            "minecraft:oak_planks",
+            Direction::Up,
+            IVec3::ZERO,
+            Some(&oak_loc),
+            None,
+            front_edge,
+        )
+        .unwrap()
+    {
+        CtmResolvedFace::Single(t) => assert_eq!(t.uv_rect, [0.25, 0.375, 0.375, 0.5]),
+        other => panic!("expected Single, got {other:?}"),
+    }
+
+    // 2. Modern 8x6 `full`: all 8 connected -> (col=2, row=2) on 8x6 grid = [0.25, 2/6, 0.375, 3/6]
+    let mod_loc = ResourceLocation::new("minecraft", "block/modern_full");
+    match solver
+        .resolve_face(
+            "minecraft:oak_planks",
+            Direction::Up,
+            IVec3::ZERO,
+            Some(&mod_loc),
+            None,
+            all_connected,
+        )
+        .unwrap()
+    {
+        CtmResolvedFace::Single(t) => {
+            assert!((t.uv_rect[0] - 0.25).abs() < 1e-6);
+            assert!((t.uv_rect[1] - (2.0 / 6.0)).abs() < 1e-6);
+            assert!((t.uv_rect[2] - 0.375).abs() < 1e-6);
+            assert!((t.uv_rect[3] - (3.0 / 6.0)).abs() < 1e-6);
+        }
+        other => panic!("expected Single, got {other:?}"),
+    }
+
+    // 3. `simple` 4x4: all 4 cardinals -> (col=1, row=0) = [0.25, 0.0, 0.5, 0.25]
+    let simple_loc = ResourceLocation::new("minecraft", "block/podzol_overlay");
+    match solver
+        .resolve_face(
+            "minecraft:oak_planks",
+            Direction::Up,
+            IVec3::ZERO,
+            Some(&simple_loc),
+            None,
+            all_connected,
+        )
+        .unwrap()
+    {
+        CtmResolvedFace::Single(t) => assert_eq!(t.uv_rect, [0.25, 0.0, 0.5, 0.25]),
+        other => panic!("expected Single, got {other:?}"),
+    }
+
+    // 4. `compact` 5x1 whole-face: all 8 connected -> col 1 = [0.2, 0.0, 0.4, 1.0]
+    let compact_loc = ResourceLocation::new("minecraft", "block/compact_strip");
+    match solver
+        .resolve_face(
+            "minecraft:oak_planks",
+            Direction::Up,
+            IVec3::ZERO,
+            Some(&compact_loc),
+            None,
+            all_connected,
+        )
+        .unwrap()
+    {
+        CtmResolvedFace::Single(t) => assert_eq!(t.uv_rect, [0.2, 0.0, 0.4, 1.0]),
+        other => panic!("expected Single, got {other:?}"),
+    }
+}
+
+#[test]
+fn ctm_compact_tile_replacements_and_skip_quadrant() {
+    use mtk_resource::{CtmResolvedFace, CtmSolver, ResourceLocation};
+
+    // Mirrors Yuushya `compact/chiseled_quartz/l.properties`
+    let r = rule(
+        "matchTiles=chiseled_quartz_block\nconnect=block\nmethod=ctm_compact\ntiles=0-12\nctm.14=6\n",
+    );
+    let solver = CtmSolver::new(vec![r]);
+    let tile = ResourceLocation::new("minecraft", "block/chiseled_quartz_block");
+    // OptiFine index 14 = L + R + D + DL + DR on North face (left=+X, right=-X, down=-Y)
+    let get_top_edge = |p: IVec3| {
+        matches!(
+            (p.x, p.y, p.z),
+            (1, 0, 0) | (-1, 0, 0) | (0, -1, 0) | (1, -1, 0) | (-1, -1, 0)
+        )
+        .then_some("minecraft:chiseled_quartz_block")
+    };
+    match solver
+        .resolve_face(
+            "minecraft:chiseled_quartz_block",
+            Direction::North,
+            IVec3::ZERO,
+            Some(&tile),
+            None,
+            get_top_edge,
+        )
+        .expect("ctm.14 replacement must produce Single(tile 6)")
+    {
+        CtmResolvedFace::Single(t) => {
+            assert_eq!(t.location.path, "assets/minecraft/optifine/ctm/6")
+        }
+        other => panic!("expected Single(tile 6), got {other:?}"),
+    }
+
+    // `<skip>` in tile 1 preserves other quadrants while leaving inner quadrant `None`.
+    let skip_rule = rule("matchBlocks=glass\nmethod=ctm_compact\ntiles=0 <skip> 2 3 4\n");
+    let skip_solver = CtmSolver::new(vec![skip_rule]);
+    let get_2x2 = |p: IVec3| {
+        matches!((p.x, p.y, p.z), (-1, 0, 0) | (0, -1, 0) | (-1, -1, 0))
+            .then_some("minecraft:glass")
+    };
+    match skip_solver
+        .resolve_face(
+            "minecraft:glass",
+            Direction::North,
+            IVec3::ZERO,
+            None,
+            None,
+            get_2x2,
+        )
+        .expect("skip quadrant must not drop entire face")
+    {
+        CtmResolvedFace::Quadrants(q) => {
+            assert!(q[0].is_some());
+            assert!(q[1].is_some());
+            assert!(q[2].is_some());
+            assert!(q[3].is_none(), "BR inner quadrant uses <skip> -> None");
+        }
+        other => panic!("expected Quadrants, got {other:?}"),
+    }
+}
+
+#[test]
+fn heights_negative_dotdot_and_parenthesized_ranges() {
+    let r = rule("matchBlocks=stone\nmethod=fixed\ntiles=0\nheights=(-64)-(-10),10..20,100..\n");
+    assert!(r.matches_block(
+        "minecraft:stone",
+        Direction::Up,
+        IVec3::new(0, -62, 0),
+        None,
+        None
+    ));
+    assert!(r.matches_block(
+        "minecraft:stone",
+        Direction::Up,
+        IVec3::new(0, -10, 0),
+        None,
+        None
+    ));
+    assert!(!r.matches_block(
+        "minecraft:stone",
+        Direction::Up,
+        IVec3::new(0, 0, 0),
+        None,
+        None
+    ));
+    assert!(r.matches_block(
+        "minecraft:stone",
+        Direction::Up,
+        IVec3::new(0, 15, 0),
+        None,
+        None
+    ));
+    assert!(r.matches_block(
+        "minecraft:stone",
+        Direction::Up,
+        IVec3::new(0, 250, 0),
+        None,
+        None
+    ));
+
+    let r_neg = rule("matchBlocks=stone\nmethod=fixed\ntiles=0\nheights=-64-0\n");
+    assert!(r_neg.matches_block(
+        "minecraft:stone",
+        Direction::Up,
+        IVec3::new(0, -62, 0),
+        None,
+        None
+    ));
+    assert!(!r_neg.matches_block(
+        "minecraft:stone",
+        Direction::Up,
+        IVec3::new(0, 1, 0),
+        None,
+        None
+    ));
+}
+
+#[test]
+fn properties_continuation_axis_faces_repeat_and_hv_secondary() {
+    use mtk_resource::CtmSolver;
+
+    // Line continuation + colon separator + repeat width*height validation
+    let r_cont =
+        rule("method: repeat\nmatchBlocks: stone\nwidth=2\nheight=2\ntiles=0 1 \\\n  2 3\n");
+    assert_eq!(r_cont.tiles.len(), 4);
+    assert!(
+        parse("method=repeat\nmatchBlocks=stone\nwidth=2\nheight=2\ntiles=0 1 2\n").is_none(),
+        "repeat with wrong tile count must be dropped"
+    );
+
+    // `faces=sides` on `axis=x` log: Up/Down become sides while East/West become ends.
+    let r_sides = rule("matchBlocks=oak_log\nmethod=fixed\ntiles=0\nfaces=sides\n");
+    assert!(r_sides.matches_block(
+        "minecraft:oak_log[axis=x]",
+        Direction::Up,
+        IVec3::ZERO,
+        None,
+        None
+    ));
+    assert!(!r_sides.matches_block(
+        "minecraft:oak_log[axis=x]",
+        Direction::East,
+        IVec3::ZERO,
+        None,
+        None
+    ));
+
+    // `h+v` secondary connection with diagonal neighbor present suppresses vertical cap (maps to 3).
+    let r_hv = rule("matchBlocks=stone\nmethod=h+v\ntiles=0-6\n");
+    let hv_solver = CtmSolver::new(vec![r_hv]);
+    // North face: down=(0,-1,0), down+left=(1,-1,0). Without diagonal -> 6; with diagonal -> 3.
+    let down_only = |p: IVec3| (p == IVec3::new(0, -1, 0)).then_some("minecraft:stone");
+    let down_and_dl =
+        |p: IVec3| matches!((p.x, p.y, p.z), (0, -1, 0) | (1, -1, 0)).then_some("minecraft:stone");
+    let t_down = match hv_solver
+        .resolve_face(
+            "minecraft:stone",
+            Direction::North,
+            IVec3::ZERO,
+            None,
+            None,
+            down_only,
+        )
+        .unwrap()
+    {
+        mtk_resource::CtmResolvedFace::Single(t) => t.location.path,
+        _ => panic!("expected Single"),
+    };
+    let t_diag = match hv_solver
+        .resolve_face(
+            "minecraft:stone",
+            Direction::North,
+            IVec3::ZERO,
+            None,
+            None,
+            down_and_dl,
+        )
+        .unwrap()
+    {
+        mtk_resource::CtmResolvedFace::Single(t) => t.location.path,
+        _ => panic!("expected Single"),
+    };
+    assert!(t_down.ends_with("/6"), "down only -> tile 6, got {t_down}");
+    assert!(
+        t_diag.ends_with("/3"),
+        "down+diagonal -> tile 3, got {t_diag}"
+    );
+}
+
+#[test]
+fn standard_overlay_respects_solid_and_full_cube_checks() {
+    use mtk_resource::{CtmSolver, ResourceLocation};
+
+    let ov = rule(
+        "matchBlocks=dirt\nconnectBlocks=grass_block\nmethod=overlay\ntiles=0-16\nfaces=top\n",
+    );
+    let solver = CtmSolver::new(vec![ov]);
+    let dirt_tile = ResourceLocation::new("minecraft", "block/dirt");
+    let get_block = |p: IVec3| (p == IVec3::new(-1, 0, 0)).then_some("minecraft:grass_block");
+
+    // Neighbor is NOT full cube -> no overlay
+    let non_full = |_p: IVec3| (false, false);
+    let res_non_full = solver.resolve_overlays_with_tangents(
+        "minecraft:dirt",
+        Direction::Up,
+        Direction::Up.canonical_face_tangents(),
+        IVec3::ZERO,
+        Some(&dirt_tile),
+        None,
+        get_block,
+        None,
+        Some(&non_full),
+    );
+    assert!(res_non_full.is_empty());
+
+    // Neighbor is full cube AND front is NOT solid render -> overlay tile 9 (left)
+    let full_open = |p: IVec3| (p == IVec3::new(-1, 0, 0), false);
+    let res_open = solver.resolve_overlays_with_tangents(
+        "minecraft:dirt",
+        Direction::Up,
+        Direction::Up.canonical_face_tangents(),
+        IVec3::ZERO,
+        Some(&dirt_tile),
+        None,
+        get_block,
+        None,
+        Some(&full_open),
+    );
+    assert_eq!(res_open.len(), 1);
+    assert!(res_open[0].location.path.ends_with("/9"));
 }

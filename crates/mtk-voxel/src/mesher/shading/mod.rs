@@ -18,6 +18,6 @@ pub(crate) use resolver::{
 };
 pub use types::ModelSource;
 pub(crate) use types::{
-    PaletteMeshingData, PreResolvedModelFace, PreResolvedObjFace, ResolvedFaceOutput,
-    ResolvedFaceShading,
+    CompactSubQuad, PaletteMeshingData, PreResolvedModelFace, PreResolvedObjFace,
+    ResolvedFaceOutput, ResolvedFaceShading,
 };

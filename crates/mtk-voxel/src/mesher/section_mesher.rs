@@ -14,7 +14,7 @@ use crate::types::MesherConfig;
 
 use super::collector::FaceAttributesCollector;
 use super::emitter::{
-    emit_baked_face, emit_obj_quad_face, emit_obj_tri_faces, emit_quadrant_split_face,
+    emit_baked_face, emit_compact_subquads, emit_obj_quad_face, emit_obj_tri_faces,
     emit_unit_cube_face, unit_cube_face_vertices,
 };
 use super::grid_pool::UNIT_CUBE_CORNERS;
@@ -240,12 +240,21 @@ impl SectionMesher {
                                         unculled_faces.iter().find(|f| f.face.direction == face_dir)
                                     })
                                     .map(|f| f.face.texture.as_str())?,
-                                PaletteMeshingData::VariantModel { variants, .. } => {
-                                    let v = variants.first()?;
-                                    v.culled_faces[d_idx]
+                                PaletteMeshingData::VariantModel {
+                                    variants,
+                                    weights,
+                                    total_weight,
+                                } => {
+                                    let (culled_faces, unculled_faces, _) = select_variant_faces(
+                                        variants,
+                                        weights,
+                                        *total_weight,
+                                        target_pos,
+                                    );
+                                    culled_faces[d_idx]
                                         .first()
                                         .or_else(|| {
-                                            v.unculled_faces
+                                            unculled_faces
                                                 .iter()
                                                 .find(|f| f.face.direction == face_dir)
                                         })
@@ -258,6 +267,28 @@ impl SectionMesher {
                             };
                             mtk_resource::ResourceLocation::parse(tex_key).ok()
                         };
+                    let get_padded_neighbor_solid = |target_pos: IVec3| -> (bool, bool) {
+                        let rel_x = target_pos.x - block_pos.x + px as i32;
+                        let rel_y = target_pos.y - block_pos.y + py as i32;
+                        let rel_z = target_pos.z - block_pos.z + pz as i32;
+                        if !(0..18).contains(&rel_x)
+                            || !(0..18).contains(&rel_y)
+                            || !(0..18).contains(&rel_z)
+                        {
+                            return (false, false);
+                        }
+                        let n_pid = padded.padded_voxels
+                            [(rel_x as usize) * 324 + (rel_y as usize) * 18 + (rel_z as usize)]
+                            as usize;
+                        if let Some(n_entry) = palette_entries.get(n_pid) {
+                            let m = &n_entry.meta;
+                            let is_full = m.is_full_cube && !m.is_air && !m.is_fluid;
+                            let is_solid = is_full && m.is_opaque;
+                            (is_full, is_solid)
+                        } else {
+                            (false, false)
+                        }
+                    };
                     let block_biome = padded.biome_name_at(lx, ly, lz);
 
                     if entity_data.is_some() || entry.has_model {
@@ -340,8 +371,13 @@ impl SectionMesher {
 
                                 let corner_offsets = quad_corner_offsets(&face.vertices);
 
+                                let mut resolved_overlay_tex: Option<String> = None;
                                 match shading_out {
                                     ResolvedFaceOutput::Single(shading) => {
+                                        if entry.ctm_active {
+                                            resolved_overlay_tex =
+                                                Some(shading.texture_key.to_string());
+                                        }
                                         let (final_tint_data, corner_tint_colors) =
                                             sample_quad_corner_biome_tints(
                                                 padded.biome_data.as_deref(),
@@ -393,7 +429,7 @@ impl SectionMesher {
                                             );
                                         }
                                     }
-                                    ResolvedFaceOutput::Quadrants(quads) => {
+                                    ResolvedFaceOutput::SubQuads(subquads) => {
                                         let (final_tint_data, corner_tint_colors) =
                                             sample_quad_corner_biome_tints(
                                                 padded.biome_data.as_deref(),
@@ -401,12 +437,12 @@ impl SectionMesher {
                                                 ly,
                                                 lz,
                                                 &corner_offsets,
-                                                quads[0].tint_data,
-                                                quads[0].tint_color,
+                                                subquads[0].shading.tint_data,
+                                                subquads[0].shading.tint_color,
                                                 config.colormaps.as_deref(),
                                                 config.smooth_biome_blend,
                                             );
-                                        emit_quadrant_split_face(
+                                        emit_compact_subquads(
                                             &mut mesh,
                                             face.vertices,
                                             face.normal,
@@ -416,7 +452,7 @@ impl SectionMesher {
                                             ao_brightness,
                                             config,
                                             &mut collector,
-                                            &quads,
+                                            &subquads,
                                             final_tint_data,
                                             corner_tint_colors,
                                             block_pos,
@@ -428,6 +464,7 @@ impl SectionMesher {
                                 if entry.ctm_active {
                                     let overlays = resolve_model_face_overlays(
                                         mf,
+                                        resolved_overlay_tex.as_deref(),
                                         state_str,
                                         block_pos,
                                         block_biome,
@@ -435,6 +472,7 @@ impl SectionMesher {
                                         true,
                                         get_padded_neighbor_state,
                                         Some(&get_padded_neighbor_tile),
+                                        Some(&get_padded_neighbor_solid),
                                     );
                                     for (layer_idx, overlay_shading) in
                                         overlays.into_iter().enumerate()
@@ -691,8 +729,13 @@ impl SectionMesher {
                             let dir_idx = dir.to_index();
                             let corners = UNIT_CUBE_CORNERS[dir_idx];
 
+                            let mut resolved_unit_overlay_tex: Option<String> = None;
                             match shading_out {
                                 ResolvedFaceOutput::Single(shading) => {
+                                    if entry.ctm_active {
+                                        resolved_unit_overlay_tex =
+                                            Some(shading.texture_key.to_string());
+                                    }
                                     let (final_tint_data, corner_tint_colors) =
                                         sample_quad_corner_biome_tints(
                                             padded.biome_data.as_deref(),
@@ -748,7 +791,7 @@ impl SectionMesher {
                                         );
                                     }
                                 }
-                                ResolvedFaceOutput::Quadrants(quads) => {
+                                ResolvedFaceOutput::SubQuads(subquads) => {
                                     has_non_grid_geometry = true;
                                     let (final_tint_data, corner_tint_colors) =
                                         sample_quad_corner_biome_tints(
@@ -757,12 +800,12 @@ impl SectionMesher {
                                             ly,
                                             lz,
                                             &corners,
-                                            quads[0].tint_data,
-                                            quads[0].tint_color,
+                                            subquads[0].shading.tint_data,
+                                            subquads[0].shading.tint_color,
                                             config.colormaps.as_deref(),
                                             config.smooth_biome_blend,
                                         );
-                                    emit_quadrant_split_face(
+                                    emit_compact_subquads(
                                         &mut mesh,
                                         unit_cube_face_vertices(dir),
                                         dir.normal(),
@@ -772,7 +815,7 @@ impl SectionMesher {
                                         ao_brightness,
                                         config,
                                         &mut collector,
-                                        &quads,
+                                        &subquads,
                                         final_tint_data,
                                         corner_tint_colors,
                                         block_pos,
@@ -784,6 +827,7 @@ impl SectionMesher {
                             if entry.ctm_active {
                                 let overlays = resolve_unit_cube_face_overlays(
                                     pre_face,
+                                    resolved_unit_overlay_tex.as_deref(),
                                     dir,
                                     state_str,
                                     block_pos,
@@ -792,6 +836,7 @@ impl SectionMesher {
                                     true,
                                     get_padded_neighbor_state,
                                     Some(&get_padded_neighbor_tile),
+                                    Some(&get_padded_neighbor_solid),
                                 );
                                 if !overlays.is_empty() {
                                     has_non_grid_geometry = true;

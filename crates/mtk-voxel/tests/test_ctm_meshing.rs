@@ -334,3 +334,115 @@ fn test_ctm_overlay_emits_extra_offset_quads_on_top_of_base_face() {
         "expected right-edge overlay tile 7, got: {keys:?}"
     );
 }
+
+#[test]
+fn test_ctm_compact_partial_slab_emits_two_halves_not_four_quadrants() {
+    use mtk_core::Direction;
+    use mtk_model::{BakedFace, BakedModel};
+
+    let mut world = VoxelStorage::new();
+    world.set_bounds(0, 0, 0, 16, 16, 16);
+    world.set_block(2, 2, 2, "minecraft:oak_slab", None);
+    world.set_block(3, 2, 2, "minecraft:oak_slab", None);
+
+    // Bottom slab North face: covers u in [0, 1], v in [0.5, 1.0] (only crosses u=0.5, NOT v=0.5).
+    let slab_face = BakedFace {
+        vertices: [
+            glam::Vec3::new(1.0, 0.5, 0.0),
+            glam::Vec3::new(1.0, 0.0, 0.0),
+            glam::Vec3::new(0.0, 0.0, 0.0),
+            glam::Vec3::new(0.0, 0.5, 0.0),
+        ],
+        normal: Direction::North.normal(),
+        uvs: [
+            glam::Vec2::new(0.0, 0.5),
+            glam::Vec2::new(0.0, 1.0),
+            glam::Vec2::new(1.0, 1.0),
+            glam::Vec2::new(1.0, 0.5),
+        ],
+        uv_rot: 0.0,
+        uv_bounds: [0.0, 0.5, 1.0, 1.0],
+        texture: "minecraft:block/oak_planks".to_string(),
+        cullface: None,
+        direction: Direction::North,
+        tint_index: -1,
+        atlas_uvs: None,
+        atlas_chunk_id: None,
+        atlas_texture_id: None,
+    };
+    let mut model = BakedModel {
+        block_state: "minecraft:oak_slab".to_string(),
+        ..Default::default()
+    };
+    model.unculled_faces.push(slab_face);
+
+    let rule = CtmRule::parse_properties(
+        "optifine/ctm/compact/oakplank/l.properties",
+        "minecraft",
+        "matchTiles=oak_planks\nconnect=block\nmethod=ctm_compact\ntiles=0-4\n",
+    )
+    .unwrap();
+    let config = MesherConfig {
+        ctm_solver: Some(Arc::new(CtmSolver::new(vec![rule]))),
+        enable_greedy_meshing: false,
+        ..Default::default()
+    };
+
+    let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let culler = FaceCuller::default();
+    let mesh = SectionMesher::mesh_section(
+        &padded,
+        &culler,
+        |st| {
+            if st == "minecraft:oak_slab" {
+                ModelSource::Single(&model)
+            } else {
+                ModelSource::None
+            }
+        },
+        &config,
+    );
+    // Each of the 2 slabs has 1 North face crossing ONLY u=0.5 -> 2 halves per slab = 4 quads total.
+    assert_eq!(
+        mesh.face_count(),
+        4,
+        "partial slab face crossing only u=0.5 must split into 2 halves per slab, not 4 quadrants"
+    );
+}
+
+#[test]
+fn test_multipass_overlay_matches_post_ctm_repeat_sprite() {
+    let mut world = VoxelStorage::new();
+    world.set_bounds(0, 0, 0, 16, 16, 16);
+    world.set_block(2, 2, 2, "minecraft:cobblestone", Some("minecraft:plains"));
+    world.set_block(3, 2, 2, "minecraft:grass_block", Some("minecraft:plains"));
+
+    // Mirrors Yuushya `repeat/cobblestone/repeat.properties` + `0_overlay/grass/overlay__.properties`
+    let repeat_rule = CtmRule::parse_properties(
+        "optifine/ctm/repeat/cobblestone/repeat.properties",
+        "minecraft",
+        "method=repeat\nmatchTiles=cobblestone\ntiles=0-5\nwidth=3\nheight=2\n",
+    )
+    .unwrap();
+    let overlay_rule = CtmRule::parse_properties(
+        "optifine/ctm/0_overlay/grass/overlay__.properties",
+        "minecraft",
+        "matchTiles=minecraft:optifine/ctm/repeat/cobblestone/0 minecraft:optifine/ctm/repeat/cobblestone/1 minecraft:optifine/ctm/repeat/cobblestone/2 minecraft:optifine/ctm/repeat/cobblestone/3 minecraft:optifine/ctm/repeat/cobblestone/4 minecraft:optifine/ctm/repeat/cobblestone/5\nconnectBlocks=minecraft:grass_block\nmethod=overlay\ntiles=0-16\nfaces=top\n",
+    )
+    .unwrap();
+
+    let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let culler = FaceCuller::default();
+    let config = MesherConfig {
+        ctm_solver: Some(Arc::new(CtmSolver::new(vec![repeat_rule, overlay_rule]))),
+        enable_greedy_meshing: false,
+        ..Default::default()
+    };
+
+    let mesh = SectionMesher::mesh_section(&padded, &culler, |_| ModelSource::None, &config);
+    let keys = common::face_texture_keys(&mesh);
+    assert!(
+        keys.iter().any(|k| k.contains("0_overlay/grass/")),
+        "multipass overlay targeting post-CTM repeat/cobblestone tile must emit overlay quad; keys={keys:?}"
+    );
+}
