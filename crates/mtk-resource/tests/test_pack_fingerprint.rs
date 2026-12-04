@@ -151,7 +151,7 @@ fn path_fingerprint_matches_the_loaded_stack_for_overlay_packs() {
         "pack.mcmeta",
         format!(
             r#"{{"overlays":{{"entries":[{{"formats":{},"directory":"overlay_1"}}]}}}}"#,
-            mtk_resource::CURRENT_CLIENT_RESOURCE_FORMAT
+            mtk_resource::DEFAULT_CLIENT_RESOURCE_FORMAT.major
         )
         .as_bytes(),
     );
@@ -186,13 +186,11 @@ fn the_client_resource_format_matches_the_unpacked_jar() {
         mtk_testkit::skip("version.json not present in the assets root");
         return;
     };
-    let value: serde_json::Value = serde_json::from_slice(&bytes).expect("version.json");
-    let major = value["pack_version"]["resource_major"]
-        .as_u64()
-        .expect("pack_version.resource_major");
+    let parsed = mtk_resource::VanillaVersionInfo::parse_json(&bytes)
+        .expect("VanillaVersionInfo::parse_json must parse real version.json");
     assert_eq!(
-        major as u32,
-        mtk_resource::CURRENT_CLIENT_RESOURCE_FORMAT,
-        "CURRENT_CLIENT_RESOURCE_FORMAT must track version.json's resource_major"
+        parsed.resource_pack_format,
+        mtk_resource::DEFAULT_CLIENT_RESOURCE_FORMAT,
+        "DEFAULT_CLIENT_RESOURCE_FORMAT must track version.json's resource_major/resource_minor"
     );
 }

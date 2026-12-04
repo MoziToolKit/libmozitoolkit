@@ -92,12 +92,8 @@ pub struct ResourcePackStack {
 并停止查找；列表则按 `filterAll` 剪掉低优先级包已贡献的条目。因此"只隐藏自己"是不存在的，包想
 保留自己的副本就必须真的提供该文件。
 
-**`pack.mcmeta` 的 `overlays`**：多版本材质包可以声明按格式适用的 overlay 目录，适用的目录作为更高
-层参与查找（声明越靠后优先级越高，最后才是包根），`list_files` 里不暴露 overlay 目录名本身。
-适用性按**当前客户端资源包格式**判定（`CURRENT_CLIENT_RESOURCE_FORMAT`，26.2 = 88，来自
-`version.json` 的 `pack_version.resource_major`），与 MC 的
-`Pack.readPackMetadata` -> `overlaysForVersion(currentPackVersion)` 一致。`pack.mcmeta` 缺失或
-损坏会被忽略——它是可选元数据，MC 同样只记一条日志。
+**`pack.mcmeta` 的 `overlays` 与版本兼容性校验**：多版本材质包可以声明按格式适用的 overlay 目录，适用的目录作为更高层参与查找（声明越靠后优先级越高，最后才是包根），`list_files` 里不暴露 overlay 目录名本身。
+`ResourcePackStack` 以底包的 `version.json`（`VanillaVersionInfo::resource_pack_format`）为权威基准（无 `version.json` 时回退 `DEFAULT_CLIENT_RESOURCE_FORMAT`，26.2 = `88.0`），动态激活各上层包的适用 `overlays`，并通过 `check_compatibility()` 对照 `PackCompatibility`（`Compatible` / `TooOld` / `TooNew` / `Unknown`）校验每个上层包声明的 `min_format`/`max_format`、`supported_formats` 或 `pack_format`。`pack.mcmeta` 缺失或损坏会被忽略——它是可选元数据，MC 同样只记一条日志。
 
 - `PbrCompanions`: 单一纹理对应的复合伴随数据（Albedo, Normal, Specular, Overlay, Emissive, MCMETA）。
 - `DiscoveredSprite`: 图集构建前收集的完整待解码精灵图描述。

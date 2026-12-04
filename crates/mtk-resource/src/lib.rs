@@ -22,14 +22,15 @@ pub use ctm::{
     CtmSymmetry, CtmTileRef,
 };
 pub use error::ResourceError;
-pub use identifier::{vanilla_renamed_block_alias, ResourceLocation};
+pub use identifier::ResourceLocation;
 pub use identifier_pattern::{FilterPattern, IdentifierPattern, ResourceFilterSection};
 pub use meta::{AnimationFrame, AnimationMetadata};
 #[cfg(feature = "zip")]
 pub use pack::ZipPack;
 pub use pack::{
-    DirectoryPack, DiscoveredSprite, MemoryPack, PalettedPermutationSpec, PbrCompanions,
-    ResourcePack, ResourcePackStack, UnstitchRegionSpec, CURRENT_CLIENT_RESOURCE_FORMAT,
+    DirectoryPack, DiscoveredSprite, MemoryPack, PackCompatibility, PackCompatibilityReport,
+    PackFormat, PackFormatRange, PalettedPermutationSpec, PbrCompanions, ResourcePack,
+    ResourcePackStack, UnstitchRegionSpec, VanillaVersionInfo, DEFAULT_CLIENT_RESOURCE_FORMAT,
 };
 pub use probe::{path_provides_vanilla_client, probe_pack, AssetSummary, PackProbe};
 pub use texture_key::TextureKeyVariants;

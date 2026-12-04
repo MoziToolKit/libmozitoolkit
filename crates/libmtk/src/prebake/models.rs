@@ -213,16 +213,40 @@ pub(crate) fn prebake_all_models_with_preloaded(
 
     let shared_resolved = std::sync::Arc::new(resolved_map);
 
-    // 3. Pre-load BlockStateDefinitions for all discovered locations
-    let mut blockstate_defs: Vec<(ResourceLocation, BlockStateDefinition)> = Vec::new();
-    for loc in &blockstate_locs {
+    // 3. Pre-load BlockStateDefinitions for all discovered locations, falling back to lower packs
+    //    if an upper (e.g. version-incompatible) pack ships malformed JSON.
+    let load_valid_blockstate = |loc: &ResourceLocation,
+                                 start_idx: usize|
+     -> Result<Option<(usize, BlockStateDefinition)>, MtkError> {
         let path = loc.to_asset_path("blockstates", "json");
-        let Some(bytes) = stack.open_asset_raw(&path)? else {
-            continue;
-        };
-        match BlockStateDefinition::from_json_slice(&bytes) {
-            Ok(def) => blockstate_defs.push((loc.clone(), def)),
-            Err(_) => discovery_failures.push((loc.as_string(), "invalid_blockstate_json")),
+        let mut cursor = start_idx;
+        while let Some((pack_idx, bytes)) = stack.open_asset_from_index(&path, cursor)? {
+            cursor = pack_idx + 1;
+            if bytes.iter().all(u8::is_ascii_whitespace) {
+                continue;
+            }
+            if let Ok(def) = BlockStateDefinition::from_json_slice(&bytes) {
+                return Ok(Some((pack_idx, def)));
+            }
+        }
+        Ok(None)
+    };
+
+    let mut blockstate_defs: Vec<(
+        ResourceLocation,
+        BlockStateDefinition,
+        Option<BlockStateDefinition>,
+    )> = Vec::new();
+    for loc in &blockstate_locs {
+        match load_valid_blockstate(loc, 0)? {
+            Some((pack_idx, def)) => {
+                // Keep the next lower pack's definition (if any) as a per-state fallback when an
+                // upper pack's blockstate references incompatible or missing models.
+                let fallback_def =
+                    load_valid_blockstate(loc, pack_idx + 1)?.map(|(_, lower)| lower);
+                blockstate_defs.push((loc.clone(), def, fallback_def));
+            }
+            None => discovery_failures.push((loc.as_string(), "invalid_blockstate_json")),
         }
     }
 
@@ -230,86 +254,95 @@ pub(crate) fn prebake_all_models_with_preloaded(
     let throttler = ProgressThrottler::new("prebake_models", total_defs.max(1), progress_callback)
         .with_prefix("Baking block models");
 
-    // 4. Bake all states concurrently
-    #[cfg(feature = "parallel")]
-    let baked_results: Vec<(
+    let bake_blockstate_entry = |(loc, def, fallback_def): &(
+        ResourceLocation,
+        BlockStateDefinition,
+        Option<BlockStateDefinition>,
+    )|
+     -> (
         Vec<(String, mtk_model::BakedVariantGroup)>,
         Vec<(String, &'static str)>,
-    )> = mtk_core::threading::install(|| {
-        blockstate_defs
-            .par_iter()
-            .map(|(loc, def)| {
-                let states = def.enumerate_all_states(&loc.as_string());
-                let mut local_baker =
-                    ModelBaker::with_shared_resolved(std::sync::Arc::clone(&shared_resolved))
-                        .with_obj_assets(std::sync::Arc::clone(&obj_assets));
-                let mut remap_cache: HashMap<String, Option<([f32; 4], u16, u32)>> = HashMap::new();
-                let mut pairs = Vec::new();
-                let mut failures: Vec<(String, &'static str)> = Vec::new();
-                for state_str in states {
-                    let baked = local_baker
-                        .bake_blockstate_variants(&state_str, Some(def), |id| get_model(id));
-                    let Ok(mut group) = baked else {
-                        failures.push((state_str, "bake_failed"));
+    ) {
+        let states = def.enumerate_all_states(&loc.as_string());
+        let mut local_baker =
+            ModelBaker::with_shared_resolved(std::sync::Arc::clone(&shared_resolved))
+                .with_obj_assets(std::sync::Arc::clone(&obj_assets));
+        let mut remap_cache: HashMap<String, Option<([f32; 4], u16, u32)>> = HashMap::new();
+        let mut pairs = Vec::new();
+        let mut failures: Vec<(String, &'static str)> = Vec::new();
+        for state_str in states {
+            let parsed_state = mtk_model::BlockState::parse(&state_str).ok();
+            let upper_missing_model = parsed_state.as_ref().is_some_and(|bs| {
+                mtk_model::BlockStateResolver::resolve_variants(def, bs)
+                    .iter()
+                    .flat_map(|(matches, _)| matches.iter())
+                    .any(|m| {
+                        let canonical = mtk_resource::ResourceLocation::parse(&m.model_id)
+                            .map(|loc| loc.as_string())
+                            .unwrap_or_else(|_| m.model_id.clone());
+                        !shared_resolved.contains_key(&canonical)
+                            && !shared_resolved.contains_key(&m.model_id)
+                            && get_model(&m.model_id).is_none()
+                    })
+            });
+            let baked: Option<mtk_model::BakedVariantGroup> = if upper_missing_model {
+                fallback_def.as_ref().and_then(|lower| {
+                    local_baker
+                        .bake_blockstate_variants(&state_str, Some(lower), |id| get_model(id))
+                        .ok()
+                })
+            } else {
+                local_baker
+                    .bake_blockstate_variants(&state_str, Some(def), |id| get_model(id))
+                    .ok()
+                    .or_else(|| {
+                        fallback_def.as_ref().and_then(|lower| {
+                            local_baker
+                                .bake_blockstate_variants(&state_str, Some(lower), |id| {
+                                    get_model(id)
+                                })
+                                .ok()
+                        })
+                    })
+            };
+            let Some(mut group) = baked else {
+                failures.push((state_str, "bake_failed"));
+                continue;
+            };
+            if let Some(atlas) = atlas_map {
+                group.remap_to_atlas_with(|tex| {
+                    if is_dynamic_entity_texture(tex) {
+                        return None;
+                    }
+                    if let Some(hit) = remap_cache.get(tex) {
+                        *hit
+                    } else {
+                        let resolved = MaterialResolver::resolve(tex, None, atlas)
+                            .map(|(_, sp)| (sp.frame_0_uv_bounds, sp.chunk_id, sp.texture_id));
+                        remap_cache.insert(tex.to_string(), resolved);
+                        resolved
+                    }
+                });
+                group.update_cull_meta_with_atlas(|tex| {
+                    if is_dynamic_entity_texture(tex) {
+                        return None;
+                    }
+                    atlas.resolve_texture_key(tex).map(|sp| sp.is_opaque)
+                });
+            }
+            group.deduplicate_faces();
+            pairs.push((state_str, group));
+        }
+        if pairs.is_empty() {
+            if let Some(lower) = fallback_def {
+                for lower_state in lower.enumerate_all_states(&loc.as_string()) {
+                    let Ok(mut group) =
+                        local_baker.bake_blockstate_variants(&lower_state, Some(lower), |id| {
+                            get_model(id)
+                        })
+                    else {
                         continue;
                     };
-                    {
-                        if let Some(atlas) = atlas_map {
-                            group.remap_to_atlas_with(|tex| {
-                                if is_dynamic_entity_texture(tex) {
-                                    return None;
-                                }
-                                if let Some(hit) = remap_cache.get(tex) {
-                                    *hit
-                                } else {
-                                    let resolved = MaterialResolver::resolve(tex, None, atlas).map(
-                                        |(_, sp)| {
-                                            (sp.frame_0_uv_bounds, sp.chunk_id, sp.texture_id)
-                                        },
-                                    );
-                                    remap_cache.insert(tex.to_string(), resolved);
-                                    resolved
-                                }
-                            });
-                            group.update_cull_meta_with_atlas(|tex| {
-                                if is_dynamic_entity_texture(tex) {
-                                    return None;
-                                }
-                                atlas.resolve_texture_key(tex).map(|sp| sp.is_opaque)
-                            });
-                        }
-                        group.deduplicate_faces();
-                        pairs.push((state_str, group));
-                    }
-                }
-                throttler.inc();
-                (pairs, failures)
-            })
-            .collect()
-    });
-
-    #[cfg(not(feature = "parallel"))]
-    let baked_results: Vec<(
-        Vec<(String, mtk_model::BakedVariantGroup)>,
-        Vec<(String, &'static str)>,
-    )> = blockstate_defs
-        .iter()
-        .map(|(loc, def)| {
-            let states = def.enumerate_all_states(&loc.as_string());
-            let mut local_baker =
-                ModelBaker::with_shared_resolved(std::sync::Arc::clone(&shared_resolved))
-                    .with_obj_assets(std::sync::Arc::clone(&obj_assets));
-            let mut remap_cache: HashMap<String, Option<([f32; 4], u16, u32)>> = HashMap::new();
-            let mut pairs = Vec::new();
-            let mut failures: Vec<(String, &'static str)> = Vec::new();
-            for state_str in states {
-                let baked =
-                    local_baker.bake_blockstate_variants(&state_str, Some(def), |id| get_model(id));
-                let Ok(mut group) = baked else {
-                    failures.push((state_str, "bake_failed"));
-                    continue;
-                };
-                {
                     if let Some(atlas) = atlas_map {
                         group.remap_to_atlas_with(|tex| {
                             if is_dynamic_entity_texture(tex) {
@@ -334,13 +367,34 @@ pub(crate) fn prebake_all_models_with_preloaded(
                         });
                     }
                     group.deduplicate_faces();
-                    pairs.push((state_str, group));
+                    pairs.push((lower_state, group));
+                }
+                if !pairs.is_empty() {
+                    failures.clear();
                 }
             }
-            throttler.inc();
-            (pairs, failures)
-        })
-        .collect();
+        }
+        throttler.inc();
+        (pairs, failures)
+    };
+
+    // 4. Bake all states concurrently
+    #[cfg(feature = "parallel")]
+    let baked_results: Vec<(
+        Vec<(String, mtk_model::BakedVariantGroup)>,
+        Vec<(String, &'static str)>,
+    )> = mtk_core::threading::install(|| {
+        blockstate_defs
+            .par_iter()
+            .map(bake_blockstate_entry)
+            .collect()
+    });
+
+    #[cfg(not(feature = "parallel"))]
+    let baked_results: Vec<(
+        Vec<(String, mtk_model::BakedVariantGroup)>,
+        Vec<(String, &'static str)>,
+    )> = blockstate_defs.iter().map(bake_blockstate_entry).collect();
 
     let mut baked_pairs: Vec<(String, mtk_model::BakedVariantGroup)> = Vec::new();
     for (pairs, failures) in baked_results {

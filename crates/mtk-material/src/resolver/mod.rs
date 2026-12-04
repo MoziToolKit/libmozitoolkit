@@ -389,26 +389,6 @@ impl MaterialResolver {
             }
         }
 
-        // 6. Cross-version vanilla rename fallback (`chain` <-> `iron_chain`, `grass` <-> `short_grass`).
-        let is_vanilla_namespace =
-            !raw_material_name.contains(':') || raw_material_name.starts_with("minecraft:");
-        if is_vanilla_namespace {
-            if let Some(alias) = mtk_resource::vanilla_renamed_block_alias(cleaned.as_str()) {
-                let alias_cands = if raw_material_name.contains("item/") {
-                    [format!("item/{}", alias), format!("block/{}", alias)]
-                } else {
-                    [format!("block/{}", alias), format!("item/{}", alias)]
-                };
-                for cand in &alias_cands {
-                    if let Some(sprite_loc) = address_map.lookup_str(cand) {
-                        let res_loc = ResourceLocation::parse(cand)
-                            .unwrap_or_else(|_| ResourceLocation::new("minecraft", cand));
-                        return Some((res_loc, sprite_loc));
-                    }
-                }
-            }
-        }
-
         None
     }
 }
@@ -425,20 +405,5 @@ mod tests {
             clean_identifier("textures/block/grass_block_top"),
             "grass_block_top"
         );
-    }
-
-    #[test]
-    fn test_cross_version_vanilla_rename_texture_fallback() {
-        let mut map = AtlasAddressMap::new();
-        map.sprites.insert(
-            ResourceLocation::new("minecraft", "block/chain"),
-            AtlasSpriteLocation {
-                category: "blocks".to_string(),
-                ..Default::default()
-            },
-        );
-        let (loc, _) = MaterialResolver::resolve("minecraft:block/iron_chain", None, &map)
-            .expect("iron_chain should fall back to block/chain when 1.21 pack has chain");
-        assert_eq!(loc.to_string(), "minecraft:block/chain");
     }
 }

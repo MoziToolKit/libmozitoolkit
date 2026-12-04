@@ -69,26 +69,36 @@ pub(crate) fn preload_model_and_obj_assets(
             continue;
         }
         if file.ends_with(".json") && file.contains("/models/") {
-            let Some(bytes) = stack.open_asset_raw(file)? else {
-                continue;
-            };
             let Some(loc) = ResourceLocation::from_asset_path(file, "models", "json") else {
                 continue;
             };
             let canon = loc.as_string();
-            // Zero-length model files exist as intentional placeholders in some packs
-            // (the model is provided by a resource pack lower in the stack).
-            if bytes.iter().all(u8::is_ascii_whitespace) {
-                continue;
-            }
-            match BlockModelJson::from_json_slice(&bytes) {
-                Ok(model) => {
-                    model_cache.insert(canon.clone(), model);
-                    if loc.path.starts_with("item/") && seen_items.insert(canon) {
-                        item_model_locs.push(loc);
+            let mut start_idx = 0usize;
+            let mut saw_invalid = false;
+            let mut loaded = false;
+            while let Some((pack_idx, bytes)) = stack.open_asset_from_index(file, start_idx)? {
+                start_idx = pack_idx + 1;
+                // Zero-length model files exist as intentional placeholders in some packs
+                // (the model is provided by a resource pack lower in the stack).
+                if bytes.iter().all(u8::is_ascii_whitespace) {
+                    continue;
+                }
+                match BlockModelJson::from_json_slice(&bytes) {
+                    Ok(model) => {
+                        model_cache.insert(canon.clone(), model);
+                        if loc.path.starts_with("item/") && seen_items.insert(canon.clone()) {
+                            item_model_locs.push(loc.clone());
+                        }
+                        loaded = true;
+                        break;
+                    }
+                    Err(_) => {
+                        saw_invalid = true;
                     }
                 }
-                Err(_) => discovery_failures.push((canon, "invalid_model_json")),
+            }
+            if !loaded && saw_invalid {
+                discovery_failures.push((canon, "invalid_model_json"));
             }
         }
     }

@@ -174,6 +174,32 @@ fn precompile_all_assets_inner(
     let mut baked_atlas_opt = None;
     let mut warnings = Vec::new();
 
+    let base_version_label = stack
+        .base_vanilla_version()
+        .map(|v| format!("{} ({})", v.resource_pack_format, v.id))
+        .unwrap_or_else(|| stack.target_pack_format().to_string());
+    for report in stack.check_compatibility() {
+        let declared = report
+            .declared_range
+            .map(|r| r.to_string())
+            .unwrap_or_else(|| "unknown".to_string());
+        match report.compatibility {
+            mtk_resource::PackCompatibility::TooOld => {
+                warnings.push(format!(
+                    "Pack '{}' targets older format {} (base pack is {}); incompatible blocks will be skipped or fall back to lower packs.",
+                    report.pack_name, declared, base_version_label
+                ));
+            }
+            mtk_resource::PackCompatibility::TooNew => {
+                warnings.push(format!(
+                    "Pack '{}' targets newer format {} (base pack is {}); incompatible blocks will be skipped or fall back to lower packs.",
+                    report.pack_name, declared, base_version_label
+                ));
+            }
+            _ => {}
+        }
+    }
+
     let preloaded_opt = if config.compile_atlas || config.compile_models {
         Some(profiler.measure("models", "preload", |_| preload_model_and_obj_assets(stack))?)
     } else {

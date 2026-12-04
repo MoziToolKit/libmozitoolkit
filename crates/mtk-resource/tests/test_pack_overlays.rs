@@ -264,3 +264,53 @@ fn a_memory_pack_still_behaves() {
     pack.insert(STONE, b"root");
     assert_eq!(pack.open(STONE).expect("read"), Some(b"root".to_vec()));
 }
+
+/// Stacking the same multi-version pack onto a 1.21.9 base (format 65) vs a 26.2 base (format 88)
+/// must dynamically activate the matching overlay directory.
+#[test]
+fn stack_base_pack_version_selects_matching_overlay() {
+    let dir = temp_dir("dynamic_base");
+    write(&dir, STONE, b"root");
+    write(
+        &dir,
+        "pack.mcmeta",
+        br#"{"pack":{"min_format":65,"max_format":100},"overlays":{"entries":[
+            {"directory":"overlay_1_21_9","min_format":65,"max_format":74},
+            {"directory":"overlay_26_2","min_format":84,"max_format":96}
+        ]}}"#,
+    );
+    write(&dir, &format!("overlay_1_21_9/{STONE}"), b"v1_21_9");
+    write(&dir, &format!("overlay_26_2/{STONE}"), b"v26_2");
+
+    let mut base_1219 = MemoryPack::new("vanilla_1_21_9");
+    base_1219.insert(
+        "version.json",
+        br#"{"id":"1.21.9","name":"1.21.9","pack_version":{"resource_major":65,"resource_minor":0}}"#
+            .to_vec(),
+    );
+
+    let mut stack_old = ResourcePackStack::new();
+    stack_old.push_pack(Box::new(base_1219));
+    stack_old.push_pack(Box::new(dir_pack(&dir)));
+    assert_eq!(
+        stack_old.open_asset_raw(STONE).unwrap().as_deref(),
+        Some(b"v1_21_9".as_slice())
+    );
+
+    let mut base_262 = MemoryPack::new("vanilla_26_2");
+    base_262.insert(
+        "version.json",
+        br#"{"id":"26.2","name":"26.2","pack_version":{"resource_major":88,"resource_minor":0}}"#
+            .to_vec(),
+    );
+
+    let mut stack_new = ResourcePackStack::new();
+    stack_new.push_pack(Box::new(base_262));
+    stack_new.push_pack(Box::new(dir_pack(&dir)));
+    assert_eq!(
+        stack_new.open_asset_raw(STONE).unwrap().as_deref(),
+        Some(b"v26_2".as_slice())
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}

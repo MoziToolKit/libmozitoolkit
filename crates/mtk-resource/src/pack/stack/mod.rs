@@ -6,14 +6,31 @@ pub use sprite::{DiscoveredSprite, PalettedPermutationSpec, PbrCompanions, Unsti
 use crate::atlas::AtlasDefinition;
 use crate::error::ResourceError;
 use crate::identifier::ResourceLocation;
+use crate::pack::mcmeta::{
+    PackCompatibility, PackFormat, PackFormatRange, VanillaVersionInfo,
+    DEFAULT_CLIENT_RESOURCE_FORMAT,
+};
 use crate::pack::source::ResourcePack;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use xxhash_rust::xxh64::Xxh64;
 
+/// Per-pack version compatibility entry evaluated against the stack's base Vanilla pack.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackCompatibilityReport {
+    pub pack_name: String,
+    pub pack_index: usize,
+    pub is_base_pack: bool,
+    pub declared_range: Option<PackFormatRange>,
+    pub target_format: PackFormat,
+    pub compatibility: PackCompatibility,
+}
+
 /// Ordered hierarchy of resource packs evaluated from top (highest priority) to bottom (vanilla fallback).
 pub struct ResourcePackStack {
     packs: Vec<Box<dyn ResourcePack>>,
+    target_format: PackFormat,
 }
 
 impl Default for ResourcePackStack {
@@ -24,17 +41,85 @@ impl Default for ResourcePackStack {
 
 impl ResourcePackStack {
     pub fn new() -> Self {
-        Self { packs: Vec::new() }
+        Self {
+            packs: Vec::new(),
+            target_format: DEFAULT_CLIENT_RESOURCE_FORMAT,
+        }
     }
 
     /// Push a resource pack to the top of the stack (highest priority).
     pub fn push_pack(&mut self, pack: Box<dyn ResourcePack>) {
         self.packs.insert(0, pack);
+        self.sync_target_format();
     }
 
     /// Append a resource pack to the bottom of the stack (lowest priority fallback anchor).
     pub fn append_pack(&mut self, pack: Box<dyn ResourcePack>) {
         self.packs.push(pack);
+        self.sync_target_format();
+    }
+
+    /// Resolves the authoritative target resource format from the lowest-priority pack providing
+    /// `version.json` (the Vanilla client base pack) and propagates it to every pack's overlays.
+    fn sync_target_format(&mut self) {
+        let resolved = self
+            .packs
+            .iter()
+            .rev()
+            .find_map(|pack| pack.vanilla_version().map(|v| v.resource_pack_format))
+            .unwrap_or(DEFAULT_CLIENT_RESOURCE_FORMAT);
+        self.target_format = resolved;
+        for pack in &mut self.packs {
+            pack.set_target_format(resolved);
+        }
+    }
+
+    /// Authoritative Vanilla version info from the base pack's `version.json`, if present.
+    pub fn base_vanilla_version(&self) -> Option<&VanillaVersionInfo> {
+        self.packs
+            .iter()
+            .rev()
+            .find_map(|pack| pack.vanilla_version())
+    }
+
+    /// Active target client resource format used for overlay selection and compatibility checks.
+    pub fn target_pack_format(&self) -> PackFormat {
+        self.target_format
+    }
+
+    /// Checks every pack in the stack against the base pack's resource format.
+    pub fn check_compatibility(&self) -> Vec<PackCompatibilityReport> {
+        let target = self.target_format;
+        let base_idx = self
+            .packs
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(idx, pack)| pack.vanilla_version().map(|_| idx));
+
+        self.packs
+            .iter()
+            .enumerate()
+            .map(|(idx, pack)| {
+                let is_base_pack = base_idx == Some(idx);
+                let declared_range = pack
+                    .pack_meta()
+                    .and_then(|meta| meta.declared_format_range());
+                let compatibility = if is_base_pack {
+                    PackCompatibility::Compatible
+                } else {
+                    PackCompatibility::for_version(declared_range, target)
+                };
+                PackCompatibilityReport {
+                    pack_name: pack.name().to_string(),
+                    pack_index: idx,
+                    is_base_pack,
+                    declared_range,
+                    target_format: target,
+                    compatibility,
+                }
+            })
+            .collect()
     }
 
     /// Number of packs in the stack.
@@ -76,19 +161,24 @@ impl ResourcePackStack {
     }
 
     /// Open a file by its explicit asset path, returning both the winning pack index and bytes.
-    pub(crate) fn open_asset_with_pack_index(
+    pub fn open_asset_with_pack_index(
         &self,
         asset_path: &str,
     ) -> Result<Option<(usize, Vec<u8>)>, ResourceError> {
-        let alias_path = vanilla_renamed_asset_path_alias(asset_path);
-        for (idx, pack) in self.packs.iter().enumerate() {
+        self.open_asset_from_index(asset_path, 0)
+    }
+
+    /// Open a file by its explicit asset path starting at `start_idx` (for falling back to
+    /// lower-priority packs when a higher-priority pack's asset is malformed or incompatible).
+    pub fn open_asset_from_index(
+        &self,
+        asset_path: &str,
+        start_idx: usize,
+    ) -> Result<Option<(usize, Vec<u8>)>, ResourceError> {
+        for (offset, pack) in self.packs.iter().skip(start_idx).enumerate() {
+            let idx = start_idx + offset;
             if let Some(bytes) = pack.open(asset_path)? {
                 return Ok(Some((idx, bytes)));
-            }
-            if let Some(ref alias) = alias_path {
-                if let Some(bytes) = pack.open(alias)? {
-                    return Ok(Some((idx, bytes)));
-                }
             }
             if let Some(filter) = pack.filter() {
                 if is_filtered_asset_path(filter, asset_path) {
@@ -108,26 +198,14 @@ impl ResourcePackStack {
         let Some(pack) = self.packs.get(pack_idx) else {
             return Ok(None);
         };
-        if let Some(bytes) = pack.open(asset_path)? {
-            return Ok(Some(bytes));
-        }
-        if let Some(alias) = vanilla_renamed_asset_path_alias(asset_path) {
-            return pack.open(&alias);
-        }
-        Ok(None)
+        pack.open(asset_path)
     }
 
     /// Returns the name of the highest-priority pack providing `asset_path`, respecting `pack.filter()`.
     pub fn find_asset_pack_name(&self, asset_path: &str) -> Option<String> {
-        let alias_path = vanilla_renamed_asset_path_alias(asset_path);
         for pack in &self.packs {
             if matches!(pack.open(asset_path), Ok(Some(_))) {
                 return Some(pack.name().to_string());
-            }
-            if let Some(ref alias) = alias_path {
-                if matches!(pack.open(alias), Ok(Some(_))) {
-                    return Some(pack.name().to_string());
-                }
             }
             if let Some(filter) = pack.filter() {
                 if is_filtered_asset_path(filter, asset_path) {
@@ -334,15 +412,32 @@ impl ResourcePackStack {
     /// Directories are walked (one stat per file); archives contribute their own size and mtime.
     pub fn compute_fingerprint_from_paths<'a>(paths: impl IntoIterator<Item = &'a str>) -> String {
         let paths: Vec<&str> = paths.into_iter().collect();
+        let canonical_paths: Vec<std::path::PathBuf> = paths
+            .iter()
+            .map(|p| {
+                let resolved = Path::new(p);
+                std::fs::canonicalize(resolved).unwrap_or_else(|_| resolved.to_path_buf())
+            })
+            .collect();
+        let target_format = canonical_paths
+            .iter()
+            .rev()
+            .find_map(|p| {
+                crate::pack::source::detect_vanilla_version_from_path(p)
+                    .map(|v| v.resource_pack_format)
+            })
+            .unwrap_or(DEFAULT_CLIENT_RESOURCE_FORMAT);
+
         let mut hasher = Xxh64::new(0);
         hasher.update(FINGERPRINT_DOMAIN.as_bytes());
-        hasher.update(&(paths.len() as u64).to_le_bytes());
-        for path in paths {
-            let resolved = Path::new(path);
-            let canonical =
-                std::fs::canonicalize(resolved).unwrap_or_else(|_| resolved.to_path_buf());
+        hasher.update(&(canonical_paths.len() as u64).to_le_bytes());
+        for canonical in &canonical_paths {
             let label = canonical.display().to_string();
-            hash_pack_content(&mut hasher, &label, content_entries_from_path(&canonical));
+            hash_pack_content(
+                &mut hasher,
+                &label,
+                content_entries_from_path(canonical, target_format),
+            );
         }
         format!("mtk_fp_{:016x}", hasher.digest())
     }
@@ -355,37 +450,6 @@ fn asset_path_location(asset_path: &str) -> Option<ResourceLocation> {
     let rest = asset_path.strip_prefix("assets/")?;
     let (namespace, path) = rest.split_once('/')?;
     Some(ResourceLocation::new(namespace, path))
-}
-
-/// Maps a vanilla renamed asset path (`grass` <-> `short_grass`, `chain` <-> `iron_chain`)
-/// to its cross-version peer path under `assets/minecraft/`.
-///
-/// Only applies to exact canonical vanilla paths (`blockstates`, `models/block`, `models/item`,
-/// `textures/block`, `textures/item`) so higher-priority 1.20.x packs override lower-priority
-/// 1.21+/26.x vanilla assets cleanly without affecting non-renamed resources.
-fn vanilla_renamed_asset_path_alias(asset_path: &str) -> Option<String> {
-    const PREFIXES: &[(&str, &[&str])] = &[
-        ("assets/minecraft/blockstates/", &[".json"]),
-        ("assets/minecraft/models/block/", &[".json"]),
-        ("assets/minecraft/models/item/", &[".json"]),
-        ("assets/minecraft/textures/block/", &[".png.mcmeta", ".png"]),
-        ("assets/minecraft/textures/item/", &[".png.mcmeta", ".png"]),
-    ];
-
-    for &(prefix, suffixes) in PREFIXES {
-        let Some(rest) = asset_path.strip_prefix(prefix) else {
-            continue;
-        };
-        for &suffix in suffixes {
-            if let Some(stem) = rest.strip_suffix(suffix) {
-                if !stem.contains('/') {
-                    let alias = crate::identifier::vanilla_renamed_block_alias(stem)?;
-                    return Some(format!("{prefix}{alias}{suffix}"));
-                }
-            }
-        }
-    }
-    None
 }
 
 /// Whether `filter` hides `asset_path` (paths outside `assets/` are never filtered).
@@ -403,7 +467,10 @@ const FINGERPRINT_DOMAIN: &str = "mtk_pack_fp_v2";
 ///
 /// Must mirror [`ResourcePack::content_entries`] for the pack type the path would produce:
 /// a directory is walked, a file contributes its own size and mtime.
-fn content_entries_from_path(path: &Path) -> Vec<crate::pack::source::PackContentEntry> {
+fn content_entries_from_path(
+    path: &Path,
+    target_format: PackFormat,
+) -> Vec<crate::pack::source::PackContentEntry> {
     use crate::pack::source::PackContentEntry;
 
     let Ok(meta) = std::fs::metadata(path) else {
@@ -419,7 +486,7 @@ fn content_entries_from_path(path: &Path) -> Vec<crate::pack::source::PackConten
     if !meta.is_dir() {
         return Vec::new();
     }
-    crate::pack::source::directory_content_entries(path)
+    crate::pack::source::directory_content_entries(path, target_format)
 }
 
 /// Feeds one pack's identity and content into the fingerprint.

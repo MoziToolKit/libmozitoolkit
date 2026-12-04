@@ -1,4 +1,4 @@
-use super::mcmeta::{PackMetaFile, CURRENT_CLIENT_RESOURCE_FORMAT};
+use super::mcmeta::{PackFormat, PackMetaFile, VanillaVersionInfo, DEFAULT_CLIENT_RESOURCE_FORMAT};
 use crate::error::ResourceError;
 use crate::identifier_pattern::ResourceFilterSection;
 use std::collections::HashMap;
@@ -68,6 +68,22 @@ pub trait ResourcePack: Send + Sync {
         None
     }
 
+    /// Parsed `pack.mcmeta` metadata, if present.
+    fn pack_meta(&self) -> Option<&PackMetaFile> {
+        None
+    }
+
+    /// Authoritative Vanilla client version from `version.json`, if this pack is a Vanilla base.
+    fn vanilla_version(&self) -> Option<&VanillaVersionInfo> {
+        None
+    }
+
+    /// Re-evaluates applicable overlay directories for the given base client resource format.
+    ///
+    /// Called automatically by [`crate::ResourcePackStack`] whenever the stack's base version
+    /// is resolved or updated.
+    fn set_target_format(&mut self, _target: PackFormat) {}
+
     /// Cheap, deterministic identity of the pack's *content*.
     ///
     /// The stack fingerprint feeds cache invalidation, so it must change when a pack is edited in
@@ -119,6 +135,12 @@ pub struct PackContentEntry {
 pub struct DirectoryPack {
     name: String,
     root_dir: PathBuf,
+    /// Parsed `pack.mcmeta` metadata (format range, overlays, filter).
+    pack_meta: Option<PackMetaFile>,
+    /// Parsed `version.json` if this directory is a Vanilla client base.
+    vanilla_version: Option<VanillaVersionInfo>,
+    /// Active target resource format used to select applicable overlays.
+    target_format: PackFormat,
     /// Applicable overlay directories from `pack.mcmeta`, in declaration order (later = higher
     /// priority, as in `CompositePackResources`).
     overlays: Vec<PathBuf>,
@@ -129,22 +151,23 @@ pub struct DirectoryPack {
 impl DirectoryPack {
     pub fn new(name: impl Into<String>, root_dir: impl AsRef<Path>) -> Self {
         let root_dir = root_dir.as_ref().to_path_buf();
-        let overlays = Self::load_overlays(&root_dir);
-        let filter = load_directory_meta(&root_dir).and_then(|meta| meta.filter);
+        let pack_meta = load_directory_meta(&root_dir);
+        let vanilla_version = load_directory_vanilla_version(&root_dir);
+        let target_format = vanilla_version
+            .as_ref()
+            .map(|v| v.resource_pack_format)
+            .unwrap_or(DEFAULT_CLIENT_RESOURCE_FORMAT);
+        let overlays = resolve_directory_overlays(&root_dir, pack_meta.as_ref(), target_format);
+        let filter = pack_meta.as_ref().and_then(|meta| meta.filter.clone());
         Self {
             name: name.into(),
             root_dir,
+            pack_meta,
+            vanilla_version,
+            target_format,
             overlays,
             filter,
         }
-    }
-
-    /// Reads `pack.mcmeta` and resolves the overlays that apply to the current client format.
-    ///
-    /// A missing or malformed `pack.mcmeta` is ignored: it is optional metadata, and Minecraft
-    /// treats it the same way (`Pack.readPackMetadata` logs `Failed to read ... metadata`).
-    fn load_overlays(root_dir: &Path) -> Vec<PathBuf> {
-        load_directory_overlays(root_dir)
     }
 
     /// Directories to consult, highest priority first: overlays (last declared first), then root.
@@ -225,13 +248,17 @@ fn list_layer_files(
     walk(root, &target_dir, prefix, skip_top, seen, results);
 }
 
-/// Content entries of a directory pack, overlays included.
+/// Content entries of a directory pack for `target_format`, overlays included.
 ///
 /// Shared by [`DirectoryPack::content_entries`] and the path-only fingerprint fast path: the two
 /// must agree, or the host would resolve a cache key for a pack whose overlay directories it did
 /// not read the same way.
-pub(crate) fn directory_content_entries(root: &Path) -> Vec<PackContentEntry> {
-    let overlays = load_directory_overlays(root);
+pub(crate) fn directory_content_entries(
+    root: &Path,
+    target_format: PackFormat,
+) -> Vec<PackContentEntry> {
+    let pack_meta = load_directory_meta(root);
+    let overlays = resolve_directory_overlays(root, pack_meta.as_ref(), target_format);
     let overlay_prefixes: Vec<String> = overlays
         .iter()
         .filter_map(|path| path.file_name())
@@ -261,10 +288,36 @@ fn load_directory_meta(root: &Path) -> Option<PackMetaFile> {
     PackMetaFile::parse_json(&bytes)
 }
 
+/// Reads and parses a directory pack's optional `version.json` (Vanilla client base).
+pub(crate) fn load_directory_vanilla_version(root: &Path) -> Option<VanillaVersionInfo> {
+    let bytes = fs::read(root.join("version.json")).ok()?;
+    VanillaVersionInfo::parse_json(&bytes)
+}
+
+/// Detects `version.json` from a pack path (directory or ZIP/JAR) without loading the full archive.
+pub(crate) fn detect_vanilla_version_from_path(path: &Path) -> Option<VanillaVersionInfo> {
+    if path.is_dir() {
+        return load_directory_vanilla_version(path);
+    }
+    #[cfg(feature = "zip")]
+    if path.is_file() {
+        let file = fs::File::open(path).ok()?;
+        let mut archive = zip::ZipArchive::new(file).ok()?;
+        let entry = archive.by_name("version.json").ok()?;
+        let mut buf = Vec::new();
+        entry.take(64 * 1024).read_to_end(&mut buf).ok()?;
+        return VanillaVersionInfo::parse_json(&buf);
+    }
+    None
+}
+
 /// Resolved overlay directories of a directory pack, in declaration order.
-fn load_directory_overlays(root: &Path) -> Vec<PathBuf> {
-    load_directory_meta(root)
-        .map(|meta| meta.applicable_overlays(CURRENT_CLIENT_RESOURCE_FORMAT))
+fn resolve_directory_overlays(
+    root: &Path,
+    meta: Option<&PackMetaFile>,
+    target_format: PackFormat,
+) -> Vec<PathBuf> {
+    meta.map(|m| m.applicable_overlays(target_format))
         .unwrap_or_default()
         .into_iter()
         .map(|directory| root.join(directory))
@@ -317,6 +370,22 @@ impl ResourcePack for DirectoryPack {
         self.filter.as_ref()
     }
 
+    fn pack_meta(&self) -> Option<&PackMetaFile> {
+        self.pack_meta.as_ref()
+    }
+
+    fn vanilla_version(&self) -> Option<&VanillaVersionInfo> {
+        self.vanilla_version.as_ref()
+    }
+
+    fn set_target_format(&mut self, target: PackFormat) {
+        if self.target_format != target {
+            self.target_format = target;
+            self.overlays =
+                resolve_directory_overlays(&self.root_dir, self.pack_meta.as_ref(), target);
+        }
+    }
+
     fn source_label(&self) -> String {
         // Canonicalize so the host's path-only fingerprint (`Path.resolve()` on its side) agrees
         // with the loaded stack; on macOS `/var` and `/private/var` are the same pack.
@@ -327,7 +396,7 @@ impl ResourcePack for DirectoryPack {
     }
 
     fn content_entries(&self) -> Vec<PackContentEntry> {
-        directory_content_entries(&self.root_dir)
+        directory_content_entries(&self.root_dir, self.target_format)
     }
 
     fn open(&self, relative_path: &str) -> Result<Option<Vec<u8>>, ResourceError> {
@@ -387,6 +456,8 @@ impl ResourcePack for DirectoryPack {
 pub struct MemoryPack {
     name: String,
     files: HashMap<String, Vec<u8>>,
+    pack_meta: Option<PackMetaFile>,
+    vanilla_version: Option<VanillaVersionInfo>,
 }
 
 impl MemoryPack {
@@ -394,18 +465,38 @@ impl MemoryPack {
         Self {
             name: name.into(),
             files: HashMap::new(),
+            pack_meta: None,
+            vanilla_version: None,
         }
     }
 
     pub fn insert(&mut self, path: impl Into<String>, data: impl Into<Vec<u8>>) {
         let clean = path.into().replace('\\', "/");
-        self.files.insert(clean, data.into());
+        let bytes = data.into();
+        if clean == "pack.mcmeta" {
+            self.pack_meta = PackMetaFile::parse_json(&bytes);
+        } else if clean == "version.json" {
+            self.vanilla_version = VanillaVersionInfo::parse_json(&bytes);
+        }
+        self.files.insert(clean, bytes);
     }
 }
 
 impl ResourcePack for MemoryPack {
     fn name(&self) -> &str {
         &self.name
+    }
+
+    fn filter(&self) -> Option<&ResourceFilterSection> {
+        self.pack_meta.as_ref().and_then(|m| m.filter.as_ref())
+    }
+
+    fn pack_meta(&self) -> Option<&PackMetaFile> {
+        self.pack_meta.as_ref()
+    }
+
+    fn vanilla_version(&self) -> Option<&VanillaVersionInfo> {
+        self.vanilla_version.as_ref()
     }
 
     fn content_entries(&self) -> Vec<PackContentEntry> {
@@ -447,6 +538,12 @@ pub struct ZipPack {
     archive_meta: Option<(u64, i64)>,
     /// Absolute archive path, when it was loaded from disk.
     source_label: Option<String>,
+    /// Parsed `pack.mcmeta` metadata (format range, overlays, filter).
+    pack_meta: Option<PackMetaFile>,
+    /// Parsed `version.json` if this archive is a Vanilla client JAR.
+    vanilla_version: Option<VanillaVersionInfo>,
+    /// Active target resource format used to select applicable overlays.
+    target_format: PackFormat,
     /// Applicable overlay entry prefixes from `pack.mcmeta`, in declaration order (later = higher
     /// priority, as in `CompositePackResources`).
     overlay_prefixes: Vec<String>,
@@ -476,16 +573,12 @@ impl ZipPack {
             .display()
             .to_string();
 
-        let overlay_prefixes = Self::load_overlays(&file_map);
-        let filter = Self::load_filter(&file_map);
-        Ok(Self {
-            name: name.into(),
+        Ok(Self::from_file_map(
+            name.into(),
             file_map,
             archive_meta,
-            source_label: Some(label),
-            overlay_prefixes,
-            filter,
-        })
+            Some(label),
+        ))
     }
 
     /// Load and cache from a raw byte slice.
@@ -494,37 +587,46 @@ impl ZipPack {
         let mut archive = zip::ZipArchive::new(cursor)?;
         let file_map = Self::load_archive(&mut archive)?;
 
-        let overlay_prefixes = Self::load_overlays(&file_map);
-        let filter = Self::load_filter(&file_map);
-        Ok(Self {
-            name: name.into(),
-            file_map,
-            archive_meta: None,
-            source_label: None,
-            overlay_prefixes,
-            filter,
-        })
+        Ok(Self::from_file_map(name.into(), file_map, None, None))
     }
 
-    /// Reads `pack.mcmeta` out of the archive and resolves the applicable overlays.
-    ///
-    /// Missing or malformed metadata is ignored, matching `Pack.readPackMetadata`.
-    fn load_overlays(file_map: &HashMap<String, Vec<u8>>) -> Vec<String> {
-        let Some(bytes) = file_map.get("pack.mcmeta") else {
-            return Vec::new();
-        };
-        let Some(meta) = PackMetaFile::parse_json(bytes) else {
-            return Vec::new();
-        };
-        meta.applicable_overlays(CURRENT_CLIENT_RESOURCE_FORMAT)
+    fn from_file_map(
+        name: String,
+        file_map: HashMap<String, Vec<u8>>,
+        archive_meta: Option<(u64, i64)>,
+        source_label: Option<String>,
+    ) -> Self {
+        let pack_meta = file_map
+            .get("pack.mcmeta")
+            .and_then(|bytes| PackMetaFile::parse_json(bytes));
+        let vanilla_version = file_map
+            .get("version.json")
+            .and_then(|bytes| VanillaVersionInfo::parse_json(bytes));
+        let target_format = vanilla_version
+            .as_ref()
+            .map(|v| v.resource_pack_format)
+            .unwrap_or(DEFAULT_CLIENT_RESOURCE_FORMAT);
+        let overlay_prefixes = Self::resolve_overlays(pack_meta.as_ref(), target_format);
+        let filter = pack_meta.as_ref().and_then(|meta| meta.filter.clone());
+        Self {
+            name,
+            file_map,
+            archive_meta,
+            source_label,
+            pack_meta,
+            vanilla_version,
+            target_format,
+            overlay_prefixes,
+            filter,
+        }
+    }
+
+    fn resolve_overlays(meta: Option<&PackMetaFile>, target_format: PackFormat) -> Vec<String> {
+        meta.map(|m| m.applicable_overlays(target_format))
+            .unwrap_or_default()
             .into_iter()
             .map(|directory| format!("{directory}/"))
             .collect()
-    }
-
-    /// Reads `pack.mcmeta`'s `filter.block` out of the archive.
-    fn load_filter(file_map: &HashMap<String, Vec<u8>>) -> Option<ResourceFilterSection> {
-        PackMetaFile::parse_json(file_map.get("pack.mcmeta")?)?.filter
     }
 
     /// Entry prefixes to consult, highest priority first: overlays (last declared first), then the
@@ -587,6 +689,21 @@ impl ResourcePack for ZipPack {
 
     fn filter(&self) -> Option<&ResourceFilterSection> {
         self.filter.as_ref()
+    }
+
+    fn pack_meta(&self) -> Option<&PackMetaFile> {
+        self.pack_meta.as_ref()
+    }
+
+    fn vanilla_version(&self) -> Option<&VanillaVersionInfo> {
+        self.vanilla_version.as_ref()
+    }
+
+    fn set_target_format(&mut self, target: PackFormat) {
+        if self.target_format != target {
+            self.target_format = target;
+            self.overlay_prefixes = Self::resolve_overlays(self.pack_meta.as_ref(), target);
+        }
     }
 
     fn source_label(&self) -> String {

@@ -182,8 +182,6 @@ impl BakedModelDatabase {
     /// 2. Normalized match with non-geometric properties stripped (e.g. `waterlogged`, `occupied`).
     /// 3. Best compatibility subset match against variant keys for this block ID.
     /// 4. Base unparameterized block ID fallback (e.g. `minecraft:chest`).
-    /// 5. Canonical Mojang version-rename peer fallback when a save/world and baked pack
-    ///    straddle a vanilla block ID rename (e.g. 1.21 `chain` <-> 1.21.9+ `iron_chain`).
     pub fn get(&self, state: &str) -> Option<&BakedModel> {
         // Tier 1: Fast exact match
         if let Some(model) = self.models.get(state) {
@@ -193,23 +191,7 @@ impl BakedModelDatabase {
         let parsed = crate::parser::blockstate::BlockState::parse(state).ok()?;
         let base_id = parsed.block_id();
 
-        if let Some(model) = self.resolve_block_variants(&base_id, &parsed.name, &parsed.properties)
-        {
-            return Some(model);
-        }
-
-        if parsed.namespace == "minecraft" {
-            if let Some(alias) = mtk_resource::vanilla_renamed_block_alias(&parsed.name) {
-                let alias_base = format!("minecraft:{}", alias);
-                if let Some(model) =
-                    self.resolve_block_variants(&alias_base, alias, &parsed.properties)
-                {
-                    return Some(model);
-                }
-            }
-        }
-
-        None
+        self.resolve_block_variants(&base_id, &parsed.name, &parsed.properties)
     }
 
     fn resolve_block_variants(
@@ -483,18 +465,6 @@ impl BakedModelDatabase {
                     return Some(m);
                 }
             }
-            if namespace == "minecraft" {
-                if let Some(alias) = mtk_resource::vanilla_renamed_block_alias(sub_path) {
-                    for cand in [
-                        format!("minecraft:item/{}", alias),
-                        format!("item/{}", alias),
-                    ] {
-                        if let Some(m) = self.models.get(&cand) {
-                            return Some(m);
-                        }
-                    }
-                }
-            }
             return None;
         }
 
@@ -507,19 +477,6 @@ impl BakedModelDatabase {
         for cand in &candidates {
             if let Some(m) = self.models.get(cand) {
                 return Some(m);
-            }
-        }
-
-        if namespace == "minecraft" {
-            if let Some(alias) = mtk_resource::vanilla_renamed_block_alias(sub_path) {
-                for cand in [
-                    format!("minecraft:item/{}", alias),
-                    format!("item/{}", alias),
-                ] {
-                    if let Some(m) = self.models.get(&cand) {
-                        return Some(m);
-                    }
-                }
             }
         }
 
