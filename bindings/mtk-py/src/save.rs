@@ -123,6 +123,43 @@ pub fn inspect_minecraft_save(world_dir: &str) -> PyResult<PyLevelData> {
     })
 }
 
+fn build_save_mesh_request<'a>(
+    world_dir: &'a str,
+    dimension: &'a str,
+    min_block: (i32, i32, i32),
+    max_block: (i32, i32, i32),
+    config: Option<&PyMesherConfig>,
+    model_db: Option<&PyBakedModelDatabase>,
+    num_threads: Option<usize>,
+    skin_cache_dir: Option<String>,
+    cache_package_path: Option<&'a str>,
+    force: Option<bool>,
+) -> libmtk::SaveMeshRequest<'a> {
+    libmtk::SaveMeshRequest {
+        world_dir: Path::new(world_dir),
+        dimension,
+        min_coord: IVec3::new(min_block.0, min_block.1, min_block.2),
+        max_coord: IVec3::new(max_block.0, max_block.1, max_block.2),
+        config: config.map(|c| c.inner.clone()),
+        culler: Some(crate::shared_face_culler()),
+        model_db: model_db.map(|db| db.inner.clone()),
+        num_threads: num_threads.or_else(|| config.and_then(|c| c.num_threads)),
+        skin_cache_dir: skin_cache_dir.map(std::path::PathBuf::from),
+        cache_package_path: cache_package_path.map(Path::new),
+        force: force.unwrap_or(false),
+        progress: None,
+        block_entity_textures: Some(crate::voxel::world::build_block_entity_textures(config)),
+    }
+}
+
+fn map_save_error(err: libmtk::MtkError) -> PyErr {
+    match err {
+        libmtk::MtkError::Io(e) => pyo3::exceptions::PyIOError::new_err(e.to_string()),
+        libmtk::MtkError::Validation(msg) => pyo3::exceptions::PyValueError::new_err(msg),
+        other => pyo3::exceptions::PyRuntimeError::new_err(other.to_string()),
+    }
+}
+
 /// End-to-end pipeline: Loads bounded 3D world selection from save, feeds into `VoxelWorld`,
 /// and meshes into `PyMeshData` with Atlas UVs and Ambient Occlusion.
 #[pyfunction]
@@ -159,21 +196,18 @@ pub fn load_and_mesh_minecraft_save(
         .map(PyProgressCallback::as_core_callback);
     let progress_ref: Option<mtk_core::ProgressCallback<'_>> = on_progress.as_deref();
 
-    let mut req = libmtk::SaveMeshRequest {
-        world_dir: Path::new(world_dir),
+    let mut req = build_save_mesh_request(
+        world_dir,
         dimension,
-        min_coord: IVec3::new(min_block.0, min_block.1, min_block.2),
-        max_coord: IVec3::new(max_block.0, max_block.1, max_block.2),
-        config: config.map(|c| c.inner.clone()),
-        culler: Some(crate::shared_face_culler()),
-        model_db: model_db.map(|db| db.inner.clone()),
-        num_threads: num_threads.or_else(|| config.and_then(|c| c.num_threads)),
-        skin_cache_dir: skin_cache_dir.map(std::path::PathBuf::from),
-        cache_package_path: cache_package_path.as_deref().map(Path::new),
-        force: force.unwrap_or(false),
-        progress: None,
-        block_entity_textures: Some(crate::voxel::world::build_block_entity_textures(config)),
-    };
+        min_block,
+        max_block,
+        config,
+        model_db,
+        num_threads,
+        skin_cache_dir,
+        cache_package_path.as_deref(),
+        force,
+    );
 
     // Must detach: the loader decodes regions and meshes sections on rayon workers, and any
     // progress callback re-attaches to Python. Holding the GIL here would deadlock.
@@ -181,11 +215,7 @@ pub fn load_and_mesh_minecraft_save(
         req.progress = progress_ref;
         libmtk::load_and_mesh_save(req)
     })
-    .map_err(|e| match e {
-        libmtk::MtkError::Io(err) => pyo3::exceptions::PyIOError::new_err(err.to_string()),
-        libmtk::MtkError::Validation(msg) => pyo3::exceptions::PyValueError::new_err(msg),
-        other => pyo3::exceptions::PyRuntimeError::new_err(other.to_string()),
-    })?;
+    .map_err(map_save_error)?;
 
     Ok((
         PyMeshData {
@@ -201,6 +231,76 @@ pub fn load_and_mesh_minecraft_save(
             dimensions: res.dimensions,
         },
         PyVoxelStorage { inner: res.storage },
+    ))
+}
+
+/// Starts a rolling-context region stream directly from a Minecraft save without loading or
+/// caching the entire selection's section meshes upfront.
+#[pyfunction]
+#[pyo3(signature = (
+    world_dir,
+    dimension="overworld",
+    min_block=(-64, -64, -64),
+    max_block=(64, 320, 64),
+    region_chunks=4,
+    center_chunk=None,
+    include_point_cloud=true,
+    buffer_capacity=4,
+    config=None,
+    model_db=None,
+    num_threads=None,
+    skin_cache_dir=None,
+    cache_package_path=None,
+    force=false
+))]
+#[allow(clippy::too_many_arguments)]
+pub fn start_save_region_stream(
+    py: Python<'_>,
+    world_dir: &str,
+    dimension: &str,
+    min_block: (i32, i32, i32),
+    max_block: (i32, i32, i32),
+    region_chunks: i32,
+    center_chunk: Option<(i32, i32)>,
+    include_point_cloud: bool,
+    buffer_capacity: usize,
+    config: Option<&PyMesherConfig>,
+    model_db: Option<&PyBakedModelDatabase>,
+    num_threads: Option<usize>,
+    skin_cache_dir: Option<String>,
+    cache_package_path: Option<String>,
+    force: Option<bool>,
+) -> PyResult<(crate::voxel::world::PyRegionStreamTask, PyLevelData)> {
+    let req = build_save_mesh_request(
+        world_dir,
+        dimension,
+        min_block,
+        max_block,
+        config,
+        model_db,
+        num_threads,
+        skin_cache_dir,
+        cache_package_path.as_deref(),
+        force,
+    );
+    let stream = py
+        .detach(|| {
+            libmtk::start_save_region_stream(
+                req,
+                region_chunks,
+                center_chunk,
+                include_point_cloud,
+                buffer_capacity,
+            )
+        })
+        .map_err(map_save_error)?;
+
+    Ok((
+        crate::voxel::world::PyRegionStreamTask::from_task(stream.task, None, None),
+        PyLevelData {
+            inner: stream.level_data,
+            dimensions: stream.dimensions,
+        },
     ))
 }
 

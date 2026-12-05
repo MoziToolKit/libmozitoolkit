@@ -116,6 +116,7 @@ impl VoxelWorld {
         let non_empty = self.storage.get_all_non_empty_sections();
         if non_empty.is_empty() {
             self.section_mesh_cache.clear();
+            self.known_non_empty_sections.clear();
             if let Some(cb) = progress {
                 cb(ProgressReport::new(
                     "meshing_sections",
@@ -166,8 +167,10 @@ impl VoxelWorld {
 
         profiler.measure("cache_insertion", "mesh", |_| {
             self.section_mesh_cache.clear();
+            self.known_non_empty_sections.clear();
             for (coord, mesh) in results {
                 if !mesh.is_empty() {
+                    self.known_non_empty_sections.insert(coord);
                     self.section_mesh_cache
                         .insert(coord, std::sync::Arc::new(mesh));
                 }
@@ -212,8 +215,10 @@ impl VoxelWorld {
         profiler.measure("cache_insertion", "mesh", |_| {
             for (coord, mesh) in rebuilt {
                 if mesh.is_empty() {
+                    self.known_non_empty_sections.remove(&coord);
                     self.section_mesh_cache.remove(&coord);
                 } else {
+                    self.known_non_empty_sections.insert(coord);
                     self.section_mesh_cache
                         .insert(coord, std::sync::Arc::new(mesh));
                 }
@@ -261,8 +266,10 @@ impl VoxelWorld {
         profiler.measure("cache_insertion", "mesh", |_| {
             for (coord, mesh) in &rebuilt {
                 if mesh.is_empty() {
+                    self.known_non_empty_sections.remove(coord);
                     self.section_mesh_cache.remove(coord);
                 } else {
+                    self.known_non_empty_sections.insert(*coord);
                     self.section_mesh_cache
                         .insert(*coord, std::sync::Arc::new(mesh.clone()));
                 }

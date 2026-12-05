@@ -179,6 +179,7 @@ fn libmtk_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // 9. Minecraft Save Loader
     m.add_function(wrap_pyfunction!(save::inspect_minecraft_save, m)?)?;
     m.add_function(wrap_pyfunction!(save::load_and_mesh_minecraft_save, m)?)?;
+    m.add_function(wrap_pyfunction!(save::start_save_region_stream, m)?)?;
     m.add_function(wrap_pyfunction!(save::normalize_dimension, m)?)?;
     m.add_function(wrap_pyfunction!(save::resolve_world_directory, m)?)?;
     m.add_function(wrap_pyfunction!(save::load_yefira_selection, m)?)?;

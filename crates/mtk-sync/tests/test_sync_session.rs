@@ -635,3 +635,173 @@ fn test_wss_url_tls_support() {
         }
     }
 }
+
+#[test]
+fn test_rolling_region_baseline_omits_section_cache_and_supports_delta_rebuild() {
+    let cfg = MesherConfig {
+        origin_centered: false,
+        ..Default::default()
+    };
+    let session = LiveSyncSession::new(Some(cfg), None, None);
+    session.set_region_chunks(1);
+
+    let min_pos = IVec3::new(0, 0, 0);
+    let size = IVec3::new(32, 1, 16); // spans chunk (0,0) and chunk (1,0)
+    let total_voxels = (size.x * size.y * size.z) as usize;
+    let block_palette = vec!["minecraft:air".to_string(), "minecraft:stone".to_string()];
+    let biome_palette = vec!["minecraft:plains".to_string()];
+
+    // Place a stone block at x=15 (border of chunk 0,0) and x=16 (border of chunk 1,0)
+    // using YZX voxel order: index = x + size.x * (z + size.z * y)
+    let mut raw_voxels = vec![0u8; total_voxels];
+    let idx_15 = 15usize;
+    let idx_16 = 16usize;
+    raw_voxels[idx_15] = 1;
+    raw_voxels[idx_16] = 1;
+
+    let mut encoder = zstd::stream::Encoder::new(Vec::new(), 1).unwrap();
+    encoder.write_all(&raw_voxels).unwrap();
+    let compressed = encoder.finish().unwrap();
+
+    let mut chunk_hasher = xxhash_rust::xxh64::Xxh64::new(0);
+    chunk_hasher.update(&compressed);
+    let chunk_hash = chunk_hasher.digest();
+
+    let expected_state_hash = compute_sparse_state_hash(
+        min_pos,
+        size,
+        "minecraft:overworld",
+        [
+            SparseBlockEntry {
+                rel_x: 15,
+                rel_y: 0,
+                rel_z: 0,
+                state: "minecraft:stone",
+                biome: "minecraft:plains",
+                entity_json: None,
+            },
+            SparseBlockEntry {
+                rel_x: 16,
+                rel_y: 0,
+                rel_z: 0,
+                state: "minecraft:stone",
+                biome: "minecraft:plains",
+                entity_json: None,
+            },
+        ],
+        &[],
+    );
+
+    session.process_packet_direct(Packet::Welcome {
+        negotiated_version: 3,
+        server_uuid: [7u8; 16],
+        epoch: 1,
+        server_seq: 1,
+        current_min: min_pos,
+        current_size: size,
+        current_state_hash: expected_state_hash,
+        decision: SyncDecision::FullBaselineRequired,
+        message_or_dimension: "minecraft:overworld".to_string(),
+    });
+
+    session.process_packet_direct(Packet::BaselineBegin {
+        epoch: 1,
+        snapshot_uuid: [8u8; 16],
+        snapshot_seq: 1,
+        min_pos,
+        size,
+        state_hash: expected_state_hash,
+        palette_revision: 1,
+        total_chunks: 1,
+        total_encoded_bytes: compressed.len() as u64,
+        total_decoded_bytes: total_voxels as u64,
+        compression_mode: 1,
+        palette_bits_per_block: 8,
+        biome_bits_per_quart: 8,
+        dimension: "minecraft:overworld".to_string(),
+        block_palette,
+        biome_palette,
+    });
+
+    session.process_packet_direct(Packet::BaselineChunk {
+        epoch: 1,
+        snapshot_uuid: [8u8; 16],
+        chunk_index: 0,
+        total_chunks: 1,
+        first_voxel_index: 0,
+        voxel_count: total_voxels as u32,
+        payload_len: compressed.len() as u32,
+        decoded_target_bytes: total_voxels as u32,
+        chunk_xxhash64: chunk_hash,
+        payload: compressed,
+    });
+
+    session.process_packet_direct(Packet::BaselineEnd {
+        epoch: 1,
+        snapshot_uuid: [8u8; 16],
+        snapshot_seq: 1,
+        total_chunks_sent: 1,
+        final_state_hash: expected_state_hash,
+        status: 0,
+    });
+
+    assert_eq!(session.lifecycle(), SyncLifecycle::Live);
+
+    // 1. Rolling baseline MUST NOT retain `section_mesh_cache` in RAM!
+    {
+        let w = session.world.read().unwrap();
+        assert!(
+            w.get_section_cache().is_empty(),
+            "rolling region baseline must keep section_mesh_cache empty"
+        );
+    }
+
+    // 2. Both regions (0,0) and (1,0) must have been emitted with shared face culled (5 faces each).
+    let events = session.poll_events_coalesced();
+    let region_event = events
+        .into_iter()
+        .find_map(|e| match e {
+            SyncEvent::RegionMeshesReady { regions, .. } => Some(regions),
+            _ => None,
+        })
+        .expect("RegionMeshesReady event must be emitted");
+    assert_eq!(region_event.len(), 2);
+    for ((rx, rz), mesh_opt) in &region_event {
+        let m = mesh_opt.as_ref().expect("region mesh");
+        assert_eq!(
+            m.face_count(),
+            5,
+            "region ({rx},{rz}) shared neighbor face must be culled"
+        );
+    }
+
+    // 3. Subsequent DeltaOp removing block (16,0,0) must expose the neighbor face in region (0,0)
+    //    and empty region (1,0), even though section_mesh_cache was empty!
+    let delta_changes = vec![DeltaChangeEntry {
+        rel_pos: IVec3::new(16, 0, 0),
+        state_id: 0, // air
+    }];
+    session.process_packet_direct(Packet::DeltaOp {
+        epoch: 1,
+        seq_id: 2,
+        palette_revision: 1,
+        count: delta_changes.len() as u16,
+        batch_xxhash64: compute_delta_batch_hash(&delta_changes),
+        changes: delta_changes,
+    });
+    let updated = {
+        let mut w = session.world.write().unwrap();
+        w.rebuild_dirty_regions(1).unwrap()
+    };
+    let map: std::collections::HashMap<(i32, i32), Option<mtk_core::MeshData>> =
+        updated.into_iter().collect();
+    assert_eq!(
+        map.get(&(0, 0)).and_then(|m| m.as_ref()).map(|m| m.face_count()),
+        Some(6),
+        "region (0,0) must regain its 6th face after neighbor block deletion"
+    );
+    assert!(
+        map.get(&(1, 0)).and_then(|m| m.as_ref()).is_none(),
+        "region (1,0) should become empty (None) after its only block was deleted"
+    );
+}

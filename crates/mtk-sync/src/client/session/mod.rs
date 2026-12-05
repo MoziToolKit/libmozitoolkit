@@ -111,6 +111,12 @@ impl LiveSyncSession {
         w.rebuild_sections_only(None).unwrap_or(0)
     }
 
+    /// Clears cached section meshes so subsequent `start_region_stream` calls run in rolling mode.
+    pub fn clear_section_mesh_cache(&self) {
+        let mut w = self.world.write().unwrap_or_else(|e| e.into_inner());
+        w.clear_section_mesh_cache();
+    }
+
     /// Lists all active `(rx, rz)` region coordinates in the current Live Sync world.
     pub fn active_regions(
         &self,

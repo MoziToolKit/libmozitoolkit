@@ -1,12 +1,14 @@
 mod plan;
 mod region_io;
 mod selection;
+mod stream_loader;
 
 pub use plan::{PlannedExternalChunk, PlannedRegionFile, RegionSelectionPlan};
 pub use selection::{
     load_yefira_selection, normalize_dimension, resolve_world_directory, YefiraSelection,
     YEFIRA_SELECTION_FILENAME,
 };
+pub use stream_loader::{LoadedChunkWindow, SaveBoxStreamLoader};
 
 use glam::IVec3;
 use mtk_core::{ProgressCallback, ProgressReport, ProgressThrottler};

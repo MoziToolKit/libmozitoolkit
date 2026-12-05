@@ -82,6 +82,11 @@ impl PyLiveSyncSession {
         py.detach(|| self.inner.rebuild_sections_only())
     }
 
+    /// Clears cached section meshes so subsequent `start_region_stream` calls run in rolling mode.
+    pub fn clear_section_mesh_cache(&self) {
+        self.inner.clear_section_mesh_cache();
+    }
+
     /// Lists all active `(rx, rz)` region coordinates in the current Live Sync world.
     #[pyo3(signature = (region_chunks, center_chunk=None))]
     pub fn active_regions(

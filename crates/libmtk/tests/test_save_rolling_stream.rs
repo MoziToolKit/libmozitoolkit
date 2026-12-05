@@ -1,0 +1,179 @@
+//! Parity and rolling-context verification for `libmtk::start_save_region_stream`.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use glam::IVec3;
+use libmtk::{start_save_region_stream, AssetBundle, SaveMeshRequest};
+use mtk_save::SaveLoader;
+use mtk_testkit::save_world;
+use mtk_voxel::{MesherConfig, VoxelStorage, VoxelWorld};
+
+fn find_ci_cache_package() -> Option<PathBuf> {
+    let mut candidate_dirs = Vec::new();
+    if let Ok(dir) = std::env::var("MOZI_CACHE_DIR") {
+        candidate_dirs.push(PathBuf::from(dir));
+    }
+    if let Ok(dir) = std::env::var("MTK_TEST_CACHE") {
+        candidate_dirs.push(PathBuf::from(dir));
+    }
+    candidate_dirs.push(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../MoziToolKit/.ci-cache"),
+    );
+
+    for dir in candidate_dirs {
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            let mut pkgs: Vec<PathBuf> = entries
+                .filter_map(|e| e.ok().map(|entry| entry.path()))
+                .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("mtkcache"))
+                .collect();
+            pkgs.sort();
+            if let Some(first) = pkgs.into_iter().next() {
+                return Some(first);
+            }
+        }
+    }
+    None
+}
+
+fn assert_save_stream_parity(region_chunks: i32) {
+    let Some(world_dir) = save_world() else {
+        mtk_testkit::skip("no Minecraft save world available (set MTK_TEST_SAVE)");
+        return;
+    };
+    let Some(cache_pkg) = find_ci_cache_package() else {
+        mtk_testkit::skip("no precompiled .mtkcache available (set MOZI_CACHE_DIR)");
+        return;
+    };
+
+    let bundle = AssetBundle::open(&cache_pkg).expect("open .mtkcache bundle");
+    let model_db = bundle.models.clone().expect("models in cache bundle");
+    let atlas_map = std::sync::Arc::new(bundle.atlas_mapping.clone().expect("atlas_mapping in cache bundle"));
+
+    let mut cfg = MesherConfig::default();
+    cfg.atlas_address_map = Some(atlas_map);
+    cfg.origin_centered = true;
+    cfg.enable_ao = true;
+    cfg.mesh_fluids = true;
+
+    let min_coord = IVec3::new(-32, 32, -32);
+    let max_coord = IVec3::new(31, 95, 31); // 4x4 chunks (-2..=1, -2..=1)
+
+    // Reference: monolithic full-world VoxelStorage -> VoxelWorld::rebuild_sections_only -> assemble_region
+    let target_data_version = bundle
+        .manifest()
+        .base_world_version
+        .map(|v| v as i32);
+    let mut ref_storage = VoxelStorage::new();
+    SaveLoader::load_box_into_storage_with_progress(
+        &world_dir,
+        "overworld",
+        min_coord,
+        max_coord,
+        &mut ref_storage,
+        target_data_version,
+        None,
+    )
+    .expect("reference SaveLoader::load_box_into_storage");
+
+    let mut ref_world = VoxelWorld::from_storage(
+        ref_storage,
+        Some(cfg.clone()),
+        Some(mtk_cull::FaceCuller::default()),
+        Some(model_db.clone()),
+    );
+    ref_world.rebuild_sections_only(None).expect("reference rebuild_sections_only");
+    let ref_coords = ref_world.active_regions(region_chunks, Some((0, 0))).expect("active_regions");
+    let mut ref_regions = HashMap::new();
+    for (rx, rz) in ref_coords {
+        let mesh = ref_world.assemble_region(rx, rz, region_chunks).expect("assemble_region");
+        let cloud = ref_world
+            .extract_region_point_cloud(rx, rz, region_chunks)
+            .expect("extract_region_point_cloud");
+        if mesh.is_some() || !cloud.is_empty() {
+            ref_regions.insert((rx, rz), (mesh, cloud));
+        }
+    }
+
+    // Rolling context save region stream
+    let stream = start_save_region_stream(
+        SaveMeshRequest {
+            world_dir: &world_dir,
+            dimension: "overworld",
+            min_coord,
+            max_coord,
+            config: Some(cfg),
+            culler: Some(mtk_cull::FaceCuller::default()),
+            model_db: Some(model_db),
+            num_threads: None,
+            skin_cache_dir: None,
+            cache_package_path: Some(&cache_pkg),
+            force: true,
+            progress: None,
+            block_entity_textures: None,
+        },
+        region_chunks,
+        Some((0, 0)),
+        true,
+        4,
+    )
+    .expect("start_save_region_stream");
+
+    let (items, timed_out) = stream.task.drain_all(120_000);
+    assert!(!timed_out, "rolling save stream must finish within timeout");
+    assert!(
+        stream.task.error().is_none(),
+        "rolling save stream error: {:?}",
+        stream.task.error()
+    );
+
+    let mut rolling_regions = HashMap::new();
+    for item in items {
+        if item.mesh.is_some() || item.point_cloud.as_ref().is_some_and(|c| !c.is_empty()) {
+            rolling_regions.insert(item.coord, (item.mesh, item.point_cloud));
+        }
+    }
+
+    assert_eq!(
+        rolling_regions.len(),
+        ref_regions.len(),
+        "non-empty region count mismatch for region_chunks={region_chunks}"
+    );
+
+    for (coord, (ref_mesh, ref_cloud)) in &ref_regions {
+        let (roll_mesh, roll_cloud) = rolling_regions
+            .get(coord)
+            .unwrap_or_else(|| panic!("missing rolled region {coord:?}"));
+
+        match (ref_mesh, roll_mesh) {
+            (Some(rm), Some(lm)) => {
+                assert_eq!(
+                    lm.positions.len(),
+                    rm.positions.len(),
+                    "vertex count mismatch at region {coord:?}"
+                );
+                assert_eq!(
+                    lm.indices.len(),
+                    rm.indices.len(),
+                    "index count mismatch at region {coord:?}"
+                );
+                assert_eq!(lm.positions, rm.positions, "positions mismatch at {coord:?}");
+                assert_eq!(lm.normals, rm.normals, "normals mismatch at {coord:?}");
+                assert_eq!(lm.uvs, rm.uvs, "uvs mismatch at {coord:?}");
+                assert_eq!(lm.colors, rm.colors, "colors mismatch at {coord:?}");
+                assert_eq!(lm.indices, rm.indices, "indices mismatch at {coord:?}");
+            }
+            (None, None) => {}
+            _ => panic!("mesh presence mismatch at region {coord:?}"),
+        }
+
+        let rc_len = roll_cloud.as_ref().map_or(0, |c| c.len());
+        assert_eq!(rc_len, ref_cloud.len(), "point cloud count mismatch at {coord:?}");
+    }
+}
+
+#[test]
+fn test_rolling_save_region_stream_parity_rc1_and_rc2() {
+    assert_save_stream_parity(1);
+    assert_save_stream_parity(2);
+}

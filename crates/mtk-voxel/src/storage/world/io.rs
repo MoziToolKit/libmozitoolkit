@@ -89,18 +89,21 @@ impl VoxelStorage {
         count
     }
 
-    /// Scans all chunk section palettes for unknown blockstates lacking both models and textures.
+    /// Scans the supplied chunk sections for unknown blockstates lacking both models and textures.
     ///
     /// Cells carrying `BlockEntityData::TransformedBlocks` (whose host cube is suppressed by
     /// `SectionMesher`) skip their host blockstate and instead scan each child `layer.block_state`.
-    pub fn scan_unknown_blocks(
-        &self,
+    pub fn scan_unknown_blocks_in_sections<'a, I>(
+        sections: I,
         model_db: Option<&mtk_model::BakedModelDatabase>,
         atlas: Option<&mtk_texture::AtlasAddressMap>,
         custom_aliases: Option<&std::collections::HashMap<String, Vec<String>>>,
-    ) -> Vec<String> {
+    ) -> Vec<String>
+    where
+        I: IntoIterator<Item = &'a SectionStorage>,
+    {
         let mut unique_states: std::collections::HashSet<&str> = std::collections::HashSet::new();
-        for sec in self.sections.values() {
+        for sec in sections {
             let has_transformed = sec
                 .block_entities
                 .values()
@@ -132,6 +135,24 @@ impl VoxelStorage {
             }
         }
         crate::storage::scan_unknown_blockstates(unique_states, model_db, atlas, custom_aliases)
+    }
+
+    /// Scans all chunk section palettes for unknown blockstates lacking both models and textures.
+    ///
+    /// Cells carrying `BlockEntityData::TransformedBlocks` (whose host cube is suppressed by
+    /// `SectionMesher`) skip their host blockstate and instead scan each child `layer.block_state`.
+    pub fn scan_unknown_blocks(
+        &self,
+        model_db: Option<&mtk_model::BakedModelDatabase>,
+        atlas: Option<&mtk_texture::AtlasAddressMap>,
+        custom_aliases: Option<&std::collections::HashMap<String, Vec<String>>>,
+    ) -> Vec<String> {
+        Self::scan_unknown_blocks_in_sections(
+            self.sections.values(),
+            model_db,
+            atlas,
+            custom_aliases,
+        )
     }
 }
 

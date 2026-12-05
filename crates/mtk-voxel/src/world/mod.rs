@@ -8,7 +8,7 @@
 //!
 //! Fully host-agnostic and decoupled from WebSocket network synchronization.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use glam::IVec3;
@@ -33,7 +33,10 @@ pub use block_entity_textures::{
     TextureResolveMode,
 };
 pub use region::RegionCloudEditReport;
-pub use stream::{RegionStreamItem, RegionStreamTask};
+pub use stream::{
+    evict_chunk_from_storage, RegionChunkEvictor, RegionStreamControl, RegionStreamItem,
+    RegionStreamTask,
+};
 
 /// Unified 3D Voxel World scene managing storage, multi-source ingestion,
 /// Section mesh caching, incremental remeshing, and unified geometry assembly.
@@ -53,6 +56,9 @@ pub struct VoxelWorld {
     /// Stored behind `Arc` so progressive `RegionStreamTask` snapshots share section buffers
     /// without cloning geometry bytes.
     pub(crate) section_mesh_cache: HashMap<IVec3, Arc<MeshData>>,
+    /// Section coordinates known to have produced non-empty geometry during the most recent
+    /// meshing pass (including rolling baseline passes that do not retain `section_mesh_cache`).
+    pub(crate) known_non_empty_sections: HashSet<IVec3>,
     /// Assembled unified world mesh buffer.
     pub(crate) world_mesh: Option<MeshData>,
     /// Execution profile of the most recent rebuild operation.
@@ -118,6 +124,7 @@ impl VoxelWorld {
             model_db,
             num_threads: None,
             section_mesh_cache: HashMap::new(),
+            known_non_empty_sections: HashSet::new(),
             world_mesh: None,
             used_chunk_ids: Vec::new(),
             last_profile: None,
@@ -139,6 +146,7 @@ impl VoxelWorld {
             model_db,
             num_threads: None,
             section_mesh_cache: HashMap::new(),
+            known_non_empty_sections: HashSet::new(),
             world_mesh: None,
             used_chunk_ids: Vec::new(),
             last_profile: None,
@@ -210,6 +218,7 @@ impl VoxelWorld {
         }
         if bounds_changed || bounds_differ {
             self.section_mesh_cache.clear();
+            self.known_non_empty_sections.clear();
             self.world_mesh = None;
             self.used_chunk_ids.clear();
             self.storage.mark_all_sections_dirty();
@@ -313,6 +322,7 @@ impl VoxelWorld {
                 if self.config.selection_bounds != new_bounds {
                     self.config.selection_bounds = new_bounds;
                     self.section_mesh_cache.clear();
+                    self.known_non_empty_sections.clear();
                     self.world_mesh = None;
                     self.used_chunk_ids.clear();
                     self.storage.mark_all_sections_dirty();
@@ -350,9 +360,29 @@ impl VoxelWorld {
     pub fn load_from_point_cloud(&mut self, point_cloud: &crate::storage::VoxelPointCloud) {
         self.storage.load_from_point_cloud(point_cloud);
         self.section_mesh_cache.clear();
+        self.known_non_empty_sections.clear();
         self.world_mesh = None;
         self.used_chunk_ids.clear();
         self.sync_selection_bounds();
+    }
+
+    /// Replaces the underlying `VoxelStorage` in-place without cloning its sections,
+    /// resetting cached meshes and synchronizing selection bounds.
+    pub fn replace_storage(&mut self, storage: VoxelStorage) {
+        self.storage = storage;
+        self.section_mesh_cache.clear();
+        self.known_non_empty_sections.clear();
+        self.world_mesh = None;
+        self.used_chunk_ids.clear();
+        self.sync_selection_bounds();
+    }
+
+    /// Drops cached section and world meshes to reclaim memory without marking `storage` dirty.
+    pub fn clear_section_mesh_cache(&mut self) {
+        self.section_mesh_cache.clear();
+        self.known_non_empty_sections.clear();
+        self.world_mesh = None;
+        self.used_chunk_ids.clear();
     }
 
     /// Clears the cached section meshes and unified world mesh, and marks all storage sections dirty.
@@ -361,6 +391,7 @@ impl VoxelWorld {
     /// ensuring subsequent remeshing rebuilds all chunk sections with the updated definitions.
     pub fn clear_cache(&mut self) {
         self.section_mesh_cache.clear();
+        self.known_non_empty_sections.clear();
         self.world_mesh = None;
         self.used_chunk_ids.clear();
         self.storage.mark_all_sections_dirty();
@@ -387,6 +418,7 @@ impl VoxelWorld {
     pub fn clear(&mut self) {
         self.storage.clear();
         self.section_mesh_cache.clear();
+        self.known_non_empty_sections.clear();
         self.world_mesh = None;
         self.used_chunk_ids.clear();
     }

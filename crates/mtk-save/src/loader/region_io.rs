@@ -36,6 +36,66 @@ pub(super) fn decode_region_file(
     )
 }
 
+pub(super) fn parse_and_clip_chunk_sections(
+    decompressed: &[u8],
+    sel: &BoxSelectionBounds,
+    target_data_version: i32,
+) -> Result<Vec<(IVec3, SectionStorage)>, SaveError> {
+    let sections = ChunkParser::parse_chunk_to_target(
+        decompressed,
+        sel.min_sec_y,
+        sel.max_sec_y,
+        target_data_version,
+    )?;
+
+    let mut out = Vec::with_capacity(sections.len());
+    for mut section in sections {
+        if !section.block_entities.is_empty() {
+            let sec_base_x = section.coord.x * 16;
+            let sec_base_y = section.coord.y * 16;
+            let sec_base_z = section.coord.z * 16;
+            section.block_entities.retain(|&local_idx, _| {
+                let lx = ((local_idx >> 8) & 15) as i32;
+                let ly = ((local_idx >> 4) & 15) as i32;
+                let lz = (local_idx & 15) as i32;
+                let wx = sec_base_x + lx;
+                let wy = sec_base_y + ly;
+                let wz = sec_base_z + lz;
+                wx >= sel.true_min.x
+                    && wx <= sel.true_max.x
+                    && wy >= sel.true_min.y
+                    && wy <= sel.true_max.y
+                    && wz >= sel.true_min.z
+                    && wz <= sel.true_max.z
+            });
+        }
+
+        out.push((section.coord, section));
+    }
+    Ok(out)
+}
+
+pub(super) fn parse_and_clip_chunk_static_entities(
+    decompressed: &[u8],
+    sel: &BoxSelectionBounds,
+    target_data_version: i32,
+) -> Result<Vec<mtk_model::StaticEntityData>, SaveError> {
+    let mut found = Vec::new();
+    for entity in parse_static_entities_from_chunk(decompressed, target_data_version)? {
+        let [wx, wy, wz] = entity.block_pos;
+        if wx >= sel.true_min.x
+            && wx <= sel.true_max.x
+            && wy >= sel.true_min.y
+            && wy <= sel.true_max.y
+            && wz >= sel.true_min.z
+            && wz <= sel.true_max.z
+        {
+            found.push(entity);
+        }
+    }
+    Ok(found)
+}
+
 pub(super) fn decode_region_reader<'a, R: Read + Seek>(
     region_file: &mut RegionFile<'a, R>,
     xs: RangeInclusive<i32>,
@@ -55,36 +115,11 @@ pub(super) fn decode_region_reader<'a, R: Read + Seek>(
                 None => continue,
             };
 
-            let sections = ChunkParser::parse_chunk_to_target(
+            out.extend(parse_and_clip_chunk_sections(
                 &decompressed,
-                sel.min_sec_y,
-                sel.max_sec_y,
+                sel,
                 target_data_version,
-            )?;
-
-            for mut section in sections {
-                if !section.block_entities.is_empty() {
-                    let sec_base_x = section.coord.x * 16;
-                    let sec_base_y = section.coord.y * 16;
-                    let sec_base_z = section.coord.z * 16;
-                    section.block_entities.retain(|&local_idx, _| {
-                        let lx = ((local_idx >> 8) & 15) as i32;
-                        let ly = ((local_idx >> 4) & 15) as i32;
-                        let lz = (local_idx & 15) as i32;
-                        let wx = sec_base_x + lx;
-                        let wy = sec_base_y + ly;
-                        let wz = sec_base_z + lz;
-                        wx >= sel.true_min.x
-                            && wx <= sel.true_max.x
-                            && wy >= sel.true_min.y
-                            && wy <= sel.true_max.y
-                            && wz >= sel.true_min.z
-                            && wz <= sel.true_max.z
-                    });
-                }
-
-                out.push((section.coord, section));
-            }
+            )?);
         }
     }
 
@@ -164,20 +199,11 @@ pub(super) fn load_static_entities_in_box(
                     let Some(decompressed) = decompressed else {
                         continue;
                     };
-                    for entity in
-                        parse_static_entities_from_chunk(&decompressed, target_data_version)?
-                    {
-                        let [wx, wy, wz] = entity.block_pos;
-                        if wx >= sel.true_min.x
-                            && wx <= sel.true_max.x
-                            && wy >= sel.true_min.y
-                            && wy <= sel.true_max.y
-                            && wz >= sel.true_min.z
-                            && wz <= sel.true_max.z
-                        {
-                            found.push(entity);
-                        }
-                    }
+                    found.extend(parse_and_clip_chunk_static_entities(
+                        &decompressed,
+                        sel,
+                        target_data_version,
+                    )?);
                 }
             }
             Ok(found)

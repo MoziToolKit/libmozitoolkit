@@ -202,6 +202,11 @@ impl PyVoxelWorld {
         Ok(count)
     }
 
+    /// Releases cached section meshes so subsequent `start_region_stream` calls run in rolling cache-free mode.
+    pub fn clear_section_mesh_cache(&mut self) {
+        self.inner.clear_section_mesh_cache();
+    }
+
     /// Lists all active `(rx, rz)` region coordinates containing non-empty sections.
     ///
     /// When `center_chunk=(cx, cz)` is provided, regions are ordered outward from the center

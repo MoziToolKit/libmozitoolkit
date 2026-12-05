@@ -5,14 +5,14 @@
 //! localized Live Sync rebuilds, and accept per-region point cloud edits with automatic
 //! cross-boundary dirty propagation.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use glam::IVec3;
 use mtk_core::MeshData;
 
-use crate::mesher::DeltaMesher;
-use crate::storage::{block_index, SectionBiomes, SectionStorage, VoxelPointCloud};
+use crate::mesher::{DeltaMesher, SectionMesher};
+use crate::storage::{block_index, PaddedVoxelArray, SectionBiomes, SectionStorage, VoxelPointCloud};
 use crate::types::VoxelError;
 
 use super::assembly::assemble_section_meshes;
@@ -30,7 +30,7 @@ pub struct RegionCloudEditReport {
 }
 
 #[inline]
-fn validate_region_chunks(region_chunks: i32) -> Result<i32, VoxelError> {
+pub(crate) fn validate_region_chunks(region_chunks: i32) -> Result<i32, VoxelError> {
     if region_chunks < 1 {
         return Err(VoxelError::InvalidRegionSize(region_chunks));
     }
@@ -46,6 +46,44 @@ pub(crate) fn region_coord_for_section(coord: IVec3, region_chunks: i32) -> (i32
     )
 }
 
+/// Groups section coordinates by `(rx, rz)` in a single `O(S)` pass and sorts each bucket.
+pub(crate) fn bucket_sections_by_region(
+    coords: &[IVec3],
+    region_chunks: i32,
+) -> HashMap<(i32, i32), Vec<IVec3>> {
+    let mut buckets: HashMap<(i32, i32), Vec<IVec3>> = HashMap::new();
+    for &coord in coords {
+        buckets
+            .entry(region_coord_for_section(coord, region_chunks))
+            .or_default()
+            .push(coord);
+    }
+    for list in buckets.values_mut() {
+        list.sort_unstable_by_key(|c| (c.x, c.y, c.z));
+    }
+    buckets
+}
+
+/// Orders region coordinates deterministically, or outward from `center_chunk` when supplied.
+pub(crate) fn order_region_coords(
+    regions: impl IntoIterator<Item = (i32, i32)>,
+    region_chunks: i32,
+    center_chunk: Option<(i32, i32)>,
+) -> Vec<(i32, i32)> {
+    let unique: BTreeSet<(i32, i32)> = regions.into_iter().collect();
+    let mut list: Vec<(i32, i32)> = unique.into_iter().collect();
+    if let Some((cx, cz)) = center_chunk {
+        let center_rx = cx.div_euclid(region_chunks) as i64;
+        let center_rz = cz.div_euclid(region_chunks) as i64;
+        list.sort_unstable_by_key(|&(rx, rz)| {
+            let dx = rx as i64 - center_rx;
+            let dz = rz as i64 - center_rz;
+            (dx * dx + dz * dz, rx, rz)
+        });
+    }
+    list
+}
+
 impl VoxelWorld {
     /// Lists all active `(rx, rz)` region coordinates containing non-empty voxel sections.
     ///
@@ -58,30 +96,18 @@ impl VoxelWorld {
         center_chunk: Option<(i32, i32)>,
     ) -> Result<Vec<(i32, i32)>, VoxelError> {
         let rc = validate_region_chunks(region_chunks)?;
-        let mut regions: BTreeSet<(i32, i32)> = BTreeSet::new();
-
-        for coord in self.storage.get_all_non_empty_sections() {
-            regions.insert(region_coord_for_section(coord, rc));
-        }
-
-        let mut list: Vec<(i32, i32)> = regions.into_iter().collect();
-        if let Some((cx, cz)) = center_chunk {
-            let center_rx = cx.div_euclid(rc) as i64;
-            let center_rz = cz.div_euclid(rc) as i64;
-            list.sort_unstable_by_key(|&(rx, rz)| {
-                let dx = rx as i64 - center_rx;
-                let dz = rz as i64 - center_rz;
-                (dx * dx + dz * dz, rx, rz)
-            });
-        }
-        Ok(list)
+        let regions = self
+            .storage
+            .get_all_non_empty_sections()
+            .into_iter()
+            .map(|coord| region_coord_for_section(coord, rc));
+        Ok(order_region_coords(regions, rc, center_chunk))
     }
 
-    /// Assembles and seam-welds a single `(rx, rz)` region from the current `section_mesh_cache`.
+    /// Assembles and seam-welds a single `(rx, rz)` region from `section_mesh_cache`, or
+    /// meshes that single region's sections on demand when the cache was omitted (rolling mode).
     ///
-    /// Returns `Ok(None)` when the region currently has no cached section meshes (e.g. completely
-    /// empty or occluded). Internal 16-block section seams within the region are welded identically
-    /// to `assemble_world_mesh()`.
+    /// Returns `Ok(None)` when the region currently has no visible geometry.
     pub fn assemble_region(
         &self,
         rx: i32,
@@ -89,28 +115,64 @@ impl VoxelWorld {
         region_chunks: i32,
     ) -> Result<Option<MeshData>, VoxelError> {
         let rc = validate_region_chunks(region_chunks)?;
-        let mut entries: Vec<(&IVec3, &MeshData)> = self
-            .section_mesh_cache
-            .iter()
-            .filter(|(coord, _)| region_coord_for_section(**coord, rc) == (rx, rz))
-            .map(|(coord, mesh)| (coord, mesh.as_ref()))
-            .collect();
+        if !self.section_mesh_cache.is_empty() {
+            let mut entries: Vec<(&IVec3, &MeshData)> = self
+                .section_mesh_cache
+                .iter()
+                .filter(|(coord, _)| region_coord_for_section(**coord, rc) == (rx, rz))
+                .map(|(coord, mesh)| (coord, mesh.as_ref()))
+                .collect();
 
-        if entries.is_empty() {
-            return Ok(None);
+            if entries.is_empty() {
+                return Ok(None);
+            }
+
+            entries.sort_unstable_by_key(|(c, _)| (c.x, c.y, c.z));
+            let meshes: Vec<&MeshData> = entries.into_iter().map(|(_, m)| m).collect();
+
+            return Ok(assemble_section_meshes(&meshes, &self.config));
         }
 
-        entries.sort_unstable_by_key(|(c, _)| (c.x, c.y, c.z));
-        let meshes: Vec<&MeshData> = entries.into_iter().map(|(_, m)| m).collect();
-
-        Ok(assemble_section_meshes(&meshes, &self.config))
+        // Rolling cache-free fallback: mesh just this single region's sections on demand.
+        let mut region_secs: Vec<IVec3> = self
+            .storage
+            .sections
+            .iter()
+            .filter(|(&coord, sec)| !sec.is_empty() && region_coord_for_section(coord, rc) == (rx, rz))
+            .map(|(&coord, _)| coord)
+            .collect();
+        if region_secs.is_empty() {
+            return Ok(None);
+        }
+        region_secs.sort_unstable_by_key(|c| (c.x, c.y, c.z));
+        let padded: Vec<PaddedVoxelArray> = region_secs
+            .iter()
+            .map(|&c| self.storage.get_section_padded_array(c))
+            .collect();
+        let db_opt = self.model_db.as_deref();
+        let model_lookup = |state: &str| Self::model_source_for_state(db_opt, state);
+        let section_meshes = SectionMesher::mesh_sections_parallel_with_source_and_progress(
+            &padded,
+            &self.culler,
+            model_lookup,
+            &self.config,
+            self.num_threads,
+            None,
+        )?;
+        let refs: Vec<&MeshData> = section_meshes
+            .iter()
+            .filter(|(_, m)| !m.is_empty())
+            .map(|(_, m)| m)
+            .collect();
+        Ok(assemble_section_meshes(&refs, &self.config))
     }
 
     /// Incrementally rebuilds only dirty sections and re-assembles only the affected `(rx, rz)`
     /// regions without assembling a monolithic world mesh.
     ///
-    /// Regions whose sections all became empty return `((rx, rz), None)` so the host can remove
-    /// the corresponding scene object.
+    /// Works identically both when `section_mesh_cache` is populated and when a rolling baseline
+    /// omitted `section_mesh_cache`. Regions whose sections all became empty return
+    /// `((rx, rz), None)` so the host can remove the corresponding scene object.
     pub fn rebuild_dirty_regions(
         &mut self,
         region_chunks: i32,
@@ -121,10 +183,12 @@ impl VoxelWorld {
         }
 
         let mut profiler = mtk_core::ExecutionProfiler::start();
+        let rolling_cache_free = self.section_mesh_cache.is_empty();
 
         // Collect affected regions from currently-dirty sections that actually exist in the
-        // section mesh cache or storage (avoids returning phantom `None` entries for empty
-        // out-of-bounds neighbor regions touched by 26-neighbor invalidation).
+        // section mesh cache, known non-empty sections, or storage (avoids returning phantom
+        // `None` entries for empty out-of-bounds neighbor regions touched by 26-neighbor
+        // invalidation).
         let mut affected_regions: BTreeSet<(i32, i32)> = self
             .storage
             .dirty_sections
@@ -132,24 +196,31 @@ impl VoxelWorld {
             .copied()
             .filter(|coord| {
                 self.section_mesh_cache.contains_key(coord)
+                    || self.known_non_empty_sections.contains(coord)
                     || self.storage.sections.contains_key(coord)
             })
             .map(|coord| region_coord_for_section(coord, rc))
             .collect();
 
-        // Also include any previously cached region if `sync_selection_bounds()` shifts the origin
-        // and invalidates the entire cache.
-        let cached_regions_before: Vec<(i32, i32)> = self
-            .section_mesh_cache
-            .keys()
-            .map(|&coord| region_coord_for_section(coord, rc))
-            .collect();
+        // Also include any previously cached/known region if `sync_selection_bounds()` shifts the
+        // origin and invalidates the entire cache.
+        let known_regions_before: Vec<(i32, i32)> = if !rolling_cache_free {
+            self.section_mesh_cache
+                .keys()
+                .map(|&coord| region_coord_for_section(coord, rc))
+                .collect()
+        } else {
+            self.known_non_empty_sections
+                .iter()
+                .map(|&coord| region_coord_for_section(coord, rc))
+                .collect()
+        };
 
         profiler.measure("prep", "mesh", |_| {
             let prev_bounds = self.config.selection_bounds;
             self.sync_selection_bounds();
             if self.config.selection_bounds != prev_bounds {
-                affected_regions.extend(cached_regions_before);
+                affected_regions.extend(known_regions_before);
                 affected_regions.extend(
                     self.storage
                         .dirty_sections
@@ -175,24 +246,112 @@ impl VoxelWorld {
                 )
             });
 
-        profiler.measure("cache_insertion", "mesh", |_| {
-            for (coord, mesh) in rebuilt {
-                if mesh.is_empty() {
-                    self.section_mesh_cache.remove(&coord);
-                } else {
-                    self.section_mesh_cache.insert(coord, Arc::new(mesh));
-                }
-            }
-        });
-
         let region_count = affected_regions.len();
         let mut results = Vec::with_capacity(region_count);
-        profiler.measure_with_count("assemble_regions", "mesh", region_count, |_| {
-            for (rx, rz) in affected_regions {
-                let mesh = self.assemble_region(rx, rz, rc).ok().flatten();
-                results.push(((rx, rz), mesh));
+
+        if rolling_cache_free {
+            // Rolling cache-free mode: update `known_non_empty_sections`, mesh any remaining
+            // non-dirty sections in `affected_regions` on demand, and assemble without leaving
+            // `section_mesh_cache` populated.
+            let mut local_meshes: HashMap<IVec3, MeshData> = HashMap::new();
+            let mut rebuilt_coords: HashSet<IVec3> = HashSet::with_capacity(rebuilt.len());
+            for (coord, mesh) in rebuilt {
+                rebuilt_coords.insert(coord);
+                if mesh.is_empty() {
+                    self.known_non_empty_sections.remove(&coord);
+                } else {
+                    self.known_non_empty_sections.insert(coord);
+                    if affected_regions.contains(&region_coord_for_section(coord, rc)) {
+                        local_meshes.insert(coord, mesh);
+                    }
+                }
             }
-        });
+
+            let missing_coords: Vec<IVec3> = self
+                .storage
+                .sections
+                .iter()
+                .filter(|(&coord, sec)| {
+                    !sec.is_empty()
+                        && affected_regions.contains(&region_coord_for_section(coord, rc))
+                        && !rebuilt_coords.contains(&coord)
+                })
+                .map(|(&coord, _)| coord)
+                .collect();
+
+            if !missing_coords.is_empty() {
+                let padded: Vec<PaddedVoxelArray> = missing_coords
+                    .iter()
+                    .map(|&coord| self.storage.get_section_padded_array(coord))
+                    .collect();
+                let extra = SectionMesher::mesh_sections_parallel_with_source_and_progress(
+                    &padded,
+                    &self.culler,
+                    model_lookup,
+                    &self.config,
+                    self.num_threads,
+                    None,
+                )?;
+                for (coord, mesh) in extra {
+                    if !mesh.is_empty() {
+                        self.known_non_empty_sections.insert(coord);
+                        local_meshes.insert(coord, mesh);
+                    }
+                }
+            }
+
+            profiler.measure_with_count("assemble_regions", "mesh", region_count, |_| {
+                let mut by_region: HashMap<(i32, i32), Vec<(IVec3, &MeshData)>> = HashMap::new();
+                for (coord, mesh) in &local_meshes {
+                    by_region
+                        .entry(region_coord_for_section(*coord, rc))
+                        .or_default()
+                        .push((*coord, mesh));
+                }
+                for (rx, rz) in affected_regions {
+                    let mesh = by_region.get_mut(&(rx, rz)).and_then(|entries| {
+                        entries.sort_unstable_by_key(|(c, _)| (c.x, c.y, c.z));
+                        let refs: Vec<&MeshData> = entries.iter().map(|(_, m)| *m).collect();
+                        assemble_section_meshes(&refs, &self.config)
+                    });
+                    results.push(((rx, rz), mesh));
+                }
+            });
+        } else {
+            profiler.measure("cache_insertion", "mesh", |_| {
+                for (coord, mesh) in rebuilt {
+                    if mesh.is_empty() {
+                        self.known_non_empty_sections.remove(&coord);
+                        self.section_mesh_cache.remove(&coord);
+                    } else {
+                        self.known_non_empty_sections.insert(coord);
+                        self.section_mesh_cache.insert(coord, Arc::new(mesh));
+                    }
+                }
+            });
+
+            profiler.measure_with_count("assemble_regions", "mesh", region_count, |_| {
+                // Pre-bucket only entries belonging to `affected_regions` in a single pass.
+                let mut by_region: HashMap<(i32, i32), Vec<(IVec3, &MeshData)>> = HashMap::new();
+                for (&coord, mesh) in &self.section_mesh_cache {
+                    let r_coord = region_coord_for_section(coord, rc);
+                    if affected_regions.contains(&r_coord) {
+                        by_region
+                            .entry(r_coord)
+                            .or_default()
+                            .push((coord, mesh.as_ref()));
+                    }
+                }
+                for (rx, rz) in affected_regions {
+                    let mesh = by_region.get_mut(&(rx, rz)).and_then(|entries| {
+                        entries.sort_unstable_by_key(|(c, _)| (c.x, c.y, c.z));
+                        let refs: Vec<&MeshData> = entries.iter().map(|(_, m)| *m).collect();
+                        assemble_section_meshes(&refs, &self.config)
+                    });
+                    results.push(((rx, rz), mesh));
+                }
+            });
+        }
 
         // Unified world_mesh is no longer in sync with section_mesh_cache.
         self.world_mesh = None;

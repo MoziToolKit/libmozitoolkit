@@ -254,13 +254,18 @@ pub(crate) fn handle_baseline_end(
     });
 
     if let Some(assembler) = state.assembler.take() {
-        match assembler.finalize(packet) {
+        match assembler.finalize_consuming(packet) {
             Ok(assembled_storage) => {
                 state.validation_failures = 0;
-                // 1. Sync assembled VoxelStorage to VoxelWorld
+                // 1. Move or sync assembled VoxelStorage to VoxelWorld without duplicating
+                //    sections when starting from an empty storage.
                 {
                     let mut w = lock_world_write(world);
-                    w.sync_from_storage(&assembled_storage);
+                    if w.storage.sections.is_empty() && w.storage.filled_maps().is_empty() {
+                        w.replace_storage(assembled_storage);
+                    } else {
+                        w.sync_from_storage(&assembled_storage);
+                    }
                 }
                 // 2. Commit Baseline ACK
                 let ack_pkt = Packet::BaselineAck {
@@ -334,30 +339,43 @@ pub(crate) fn handle_baseline_end(
                     let mut w = lock_world_write(world);
                     let count = w.storage.sections.len();
                     if rc >= 1 {
-                        let _ = w.rebuild_sections_only(Some(&progress_cb));
-                        let coords = w.active_regions(rc, center_chunk).unwrap_or_default();
-                        let profile = w.last_profile.clone();
                         let gen = generation_atomic.fetch_add(1, Ordering::SeqCst) + 1;
-                        let mut profile_opt = profile;
-                        if coords.is_empty() {
+                        let mut is_first_batch = true;
+                        let _ = w.stream_regions_rolling_batches(
+                            rc,
+                            center_chunk,
+                            Some(&progress_cb),
+                            |regions| {
+                                if regions.is_empty() {
+                                    return true;
+                                }
+                                let _ = event_sender.send(SyncEvent::RegionMeshesReady {
+                                    region_chunks: rc,
+                                    regions,
+                                    is_full_sync: is_first_batch,
+                                    generation: gen,
+                                    profile: None,
+                                });
+                                is_first_batch = false;
+                                true
+                            },
+                        );
+                        if is_first_batch {
                             let _ = event_sender.send(SyncEvent::RegionMeshesReady {
                                 region_chunks: rc,
                                 regions: Vec::new(),
                                 is_full_sync: true,
                                 generation: gen,
-                                profile: profile_opt.take(),
+                                profile: w.last_profile.clone(),
                             });
-                        } else {
-                            for (idx, (rx, rz)) in coords.into_iter().enumerate() {
-                                let mesh = w.assemble_region(rx, rz, rc).ok().flatten();
-                                let _ = event_sender.send(SyncEvent::RegionMeshesReady {
-                                    region_chunks: rc,
-                                    regions: vec![((rx, rz), mesh)],
-                                    is_full_sync: idx == 0,
-                                    generation: gen,
-                                    profile: profile_opt.take(),
-                                });
-                            }
+                        } else if let Some(profile) = w.last_profile.clone() {
+                            let _ = event_sender.send(SyncEvent::RegionMeshesReady {
+                                region_chunks: rc,
+                                regions: Vec::new(),
+                                is_full_sync: false,
+                                generation: gen,
+                                profile: Some(profile),
+                            });
                         }
                         (None, count)
                     } else {

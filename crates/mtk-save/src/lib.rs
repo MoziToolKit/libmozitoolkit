@@ -18,7 +18,7 @@ pub use entities::{decode_block_entity_nbt, decode_static_entity_nbt, FilledMapD
 pub use error::SaveError;
 pub use format::LevelData;
 pub use loader::{
-    load_yefira_selection, normalize_dimension, resolve_world_directory, PlannedExternalChunk,
-    PlannedRegionFile, RegionBytes, RegionSelectionPlan, SaveLoader, YefiraSelection,
-    YEFIRA_SELECTION_FILENAME,
+    load_yefira_selection, normalize_dimension, resolve_world_directory, LoadedChunkWindow,
+    PlannedExternalChunk, PlannedRegionFile, RegionBytes, RegionSelectionPlan,
+    SaveBoxStreamLoader, SaveLoader, YefiraSelection, YEFIRA_SELECTION_FILENAME,
 };

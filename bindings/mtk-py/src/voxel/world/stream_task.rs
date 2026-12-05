@@ -34,13 +34,16 @@ impl PyRegionStreamTask {
         Option<crate::point_cloud::PyVoxelPointCloud>,
     )> {
         let item = py.detach(|| self.inner.try_next())?;
+        let dyn_atlases = item
+            .dynamic_entity_atlases
+            .as_deref()
+            .or(self.dynamic_entity_atlases.as_ref());
+        let dyn_slots = item
+            .dynamic_entity_slots
+            .as_deref()
+            .or(self.dynamic_entity_slots.as_ref());
         let py_mesh = item.mesh.map(|mesh| {
-            crate::mesh::PyMeshData::from_world_mesh(
-                mesh,
-                None,
-                self.dynamic_entity_atlases.as_ref(),
-                self.dynamic_entity_slots.as_ref(),
-            )
+            crate::mesh::PyMeshData::from_world_mesh(mesh, None, dyn_atlases, dyn_slots)
         });
         let py_cloud = item
             .point_cloud
@@ -100,13 +103,16 @@ impl PyRegionStreamTask {
 
         let mut out = Vec::with_capacity(raw_items.len());
         for item in raw_items {
+            let dyn_atlases = item
+                .dynamic_entity_atlases
+                .as_deref()
+                .or(self.dynamic_entity_atlases.as_ref());
+            let dyn_slots = item
+                .dynamic_entity_slots
+                .as_deref()
+                .or(self.dynamic_entity_slots.as_ref());
             let py_mesh = item.mesh.map(|mesh| {
-                crate::mesh::PyMeshData::from_world_mesh(
-                    mesh,
-                    None,
-                    self.dynamic_entity_atlases.as_ref(),
-                    self.dynamic_entity_slots.as_ref(),
-                )
+                crate::mesh::PyMeshData::from_world_mesh(mesh, None, dyn_atlases, dyn_slots)
             });
             let py_cloud = item
                 .point_cloud

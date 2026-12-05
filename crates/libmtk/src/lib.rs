@@ -35,7 +35,9 @@ pub use prebake::{
 };
 pub use render::{build_render_scene, RenderBatch, RenderScene};
 #[cfg(feature = "save")]
-pub use save::{load_and_mesh_save, SaveMeshRequest, SaveMeshResult};
+pub use save::{
+    load_and_mesh_save, start_save_region_stream, SaveMeshRequest, SaveMeshResult, SaveRegionStream,
+};
 pub use scene::{
     export_scene_package, export_scene_package_from_cache, load_and_mesh_scene_package, CtmMode,
     LoadedScene, SceneAtlasSource, SceneBundle, SceneCacheExportOptions, SceneExportRequest,

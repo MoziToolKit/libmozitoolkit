@@ -1,6 +1,6 @@
 //! End-to-end Minecraft Java save loading, validation, and meshing pipeline.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -8,8 +8,11 @@ use glam::IVec3;
 use mtk_core::{ExecutionProfile, ExecutionProfiler, MeshData, ProgressCallback};
 use mtk_cull::FaceCuller;
 use mtk_model::BakedModelDatabase;
-use mtk_save::{LevelData, SaveLoader};
-use mtk_voxel::{BlockEntityTextureProvider, MesherConfig, VoxelStorage, VoxelWorld};
+use mtk_save::{LevelData, SaveBoxStreamLoader, SaveLoader};
+use mtk_voxel::{
+    BlockEntityTextureProvider, MesherConfig, RegionChunkEvictor, RegionStreamTask,
+    TextureResolveMode, VoxelStorage, VoxelWorld, VoxelWriter,
+};
 
 use crate::prebake::AssetCacheReader;
 use crate::MtkError;
@@ -40,6 +43,61 @@ pub struct SaveMeshResult {
     pub profile: ExecutionProfile,
     pub dynamic_entity_atlases: Option<HashMap<u16, Vec<u8>>>,
     pub dynamic_entity_slots: Option<HashMap<String, (u16, u16)>>,
+}
+
+/// Handle returned by [`start_save_region_stream`] for progressive, rolling-context save import.
+pub struct SaveRegionStream {
+    pub level_data: LevelData,
+    pub dimensions: Vec<String>,
+    pub selection_bounds: [i32; 6],
+    pub task: RegionStreamTask,
+}
+
+fn require_save_assets(
+    model_db: Option<Arc<BakedModelDatabase>>,
+    config: Option<&MesherConfig>,
+) -> Result<(Arc<BakedModelDatabase>, Arc<mtk_texture::AtlasAddressMap>), MtkError> {
+    let model_db = model_db.ok_or_else(|| {
+        MtkError::Validation(
+            "Active asset cache (model_db) is strictly required to mesh Minecraft save geometry"
+                .to_string(),
+        )
+    })?;
+    let atlas_map = config
+        .and_then(|c| c.atlas_address_map.clone())
+        .ok_or_else(|| {
+            MtkError::Validation(
+                "Active asset cache (atlas) is strictly required to mesh Minecraft save geometry"
+                    .to_string(),
+            )
+        })?;
+    Ok((model_db, atlas_map))
+}
+
+fn configure_save_world(
+    world: &mut VoxelWorld,
+    num_threads: Option<usize>,
+    block_entity_textures: Option<Box<dyn BlockEntityTextureProvider>>,
+    skin_cache_dir: Option<PathBuf>,
+    cache_reader: Option<&AssetCacheReader>,
+) {
+    world.num_threads = num_threads;
+    if let Some(textures) = block_entity_textures {
+        world.set_block_entity_textures(Some(textures));
+    }
+    if let Some(dir) = skin_cache_dir {
+        world.set_skin_cache_dir(Some(dir));
+    }
+    if let Some(reader) = cache_reader {
+        if let Ok(baker) = reader.load_banner_baker() {
+            world.set_banner_baker(baker);
+        }
+        if world.config.painting_variants.is_none() {
+            if let Ok(Some(variants)) = reader.load_painting_variants() {
+                world.config.painting_variants = Some(Arc::new(variants));
+            }
+        }
+    }
 }
 
 /// Loads a bounded 3D region from a Minecraft Anvil save, validates asset completeness, and meshes it.
@@ -78,25 +136,10 @@ pub fn load_and_mesh_save(req: SaveMeshRequest<'_>) -> Result<SaveMeshResult, Mt
             Ok(count)
         })?;
 
-    let model_db = req.model_db.ok_or_else(|| {
-        MtkError::Validation(
-            "Active asset cache (model_db) is strictly required to mesh Minecraft save geometry"
-                .to_string(),
-        )
-    })?;
-    let atlas_map = req
-        .config
-        .as_ref()
-        .and_then(|c| c.atlas_address_map.as_ref())
-        .ok_or_else(|| {
-            MtkError::Validation(
-                "Active asset cache (atlas) is strictly required to mesh Minecraft save geometry"
-                    .to_string(),
-            )
-        })?;
+    let (model_db, atlas_map) = require_save_assets(req.model_db, req.config.as_ref())?;
 
     if !req.force {
-        let unknown = storage.scan_unknown_blocks(Some(model_db.as_ref()), Some(atlas_map), None);
+        let unknown = storage.scan_unknown_blocks(Some(model_db.as_ref()), Some(&atlas_map), None);
         if !unknown.is_empty() {
             return Err(MtkError::Validation(format!(
                 "Found {} unknown block(s) without models or textures: {}. To proceed with fallback cubes, set force=True.",
@@ -107,23 +150,13 @@ pub fn load_and_mesh_save(req: SaveMeshRequest<'_>) -> Result<SaveMeshResult, Mt
     }
 
     let mut world = VoxelWorld::from_storage(storage, req.config, req.culler, Some(model_db));
-    world.num_threads = req.num_threads;
-    if let Some(textures) = req.block_entity_textures {
-        world.set_block_entity_textures(Some(textures));
-    }
-    if let Some(dir) = req.skin_cache_dir {
-        world.set_skin_cache_dir(Some(dir));
-    }
-    if let Some(ref reader) = cache_reader {
-        if let Ok(baker) = reader.load_banner_baker() {
-            world.set_banner_baker(baker);
-        }
-        if world.config.painting_variants.is_none() {
-            if let Ok(Some(variants)) = reader.load_painting_variants() {
-                world.config.painting_variants = Some(Arc::new(variants));
-            }
-        }
-    }
+    configure_save_world(
+        &mut world,
+        req.num_threads,
+        req.block_entity_textures,
+        req.skin_cache_dir,
+        cache_reader.as_ref(),
+    );
 
     let (mesh, dynamic_entity_atlases, dynamic_entity_slots) =
         profiler.measure("mesh_voxel_world", "mesh", |p| -> Result<_, MtkError> {
@@ -148,5 +181,315 @@ pub fn load_and_mesh_save(req: SaveMeshRequest<'_>) -> Result<SaveMeshResult, Mt
         profile,
         dynamic_entity_atlases,
         dynamic_entity_slots,
+    })
+}
+
+/// Streams a bounded 3D region from a Minecraft Anvil save using a **rolling chunk context**.
+///
+/// Instead of loading every chunk in `[min_coord, max_coord]` into `VoxelStorage`, caching all
+/// `PaddedVoxelArray`s / `section_mesh_cache`, and assembling a monolithic `world_mesh`, this
+/// worker decodes `.mca` chunks on demand in small rolling region batches, extracts region meshes
+/// and companion point clouds through a bounded backpressure channel, and immediately evicts
+/// chunk columns whose 1-chunk culling/biome halo has completed.
+pub fn start_save_region_stream(
+    req: SaveMeshRequest<'_>,
+    region_chunks: i32,
+    center_chunk: Option<(i32, i32)>,
+    include_point_cloud: bool,
+    buffer_capacity: usize,
+) -> Result<SaveRegionStream, MtkError> {
+    if region_chunks < 1 {
+        return Err(MtkError::Voxel(mtk_voxel::VoxelError::InvalidRegionSize(
+            region_chunks,
+        )));
+    }
+
+    let level_data = SaveLoader::read_level_data(req.world_dir)?;
+    let dimensions = SaveLoader::discover_dimensions(req.world_dir);
+
+    let cache_reader = req
+        .cache_package_path
+        .and_then(|pkg_path| AssetCacheReader::open(pkg_path).ok());
+    let target_data_version = cache_reader
+        .as_ref()
+        .and_then(|r| r.manifest().ok())
+        .and_then(|m| m.base_world_version)
+        .map(|v| v as i32);
+
+    let (model_db, atlas_map) = require_save_assets(req.model_db, req.config.as_ref())?;
+
+    let loader = SaveBoxStreamLoader::open(
+        req.world_dir,
+        req.dimension,
+        req.min_coord,
+        req.max_coord,
+        target_data_version,
+    )?;
+
+    let (min_x, min_y, min_z, size_x, size_y, size_z) = loader.selection_bounds();
+    let (min_cx, max_cx, min_cz, max_cz) = loader.chunk_range();
+    let (min_rx, max_rx, min_rz, max_rz) = loader.region_range(region_chunks);
+
+    let mut region_coords: Vec<(i32, i32)> = Vec::new();
+    for rz in min_rz..=max_rz {
+        for rx in min_rx..=max_rx {
+            region_coords.push((rx, rz));
+        }
+    }
+    if let Some((cx, cz)) = center_chunk {
+        let center_rx = cx.div_euclid(region_chunks) as i64;
+        let center_rz = cz.div_euclid(region_chunks) as i64;
+        region_coords.sort_unstable_by_key(|&(rx, rz)| {
+            let dx = rx as i64 - center_rx;
+            let dz = rz as i64 - center_rz;
+            (dx * dx + dz * dz, rx, rz)
+        });
+    }
+
+    let mut storage = VoxelStorage::new();
+    storage.set_bounds(min_x, min_y, min_z, size_x, size_y, size_z);
+
+    let mut world = VoxelWorld::from_storage(storage, req.config, req.culler, Some(model_db.clone()));
+    configure_save_world(
+        &mut world,
+        req.num_threads,
+        req.block_entity_textures,
+        req.skin_cache_dir,
+        cache_reader.as_ref(),
+    );
+    world.set_bounds(min_x, min_y, min_z, size_x, size_y, size_z);
+
+    let force = req.force;
+    let total_regions = region_coords.len();
+
+    let task = RegionStreamTask::spawn(
+        total_regions,
+        buffer_capacity,
+        "mtk-save-rolling-stream",
+        move |ctrl| {
+            let mut loader = loader;
+            let mut evictor = RegionChunkEvictor::new_for_regions(
+                &region_coords,
+                region_chunks,
+                Some((min_cx, max_cx, min_cz, max_cz)),
+            );
+            let mut loaded_chunks: HashSet<(i32, i32)> = HashSet::new();
+            let mut non_empty_by_chunk: HashMap<(i32, i32), Vec<IVec3>> = HashMap::new();
+
+            let regions_per_batch = if region_chunks == 1 {
+                4
+            } else if region_chunks == 2 {
+                2
+            } else {
+                1
+            };
+
+            let max_x = min_x + size_x - 1;
+            let max_z = min_z + size_z - 1;
+
+            for batch in region_coords.chunks(regions_per_batch) {
+                if ctrl.is_cancelled() {
+                    break;
+                }
+
+                // 1. Determine chunk columns needed for this batch + its 1-chunk halo.
+                let mut missing_chunks: Vec<(i32, i32)> = Vec::new();
+                let mut missing_seen: HashSet<(i32, i32)> = HashSet::new();
+                for &(rx, rz) in batch {
+                    let cx0 = (rx * region_chunks - 1).max(min_cx);
+                    let cx1 = ((rx + 1) * region_chunks).min(max_cx);
+                    let cz0 = (rz * region_chunks - 1).max(min_cz);
+                    let cz1 = ((rz + 1) * region_chunks).min(max_cz);
+                    for cx in cx0..=cx1 {
+                        for cz in cz0..=cz1 {
+                            if !loaded_chunks.contains(&(cx, cz)) && missing_seen.insert((cx, cz)) {
+                                missing_chunks.push((cx, cz));
+                            }
+                        }
+                    }
+                }
+
+                // 2. Load only missing chunks from `.mca` files.
+                if !missing_chunks.is_empty() {
+                    let window = match loader.load_chunks(&missing_chunks) {
+                        Ok(w) => w,
+                        Err(err) => {
+                            ctrl.set_error(err.to_string());
+                            break;
+                        }
+                    };
+                    for &c in &missing_chunks {
+                        loaded_chunks.insert(c);
+                    }
+
+                    if !force {
+                        let unknown = VoxelStorage::scan_unknown_blocks_in_sections(
+                            window.sections.iter().map(|(_, s)| s),
+                            Some(model_db.as_ref()),
+                            Some(&atlas_map),
+                            None,
+                        );
+                        if !unknown.is_empty() {
+                            ctrl.set_error(format!(
+                                "Found {} unknown block(s) without models or textures: {}. To proceed with fallback cubes, set force=True.",
+                                unknown.len(),
+                                unknown.join(", ")
+                            ));
+                            break;
+                        }
+                    }
+
+                    // Derive per-chunk surface `biome_column_map` entries matching
+                    // `finalize_biome_metadata()` so air sections / clamped borders stay identical,
+                    // while `evictor` removes these entries as soon as the chunk leaves the window.
+                    let mut highest_biome_sec: HashMap<(i32, i32), (i32, usize)> = HashMap::new();
+                    for (idx, (coord, sec)) in window.sections.iter().enumerate() {
+                        if sec
+                            .biomes
+                            .as_ref()
+                            .is_some_and(|b| !b.palette.is_empty())
+                        {
+                            let c_key = (coord.x, coord.z);
+                            match highest_biome_sec.get(&c_key) {
+                                Some(&(best_y, _)) if best_y >= coord.y => {}
+                                _ => {
+                                    highest_biome_sec.insert(c_key, (coord.y, idx));
+                                }
+                            }
+                        }
+                    }
+                    for ((cx, cz), (_, sec_idx)) in highest_biome_sec {
+                        if let Some(ref biomes) = window.sections[sec_idx].1.biomes {
+                            let base_x = cx * 16;
+                            let base_z = cz * 16;
+                            for qx in 0..4usize {
+                                let x0 = base_x + (qx as i32) * 4;
+                                for qz in 0..4usize {
+                                    let z0 = base_z + (qz as i32) * 4;
+                                    let Some(biome) = biomes.get_quart_biome(qx, 3, qz) else {
+                                        continue;
+                                    };
+                                    for wx in x0.max(min_x)..=(x0 + 3).min(max_x) {
+                                        for wz in z0.max(min_z)..=(z0 + 3).min(max_z) {
+                                            world
+                                                .storage
+                                                .biome_column_map
+                                                .insert([wx, wz], biome.to_string());
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    let mut added_coords = Vec::with_capacity(window.sections.len());
+                    for (coord, section) in window.sections {
+                        let non_empty = !section.is_empty();
+                        world.storage.set_section(coord.x, coord.y, coord.z, section);
+                        added_coords.push(coord);
+                        if non_empty {
+                            non_empty_by_chunk
+                                .entry((coord.x, coord.z))
+                                .or_default()
+                                .push(coord);
+                        }
+                    }
+                    evictor.track_sections(added_coords);
+
+                    for se in window.static_entities {
+                        let sec_coord = IVec3::new(
+                            se.block_pos[0].div_euclid(16),
+                            se.block_pos[1].div_euclid(16),
+                            se.block_pos[2].div_euclid(16),
+                        );
+                        let is_new = !world.storage.sections.contains_key(&sec_coord);
+                        let was_empty = world
+                            .storage
+                            .sections
+                            .get(&sec_coord)
+                            .is_none_or(|s| s.is_empty());
+                        world.storage.add_static_entity(se);
+                        if is_new {
+                            evictor.track_sections([sec_coord]);
+                        }
+                        if was_empty {
+                            non_empty_by_chunk
+                                .entry((sec_coord.x, sec_coord.z))
+                                .or_default()
+                                .push(sec_coord);
+                        }
+                    }
+
+                    for (map_id, rgba8) in window.filled_maps {
+                        world.storage.set_filled_map(map_id, rgba8);
+                    }
+                }
+
+                // 3. Collect non-empty sections owned by this batch's regions.
+                let mut batch_region_sections: HashMap<(i32, i32), Vec<IVec3>> =
+                    HashMap::with_capacity(batch.len());
+                let mut batch_sec_coords: Vec<IVec3> = Vec::new();
+                for &(rx, rz) in batch {
+                    let cx0 = (rx * region_chunks).max(min_cx);
+                    let cx1 = ((rx + 1) * region_chunks - 1).min(max_cx);
+                    let cz0 = (rz * region_chunks).max(min_cz);
+                    let cz1 = ((rz + 1) * region_chunks - 1).min(max_cz);
+                    let mut secs = Vec::new();
+                    for cx in cx0..=cx1 {
+                        for cz in cz0..=cz1 {
+                            if let Some(chunk_secs) = non_empty_by_chunk.get(&(cx, cz)) {
+                                secs.extend_from_slice(chunk_secs);
+                            }
+                        }
+                    }
+                    secs.sort_unstable_by_key(|c| (c.x, c.y, c.z));
+                    batch_sec_coords.extend_from_slice(&secs);
+                    batch_region_sections.insert((rx, rz), secs);
+                }
+
+                // 4. Resolve dynamic entity textures (skulls, banners) for sections in this batch.
+                if !batch_sec_coords.is_empty() {
+                    world.prepare_block_entity_textures(
+                        Some(&batch_sec_coords),
+                        TextureResolveMode::Blocking,
+                        None,
+                    );
+                }
+
+                // 5. Mesh, assemble, extract point clouds, and immediately evict finished halo chunks.
+                let items = match world.mesh_and_assemble_rolling_batch(
+                    batch,
+                    &batch_region_sections,
+                    include_point_cloud,
+                    Some(&mut evictor),
+                ) {
+                    Ok(items) => items,
+                    Err(err) => {
+                        ctrl.set_error(err.to_string());
+                        break;
+                    }
+                };
+
+                // Prune `non_empty_by_chunk` entries for chunks evicted from `world.storage`.
+                non_empty_by_chunk.retain(|_, coords| {
+                    coords
+                        .first()
+                        .is_some_and(|c| world.storage.sections.contains_key(c))
+                });
+
+                for item in items {
+                    if !ctrl.send(item) {
+                        return;
+                    }
+                }
+            }
+        },
+    )?;
+
+    Ok(SaveRegionStream {
+        level_data,
+        dimensions,
+        selection_bounds: [min_x, min_y, min_z, size_x, size_y, size_z],
+        task,
     })
 }
