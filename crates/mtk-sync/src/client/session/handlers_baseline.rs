@@ -339,15 +339,25 @@ pub(crate) fn handle_baseline_end(
                         let profile = w.last_profile.clone();
                         let gen = generation_atomic.fetch_add(1, Ordering::SeqCst) + 1;
                         let mut profile_opt = profile;
-                        for (idx, (rx, rz)) in coords.into_iter().enumerate() {
-                            let mesh = w.assemble_region(rx, rz, rc).ok().flatten();
+                        if coords.is_empty() {
                             let _ = event_sender.send(SyncEvent::RegionMeshesReady {
                                 region_chunks: rc,
-                                regions: vec![((rx, rz), mesh)],
-                                is_full_sync: idx == 0,
+                                regions: Vec::new(),
+                                is_full_sync: true,
                                 generation: gen,
                                 profile: profile_opt.take(),
                             });
+                        } else {
+                            for (idx, (rx, rz)) in coords.into_iter().enumerate() {
+                                let mesh = w.assemble_region(rx, rz, rc).ok().flatten();
+                                let _ = event_sender.send(SyncEvent::RegionMeshesReady {
+                                    region_chunks: rc,
+                                    regions: vec![((rx, rz), mesh)],
+                                    is_full_sync: idx == 0,
+                                    generation: gen,
+                                    profile: profile_opt.take(),
+                                });
+                            }
                         }
                         (None, count)
                     } else {
