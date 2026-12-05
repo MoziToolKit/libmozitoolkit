@@ -10,6 +10,7 @@ mod extrude;
 mod geometry;
 mod map_colors;
 mod mesh;
+mod path;
 mod polygon;
 mod profile;
 mod progress;
@@ -50,6 +51,7 @@ pub use mesh::{
     analyze_hard_edges, greedy_mesh_2d_mask, greedy_mesh_2d_values, greedy_span_1d, GreedyRect,
     MeshData, UvLayout,
 };
+pub use path::canonicalize_host_path;
 pub use polygon::FlatPolygonMesh;
 
 // 6. Profiling & Diagnostics

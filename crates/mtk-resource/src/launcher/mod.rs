@@ -199,10 +199,7 @@ pub fn scan_all_instances(
     let mut unique = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     for inst in found {
-        let resolved_dir = inst
-            .game_dir
-            .canonicalize()
-            .unwrap_or_else(|_| inst.game_dir.clone());
+        let resolved_dir = mtk_core::canonicalize_host_path(&inst.game_dir);
         let key = format!("{}:{}", resolved_dir.to_string_lossy(), inst.name);
         if seen.insert(key) {
             unique.push(inst);

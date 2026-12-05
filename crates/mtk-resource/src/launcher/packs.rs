@@ -111,7 +111,7 @@ fn collect_candidate_pack_dirs(game_dir: &Path, fallback_roots: &[PathBuf]) -> V
         for dname in RESOURCE_PACK_DIR_NAMES {
             let p = root.join(dname);
             if p.is_dir() {
-                let resolved = p.canonicalize().unwrap_or_else(|_| p.clone());
+                let resolved = mtk_core::canonicalize_host_path(&p);
                 if seen.insert(resolved) {
                     dirs.push(p);
                 }

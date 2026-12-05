@@ -45,9 +45,7 @@ fn looks_like_single_version_dir(path: &Path) -> bool {
 
 /// Intelligently inspects a user-supplied directory and identifies Minecraft instances.
 pub fn scan_custom_directory(target_path: &Path) -> Vec<DiscoveredInstance> {
-    let path = target_path
-        .canonicalize()
-        .unwrap_or_else(|_| target_path.to_path_buf());
+    let path = mtk_core::canonicalize_host_path(target_path);
     if !path.is_dir() {
         return Vec::new();
     }

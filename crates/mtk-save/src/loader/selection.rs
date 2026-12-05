@@ -45,7 +45,7 @@ pub fn resolve_world_directory(path: &Path) -> Option<PathBuf> {
     if path.as_os_str().is_empty() {
         return None;
     }
-    let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let resolved = mtk_core::canonicalize_host_path(path);
     let dir = if resolved.is_file() {
         resolved.parent()?.to_path_buf()
     } else {
