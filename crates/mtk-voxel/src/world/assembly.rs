@@ -5,38 +5,68 @@
 
 use mtk_core::MeshData;
 
+use crate::types::MesherConfig;
+
 use super::VoxelWorld;
+
+/// Builds the predicate selecting vertices lying on a 16-block Section boundary plane for `config`.
+pub(crate) fn section_seam_predicate_for_config(
+    config: &MesherConfig,
+    tolerance: f32,
+) -> impl Fn([i32; 3]) -> bool {
+    const SECTION_STRIDE: f32 = mtk_core::constants::voxel::SECTION_SIZE as f32;
+    let inv = 1.0 / tolerance;
+    // 32-bit on purpose: this runs once per vertex of the whole world and 64-bit `idiv` is
+    // ~2-3x slower. Positions are world block coordinates, so the quantized key always fits.
+    let stride = (SECTION_STRIDE * inv).round() as i32;
+    // `transform_position` is `R(pos) + offset`; because `R` only permutes axes, Section
+    // boundary planes (world coordinate multiples of 16) land on `offset` modulo 16.
+    let offset = config.transform_position(glam::Vec3::ZERO);
+    let phases = [
+        (offset.x * inv).round() as i32,
+        (offset.y * inv).round() as i32,
+        (offset.z * inv).round() as i32,
+    ];
+    move |key: [i32; 3]| {
+        if stride < 4 {
+            return true;
+        }
+        key.iter().zip(phases.iter()).any(|(&k, &phase)| {
+            let delta = (k.wrapping_sub(phase)).rem_euclid(stride);
+            delta <= 1 || stride - delta <= 1
+        })
+    }
+}
+
+/// Canonical SSOT assembly & seam-welding helper shared by unified world assembly, synchronous
+/// `assemble_region()`, and background `RegionStreamTask`.
+pub(crate) fn assemble_section_meshes(
+    meshes: &[&MeshData],
+    config: &MesherConfig,
+) -> Option<MeshData> {
+    if meshes.is_empty() {
+        return None;
+    }
+    let weld_mode = config.weld_mode;
+    let mut merged = if weld_mode == mtk_core::WeldMode::None {
+        MeshData::merge_all_refs(meshes)
+    } else {
+        let seam = section_seam_predicate_for_config(config, 1e-4);
+        MeshData::merge_welded_sections_filtered(meshes, 1e-4, weld_mode, seam)
+    };
+    prune_static_animation_attributes(&mut merged);
+    if merged.is_empty() {
+        None
+    } else {
+        Some(merged)
+    }
+}
 
 impl VoxelWorld {
     /// Builds the predicate used by incremental assembly to select the only vertices that can
     /// be shared by two Section meshes: positions lying on a 16-block Section boundary plane.
-    ///
-    /// `SectionMesher` already welds every Section internally, so incremental rebuilds only need
-    /// to stitch the interfaces. Hashing just those vertices keeps delta remeshing fast while
-    /// restoring the manifold seams that the full rebuild already produces.
-    pub(crate) fn section_seam_predicate(&self, tolerance: f32) -> impl Fn([i32; 3]) -> bool + '_ {
-        const SECTION_STRIDE: f32 = mtk_core::constants::voxel::SECTION_SIZE as f32;
-        let inv = 1.0 / tolerance;
-        // 32-bit on purpose: this runs once per vertex of the whole world and 64-bit `idiv` is
-        // ~2-3x slower. Positions are world block coordinates, so the quantized key always fits.
-        let stride = (SECTION_STRIDE * inv).round() as i32;
-        // `transform_position` is `R(pos) + offset`; because `R` only permutes axes, Section
-        // boundary planes (world coordinate multiples of 16) land on `offset` modulo 16.
-        let offset = self.config.transform_position(glam::Vec3::ZERO);
-        let phases = [
-            (offset.x * inv).round() as i32,
-            (offset.y * inv).round() as i32,
-            (offset.z * inv).round() as i32,
-        ];
-        move |key: [i32; 3]| {
-            if stride < 4 {
-                return true;
-            }
-            key.iter().zip(phases.iter()).any(|(&k, &phase)| {
-                let delta = (k.wrapping_sub(phase)).rem_euclid(stride);
-                delta <= 1 || stride - delta <= 1
-            })
-        }
+    pub(crate) fn section_seam_predicate(&self, tolerance: f32) -> impl Fn([i32; 3]) -> bool {
+        section_seam_predicate_for_config(&self.config, tolerance)
     }
 
     /// Re-assembles and welds the unified world mesh from the current section cache without cloning.
@@ -52,8 +82,11 @@ impl VoxelWorld {
         mut profiler: Option<&mut mtk_core::ExecutionProfiler>,
     ) {
         let collect_sorted_refs = || -> Vec<&MeshData> {
-            let mut entries: Vec<(&glam::IVec3, &MeshData)> =
-                self.section_mesh_cache.iter().collect();
+            let mut entries: Vec<(&glam::IVec3, &MeshData)> = self
+                .section_mesh_cache
+                .iter()
+                .map(|(c, m)| (c, m.as_ref()))
+                .collect();
             entries.sort_unstable_by_key(|(c, _)| (c.x, c.y, c.z));
             entries.into_iter().map(|(_, m)| m).collect()
         };

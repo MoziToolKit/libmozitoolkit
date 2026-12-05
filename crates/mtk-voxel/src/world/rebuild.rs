@@ -168,7 +168,8 @@ impl VoxelWorld {
             self.section_mesh_cache.clear();
             for (coord, mesh) in results {
                 if !mesh.is_empty() {
-                    self.section_mesh_cache.insert(coord, mesh);
+                    self.section_mesh_cache
+                        .insert(coord, std::sync::Arc::new(mesh));
                 }
             }
         });
@@ -213,7 +214,8 @@ impl VoxelWorld {
                 if mesh.is_empty() {
                     self.section_mesh_cache.remove(&coord);
                 } else {
-                    self.section_mesh_cache.insert(coord, mesh);
+                    self.section_mesh_cache
+                        .insert(coord, std::sync::Arc::new(mesh));
                 }
             }
         });
@@ -261,7 +263,8 @@ impl VoxelWorld {
                 if mesh.is_empty() {
                     self.section_mesh_cache.remove(coord);
                 } else {
-                    self.section_mesh_cache.insert(*coord, mesh.clone());
+                    self.section_mesh_cache
+                        .insert(*coord, std::sync::Arc::new(mesh.clone()));
                 }
             }
         });

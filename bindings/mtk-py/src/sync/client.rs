@@ -146,6 +146,33 @@ impl PyLiveSyncSession {
         })
     }
 
+    /// Starts a bounded-backpressure progressive region stream over the current Live Sync world.
+    #[pyo3(signature = (region_chunks, center_chunk=None, include_point_cloud=true, buffer_capacity=4))]
+    pub fn start_region_stream(
+        &self,
+        region_chunks: i32,
+        center_chunk: Option<(i32, i32)>,
+        include_point_cloud: bool,
+        buffer_capacity: usize,
+    ) -> PyResult<crate::voxel::PyRegionStreamTask> {
+        let task = self
+            .inner
+            .start_region_stream(
+                region_chunks,
+                center_chunk,
+                include_point_cloud,
+                buffer_capacity,
+            )
+            .map_err(crate::voxel::map_voxel_err)?;
+        let (dynamic_entity_atlases, dynamic_entity_slots) =
+            self.inner.dynamic_entity_atlases_and_slots_if_used();
+        Ok(crate::voxel::PyRegionStreamTask::from_task(
+            task,
+            dynamic_entity_atlases,
+            dynamic_entity_slots,
+        ))
+    }
+
     /// Meshes the entire active VoxelStorage volume and returns a unified `MeshData`.
     pub fn get_world_mesh(&self) -> PyMeshData {
         let mesh = self.inner.get_world_mesh();

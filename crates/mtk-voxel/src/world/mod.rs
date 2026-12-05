@@ -32,6 +32,7 @@ pub use block_entity_textures::{
     BlockEntityTextureProvider, PendingSkinRequest, SkinResolvedCallback, TexturePrepareOutcome,
     TextureResolveMode,
 };
+pub use region::RegionCloudEditReport;
 pub use stream::{RegionStreamItem, RegionStreamTask};
 
 /// Unified 3D Voxel World scene managing storage, multi-source ingestion,
@@ -47,8 +48,11 @@ pub struct VoxelWorld {
     pub model_db: Option<Arc<BakedModelDatabase>>,
     /// Custom thread count for Rayon parallel meshing (None for global pool).
     pub num_threads: Option<usize>,
-    /// Cache of section meshes: `(sx, sy, sz) -> MeshData`.
-    pub(crate) section_mesh_cache: HashMap<IVec3, MeshData>,
+    /// Cache of section meshes: `(sx, sy, sz) -> Arc<MeshData>`.
+    ///
+    /// Stored behind `Arc` so progressive `RegionStreamTask` snapshots share section buffers
+    /// without cloning geometry bytes.
+    pub(crate) section_mesh_cache: HashMap<IVec3, Arc<MeshData>>,
     /// Assembled unified world mesh buffer.
     pub(crate) world_mesh: Option<MeshData>,
     /// Execution profile of the most recent rebuild operation.
@@ -168,6 +172,12 @@ impl VoxelWorld {
         if let Some(textures) = self.block_textures.as_mut() {
             textures.invalidate_atlas_registration();
         }
+    }
+
+    /// Returns `true` if all geometry- and shading-affecting meshing options match `other`,
+    /// meaning incremental dirty-region rebuilds can safely reuse cached sections.
+    pub fn matches_meshing_config(&self, other: &MesherConfig) -> bool {
+        self.config.meshing_options_equal(other)
     }
 
     /// Sets the active 3D selection bounding box.
@@ -313,7 +323,7 @@ impl VoxelWorld {
     }
 
     /// Returns a reference to the cached section meshes.
-    pub fn get_section_cache(&self) -> &HashMap<IVec3, MeshData> {
+    pub fn get_section_cache(&self) -> &HashMap<IVec3, Arc<MeshData>> {
         &self.section_mesh_cache
     }
 

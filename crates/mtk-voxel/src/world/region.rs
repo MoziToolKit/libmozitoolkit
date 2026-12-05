@@ -6,6 +6,7 @@
 //! cross-boundary dirty propagation.
 
 use std::collections::{BTreeSet, HashSet};
+use std::sync::Arc;
 
 use glam::IVec3;
 use mtk_core::MeshData;
@@ -14,9 +15,19 @@ use crate::mesher::DeltaMesher;
 use crate::storage::{block_index, SectionBiomes, SectionStorage, VoxelPointCloud};
 use crate::types::VoxelError;
 
-use super::assembly::prune_static_animation_attributes;
+use super::assembly::assemble_section_meshes;
 use super::sync::NEIGHBOUR_OFFSETS_26;
 use super::VoxelWorld;
+
+/// Outcome of replacing a region's voxels from an edited `VoxelPointCloud`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegionCloudEditReport {
+    /// Total number of dirty sections queued for meshing.
+    pub dirty_sections: usize,
+    /// Region coordinates whose companion point clouds must be re-extracted to stay in sync
+    /// (populated whenever edited points crossed a region boundary).
+    pub rebalance_cloud_regions: Vec<(i32, i32)>,
+}
 
 #[inline]
 fn validate_region_chunks(region_chunks: i32) -> Result<i32, VoxelError> {
@@ -82,6 +93,7 @@ impl VoxelWorld {
             .section_mesh_cache
             .iter()
             .filter(|(coord, _)| region_coord_for_section(**coord, rc) == (rx, rz))
+            .map(|(coord, mesh)| (coord, mesh.as_ref()))
             .collect();
 
         if entries.is_empty() {
@@ -91,19 +103,7 @@ impl VoxelWorld {
         entries.sort_unstable_by_key(|(c, _)| (c.x, c.y, c.z));
         let meshes: Vec<&MeshData> = entries.into_iter().map(|(_, m)| m).collect();
 
-        let weld_mode = self.config.weld_mode;
-        let mut merged = if weld_mode == mtk_core::WeldMode::None {
-            MeshData::merge_all_refs(&meshes)
-        } else {
-            let seam = self.section_seam_predicate(1e-4);
-            MeshData::merge_welded_sections_filtered(&meshes, 1e-4, weld_mode, seam)
-        };
-        prune_static_animation_attributes(&mut merged);
-
-        if merged.is_empty() {
-            return Ok(None);
-        }
-        Ok(Some(merged))
+        Ok(assemble_section_meshes(&meshes, &self.config))
     }
 
     /// Incrementally rebuilds only dirty sections and re-assembles only the affected `(rx, rz)`
@@ -180,7 +180,7 @@ impl VoxelWorld {
                 if mesh.is_empty() {
                     self.section_mesh_cache.remove(&coord);
                 } else {
-                    self.section_mesh_cache.insert(coord, mesh);
+                    self.section_mesh_cache.insert(coord, Arc::new(mesh));
                 }
             }
         });
@@ -232,17 +232,19 @@ impl VoxelWorld {
     ///   their destination sections without wiping existing neighbor voxels, and both regions are
     ///   marked dirty automatically.
     ///
-    /// Returns the total number of dirty sections queued for meshing.
+    /// Returns the dirty section count plus any region coordinates whose companion point clouds
+    /// need re-extraction due to cross-boundary edits.
     pub fn replace_region_from_point_cloud(
         &mut self,
         rx: i32,
         rz: i32,
         region_chunks: i32,
         cloud: &VoxelPointCloud,
-    ) -> Result<usize, VoxelError> {
+    ) -> Result<RegionCloudEditReport, VoxelError> {
         let rc = validate_region_chunks(region_chunks)?;
         let reconstructed = cloud.reconstruct_storage();
         let mut dirty: HashSet<IVec3> = HashSet::new();
+        let mut rebalance_regions: BTreeSet<(i32, i32)> = BTreeSet::new();
 
         let mark_dirty_with_neighbors = |coord: IVec3, set: &mut HashSet<IVec3>| {
             set.insert(coord);
@@ -287,6 +289,7 @@ impl VoxelWorld {
             } else {
                 // Cross-boundary edit: overlay non-air blocks/entities into destination section
                 // without wiping the neighbor region's existing blocks.
+                let dest_region = region_coord_for_section(coord, rc);
                 let target_sec = self
                     .storage
                     .sections
@@ -294,12 +297,17 @@ impl VoxelWorld {
                     .or_insert_with(|| SectionStorage::new(coord));
                 if merge_section_overlay(target_sec, new_sec) {
                     mark_dirty_with_neighbors(coord, &mut dirty);
+                    rebalance_regions.insert((rx, rz));
+                    rebalance_regions.insert(dest_region);
                 }
             }
         }
 
         self.storage.dirty_sections.extend(dirty);
-        Ok(self.storage.dirty_sections.len())
+        Ok(RegionCloudEditReport {
+            dirty_sections: self.storage.dirty_sections.len(),
+            rebalance_cloud_regions: rebalance_regions.into_iter().collect(),
+        })
     }
 }
 
@@ -341,10 +349,11 @@ fn merge_section_overlay(dst: &mut SectionStorage, src: &SectionStorage) -> bool
             }
         }
     }
-    if !src.static_entities.is_empty() {
-        dst.static_entities
-            .extend(src.static_entities.iter().cloned());
-        changed = true;
+    for se in &src.static_entities {
+        if !dst.static_entities.contains(se) {
+            dst.static_entities.push(se.clone());
+            changed = true;
+        }
     }
     changed
 }
@@ -477,10 +486,11 @@ mod tests {
             0,
         );
 
-        let dirty_count = world
+        let report = world
             .replace_region_from_point_cloud(0, 0, 1, &edited)
             .unwrap();
-        assert!(dirty_count > 0);
+        assert!(report.dirty_sections > 0);
+        assert_eq!(report.rebalance_cloud_regions, vec![(0, 0), (1, 0)]);
 
         // Region (0, 0) should now be empty; region (1, 0) should preserve x=16, x=17 AND gain x=18!
         assert_eq!(world.storage.get_block(15, 0, 0), "minecraft:air");
@@ -492,5 +502,20 @@ mod tests {
         let updated_coords: Vec<(i32, i32)> = updated.iter().map(|(c, _)| *c).collect();
         assert!(updated_coords.contains(&(0, 0)));
         assert!(updated_coords.contains(&(1, 0)));
+    }
+
+    #[test]
+    fn matches_meshing_config_detects_flag_changes() {
+        let cfg = crate::types::MesherConfig::default();
+        let world = VoxelWorld::new(Some(cfg.clone()), None, None);
+        assert!(world.matches_meshing_config(&cfg));
+
+        let mut modified = cfg.clone();
+        modified.enable_greedy_meshing = !cfg.enable_greedy_meshing;
+        assert!(!world.matches_meshing_config(&modified));
+
+        let mut ao_changed = cfg;
+        ao_changed.enable_ao = !ao_changed.enable_ao;
+        assert!(!world.matches_meshing_config(&ao_changed));
     }
 }

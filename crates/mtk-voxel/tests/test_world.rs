@@ -310,7 +310,7 @@ fn diagonal_edit_updates_neighbour_section_ao() {
             .iter()
             .find(|(c, _)| *c == coord)
             .map(|(_, mesh)| mesh.clone())
-            .or_else(|| world.get_section_cache().get(&coord).cloned());
+            .or_else(|| world.get_section_cache().get(&coord).map(|m| (**m).clone()));
         let mesh: MeshData = rebuilt.expect("section must have a cached mesh");
         match &mesh
             .get_custom_attribute(mtk_core::attribute_constants::ATTR_AO)

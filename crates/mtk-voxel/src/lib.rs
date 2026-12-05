@@ -28,6 +28,6 @@ pub use storage::{
 };
 pub use types::{CoordinateSystem, MesherConfig, UnknownBlockStrategy, VoxelError, WeldMode};
 pub use world::{
-    BlockEntityTextureProvider, PendingSkinRequest, RegionStreamItem, RegionStreamTask,
-    SkinResolvedCallback, TexturePrepareOutcome, TextureResolveMode, VoxelWorld,
+    BlockEntityTextureProvider, PendingSkinRequest, RegionCloudEditReport, RegionStreamItem,
+    RegionStreamTask, SkinResolvedCallback, TexturePrepareOutcome, TextureResolveMode, VoxelWorld,
 };

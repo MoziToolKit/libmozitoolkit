@@ -143,6 +143,23 @@ impl LiveSyncSession {
         w.extract_region_point_cloud(rx, rz, region_chunks)
     }
 
+    /// Starts a bounded-backpressure progressive region stream over the current Live Sync world.
+    pub fn start_region_stream(
+        &self,
+        region_chunks: i32,
+        center_chunk: Option<(i32, i32)>,
+        include_point_cloud: bool,
+        buffer_capacity: usize,
+    ) -> Result<mtk_voxel::RegionStreamTask, VoxelError> {
+        let w = self.world.read().unwrap_or_else(|e| e.into_inner());
+        w.start_region_stream(
+            region_chunks,
+            center_chunk,
+            include_point_cloud,
+            buffer_capacity,
+        )
+    }
+
     /// Sets the shared secret attached to every HELLO handshake (RFC v3.1 §4.1).
     ///
     /// The token is trimmed to match the Yefira configuration parser. An empty

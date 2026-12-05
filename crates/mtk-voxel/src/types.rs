@@ -131,6 +131,25 @@ impl MesherConfig {
             CoordinateSystem::YUpRightHanded => dir,
         }
     }
+
+    /// Returns `true` when all geometry- and shading-affecting meshing options match `other`.
+    ///
+    /// Ignores runtime `selection_bounds` and heavy asset-table pointers, serving as the SSOT
+    /// predicate for whether cached section meshes can be reused by incremental region rebuilds.
+    pub fn meshing_options_equal(&self, other: &Self) -> bool {
+        self.coordinate_system == other.coordinate_system
+            && self.origin_centered == other.origin_centered
+            && self.weld_mode == other.weld_mode
+            && self.enable_ao == other.enable_ao
+            && self.exclude_hidden_volume == other.exclude_hidden_volume
+            && self.mesh_fluids == other.mesh_fluids
+            && self.enable_alternate_blocks == other.enable_alternate_blocks
+            && self.enable_random_offsets == other.enable_random_offsets
+            && self.enable_animated_textures == other.enable_animated_textures
+            && self.unknown_block_strategy == other.unknown_block_strategy
+            && self.smooth_biome_blend == other.smooth_biome_blend
+            && self.enable_greedy_meshing == other.enable_greedy_meshing
+    }
 }
 
 /// Errors that can occur during voxel storage or meshing operations.

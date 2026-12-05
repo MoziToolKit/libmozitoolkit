@@ -62,8 +62,9 @@ def test_extract_and_replace_region_point_cloud_with_cross_boundary_edit():
     edited = libmtk_py.VoxelPointCloud()
     edited.push([18.5, 0.5, 0.5], [18, 0, 0], "minecraft:gold_block")
 
-    dirty = world.replace_region_from_point_cloud(0, 0, 1, edited)
-    assert dirty > 0
+    report = world.replace_region_from_point_cloud(0, 0, 1, edited)
+    assert report["dirty_sections"] > 0
+    assert report["rebalance_regions"] == [(0, 0), (1, 0)]
 
     updated = world.rebuild_dirty_regions(1)
     assert (0, 0) in updated
@@ -75,6 +76,13 @@ def test_extract_and_replace_region_point_cloud_with_cross_boundary_edit():
     # Neighbor region preserved its original blocks and gained x=18
     cloud_r1 = world.extract_region_point_cloud(1, 0, 1)
     assert len(cloud_r1) == 3
+
+
+def test_voxel_world_matches_config_detects_flag_changes():
+    world = _make_two_region_world(origin_centered=False)
+    assert world.matches_config(libmtk_py.MesherConfig(origin_centered=False)) is True
+    assert world.matches_config(libmtk_py.MesherConfig(origin_centered=False, enable_ao=False)) is False
+    assert world.matches_config(libmtk_py.MesherConfig(origin_centered=False, enable_greedy_meshing=True)) is False
 
 
 def test_region_stream_task_delivers_center_outward():

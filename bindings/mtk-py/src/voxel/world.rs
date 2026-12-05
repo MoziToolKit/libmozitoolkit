@@ -14,6 +14,20 @@ pub struct PyRegionStreamTask {
     dynamic_entity_slots: Option<std::collections::HashMap<String, (u16, u16)>>,
 }
 
+impl PyRegionStreamTask {
+    pub(crate) fn from_task(
+        inner: mtk_voxel::RegionStreamTask,
+        dynamic_entity_atlases: Option<std::collections::HashMap<u16, Vec<u8>>>,
+        dynamic_entity_slots: Option<std::collections::HashMap<String, (u16, u16)>>,
+    ) -> Self {
+        Self {
+            inner,
+            dynamic_entity_atlases,
+            dynamic_entity_slots,
+        }
+    }
+}
+
 #[pymethods]
 impl PyRegionStreamTask {
     /// Non-blocking pop of the next ready `(coord, mesh, point_cloud)` tuple, or `None`.
@@ -394,20 +408,33 @@ impl PyVoxelWorld {
 
     /// Replaces region `(rx, rz)` voxels from an edited `VoxelPointCloud`, automatically merging
     /// cross-boundary edits and marking affected sections (plus 26-neighbors) dirty.
-    pub fn replace_region_from_point_cloud(
+    ///
+    /// Returns `{"dirty_sections": int, "rebalance_regions": List[Tuple[int, int]]}`.
+    pub fn replace_region_from_point_cloud<'py>(
         &mut self,
-        py: Python<'_>,
+        py: Python<'py>,
         rx: i32,
         rz: i32,
         region_chunks: i32,
         cloud: &crate::point_cloud::PyVoxelPointCloud,
-    ) -> PyResult<usize> {
+    ) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
         let cloud_clone = cloud.inner.clone();
-        py.detach(|| {
-            self.inner
-                .replace_region_from_point_cloud(rx, rz, region_chunks, &cloud_clone)
-        })
-        .map_err(map_voxel_err)
+        let report = py
+            .detach(|| {
+                self.inner
+                    .replace_region_from_point_cloud(rx, rz, region_chunks, &cloud_clone)
+            })
+            .map_err(map_voxel_err)?;
+        let dict = pyo3::types::PyDict::new(py);
+        dict.set_item("dirty_sections", report.dirty_sections)?;
+        dict.set_item("rebalance_regions", report.rebalance_cloud_regions)?;
+        Ok(dict)
+    }
+
+    /// Returns `True` if all geometry- and shading-affecting meshing options match `config`,
+    /// meaning incremental dirty-region rebuilds can safely reuse cached sections.
+    pub fn matches_config(&self, config: &PyMesherConfig) -> bool {
+        self.inner.matches_meshing_config(&config.inner)
     }
 
     /// Incrementally rebuilds only the modified/dirty sections and returns a dict mapping (sx, sy, sz) to PyMeshData.
