@@ -1,6 +1,6 @@
 use super::helpers::make_box_faces;
 use crate::parser::blockstate::BlockState;
-use crate::parser::model_json::{BlockModelJson, BuiltinTransform, ElementJson, TextureValue};
+use crate::parser::json::{BlockModelJson, BuiltinTransform, ElementJson, TextureValue};
 use std::collections::HashMap;
 
 /// Procedurally synthesizes a banner model (standing or wall) with pole, crossbar, and cloth.

@@ -14,9 +14,7 @@
 use std::collections::HashMap;
 
 use crate::parser::blockstate::BlockState;
-use crate::parser::model_json::{
-    BlockModelJson, BuiltinTransform, ElementJson, FaceJson, TextureValue,
-};
+use crate::parser::json::{BlockModelJson, BuiltinTransform, ElementJson, FaceJson, TextureValue};
 
 /// Renderer inset: `scale(0.9995)` around the block centre puts the lid at 0.01..15.99.
 const LID_INSET: f32 = 0.01;

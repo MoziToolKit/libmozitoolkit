@@ -1,5 +1,5 @@
+use crate::identifier::IdentifierPattern;
 use crate::identifier::ResourceLocation;
-use crate::identifier_pattern::IdentifierPattern;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 

@@ -1,4 +1,4 @@
-use crate::parser::model_json::{BlockModelJson, TextureValue};
+use crate::parser::json::{BlockModelJson, TextureValue};
 use crate::{BakedModel, ModelBaker};
 
 /// Plain block-model JSON for the pot shell.

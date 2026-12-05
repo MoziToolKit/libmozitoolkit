@@ -1,7 +1,7 @@
 use glam::Vec3;
 use mtk_core::Direction;
 
-use crate::parser::model_json::RotationJson;
+use crate::parser::json::RotationJson;
 
 /// Applies local element rotation around the element origin.
 ///
@@ -179,7 +179,7 @@ pub(crate) fn calculate_facing(positions: &[Vec3; 4]) -> Direction {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parser::model_json::RotationValue;
+    use crate::parser::json::RotationValue;
 
     fn rotation(origin: [f32; 3], value: RotationValue) -> RotationJson {
         RotationJson {

@@ -1,3 +1,4 @@
+use super::super::png_bake::bake_item_from_png_bytes;
 use super::*;
 
 #[test]

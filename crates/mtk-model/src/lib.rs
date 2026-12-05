@@ -4,6 +4,7 @@ mod baker;
 mod block_entity;
 mod builtin;
 mod error;
+mod export;
 mod item;
 mod parser;
 mod static_entity;
@@ -19,14 +20,15 @@ pub use block_entity::{
 };
 pub use builtin::BuiltinModelRegistry;
 pub use error::ModelError;
+pub use export::mesh_to_obj_string;
 pub use item::{
     bake_item_from_png_bytes, bake_item_generated_model, ItemMeshOptions, ItemModelSelector,
 };
 pub use parser::{
-    mesh_to_obj_string, normalize_canonical_blockstate, BakedObjFace, BlockModelJson, BlockState,
-    BlockStateDefinition, BlockStateResolver, GuiLight, ItemDisplayContext, ItemTransforms,
-    ModelOverride, ModelTransform, ObjAssetStore, ParsedMtlLibrary, ParsedObjModel,
-    ResolvedBlockModel, RotationJson, RotationValue, TextureValue, VariantModel,
+    normalize_canonical_blockstate, BakedObjFace, BlockModelJson, BlockState, BlockStateDefinition,
+    BlockStateResolver, GuiLight, ItemDisplayContext, ItemTransforms, ModelOverride,
+    ModelTransform, ObjAssetStore, ParsedMtlLibrary, ParsedObjModel, ResolvedBlockModel,
+    RotationJson, RotationValue, TextureValue, VariantModel,
 };
 pub use static_entity::{
     CustomModelData, FramedItemData, OrderedF32, StaticEntityData, StaticEntityKind,

@@ -1,5 +1,5 @@
+use crate::ctm::model::{coordinate_random, extract_block_name, CtmOrientationMode, CtmSymmetry};
 use crate::ctm::tables::OVERLAY_17_LOOKUP;
-use crate::ctm::types::{coordinate_random, extract_block_name, CtmOrientationMode, CtmSymmetry};
 use glam::IVec3;
 use mtk_core::Direction;
 

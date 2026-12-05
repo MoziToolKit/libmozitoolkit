@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use crate::parser::blockstate::BlockState;
-use crate::parser::model_json::{BlockModelJson, ElementJson, FaceJson, TextureValue};
+use crate::parser::json::{BlockModelJson, ElementJson, FaceJson, TextureValue};
 
 const SHEET: &str = "minecraft:entity/end_portal/end_portal";
 

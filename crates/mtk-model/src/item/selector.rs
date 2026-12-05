@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::parser::model_json::ItemDisplayContext;
+use crate::parser::json::ItemDisplayContext;
 use crate::static_entity::FramedItemData;
 
 /// String-valued property queried by `minecraft:select`.

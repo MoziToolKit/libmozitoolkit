@@ -6,7 +6,7 @@
 //! computed in code lives in [`crate::builtin::generators`].
 
 use crate::parser::blockstate::BlockStateDefinition;
-use crate::parser::model_json::BlockModelJson;
+use crate::parser::json::BlockModelJson;
 
 // Embedded BlockStates (fallbacks for packs that ship only the models).
 pub const DEF_DECORATED_POT: &str =

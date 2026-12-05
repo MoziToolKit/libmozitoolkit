@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::mesher::palette_entry::ResolvedPaletteEntry;
-use crate::mesher::section_mesher::SectionMesher;
+use crate::mesher::section::SectionMesher;
 use crate::mesher::shading::ModelSource;
 use crate::storage::PaddedVoxelArray;
 use crate::types::{MesherConfig, VoxelError};

@@ -1,11 +1,12 @@
 pub mod collector;
+mod fingerprint;
 pub mod sprite;
 
 pub use sprite::{DiscoveredSprite, PalettedPermutationSpec, PbrCompanions, UnstitchRegionSpec};
 
 use crate::atlas::AtlasDefinition;
 use crate::error::ResourceError;
-use crate::identifier::ResourceLocation;
+use crate::identifier::{ResourceFilterSection, ResourceLocation};
 use crate::pack::mcmeta::{
     PackCompatibility, PackFormat, PackFormatRange, VanillaVersionInfo,
     DEFAULT_CLIENT_RESOURCE_FORMAT,
@@ -13,8 +14,6 @@ use crate::pack::mcmeta::{
 use crate::pack::source::ResourcePack;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
-use std::path::Path;
-use xxhash_rust::xxh64::Xxh64;
 
 /// Per-pack version compatibility entry evaluated against the stack's base Vanilla pack.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -393,58 +392,6 @@ impl ResourcePackStack {
         }
         Ok(None)
     }
-
-    /// Computes the stack fingerprint that keys the asset cache.
-    ///
-    /// The fingerprint covers each pack's identity *and its content*: a repainted texture, an
-    /// added model or a repacked jar must all invalidate the cache. Hashing pack names alone let
-    /// an edited pack reuse the previous cache forever.
-    pub fn compute_stack_fingerprint(&self) -> String {
-        let mut hasher = Xxh64::new(0);
-        hasher.update(FINGERPRINT_DOMAIN.as_bytes());
-        hasher.update(&(self.packs.len() as u64).to_le_bytes());
-        for pack in &self.packs {
-            hash_pack_content(&mut hasher, &pack.source_label(), pack.content_entries());
-        }
-        format!("mtk_fp_{:016x}", hasher.digest())
-    }
-
-    /// Computes the same fingerprint from pack paths, without building a stack.
-    ///
-    /// Hosts call this on the UI thread to decide READY/STALE before loading any archive, so it
-    /// must agree exactly with [`Self::compute_stack_fingerprint`] for the equivalent stack.
-    /// Directories are walked (one stat per file); archives contribute their own size and mtime.
-    pub fn compute_fingerprint_from_paths<'a>(paths: impl IntoIterator<Item = &'a str>) -> String {
-        let paths: Vec<&str> = paths.into_iter().collect();
-        let canonical_paths: Vec<std::path::PathBuf> = paths
-            .iter()
-            .map(|p| {
-                let resolved = Path::new(p);
-                std::fs::canonicalize(resolved).unwrap_or_else(|_| resolved.to_path_buf())
-            })
-            .collect();
-        let target_format = canonical_paths
-            .iter()
-            .rev()
-            .find_map(|p| {
-                crate::pack::source::detect_vanilla_version_from_path(p)
-                    .map(|v| v.resource_pack_format)
-            })
-            .unwrap_or(DEFAULT_CLIENT_RESOURCE_FORMAT);
-
-        let mut hasher = Xxh64::new(0);
-        hasher.update(FINGERPRINT_DOMAIN.as_bytes());
-        hasher.update(&(canonical_paths.len() as u64).to_le_bytes());
-        for canonical in &canonical_paths {
-            let label = canonical.display().to_string();
-            hash_pack_content(
-                &mut hasher,
-                &label,
-                content_entries_from_path(canonical, target_format),
-            );
-        }
-        format!("mtk_fp_{:016x}", hasher.digest())
-    }
 }
 
 /// Maps an asset path to the resource id `pack.mcmeta` filters are written against.
@@ -457,61 +404,8 @@ fn asset_path_location(asset_path: &str) -> Option<ResourceLocation> {
 }
 
 /// Whether `filter` hides `asset_path` (paths outside `assets/` are never filtered).
-fn is_filtered_asset_path(
-    filter: &crate::identifier_pattern::ResourceFilterSection,
-    asset_path: &str,
-) -> bool {
+pub(crate) fn is_filtered_asset_path(filter: &ResourceFilterSection, asset_path: &str) -> bool {
     asset_path_location(asset_path).is_some_and(|location| filter.is_filtered(&location))
-}
-
-/// Domain separator: bump when the fingerprint's meaning changes, so old caches stop matching.
-const FINGERPRINT_DOMAIN: &str = "mtk_pack_fp_v2";
-
-/// Describes a pack path without reading any file bytes.
-///
-/// Must mirror [`ResourcePack::content_entries`] for the pack type the path would produce:
-/// a directory is walked, a file contributes its own size and mtime.
-fn content_entries_from_path(
-    path: &Path,
-    target_format: PackFormat,
-) -> Vec<crate::pack::source::PackContentEntry> {
-    use crate::pack::source::PackContentEntry;
-
-    let Ok(meta) = std::fs::metadata(path) else {
-        return Vec::new();
-    };
-    if meta.is_file() {
-        return vec![PackContentEntry {
-            path: String::new(),
-            size: meta.len(),
-            modified_secs: crate::pack::source::modified_secs(&meta),
-        }];
-    }
-    if !meta.is_dir() {
-        return Vec::new();
-    }
-    crate::pack::source::directory_content_entries(path, target_format)
-}
-
-/// Feeds one pack's identity and content into the fingerprint.
-///
-/// Shared by the loaded-stack and path-only variants so they cannot drift: the two must produce
-/// the same digest for the same packs, or a host decides READY and then loads a different package.
-fn hash_pack_content(
-    hasher: &mut Xxh64,
-    label: &str,
-    mut entries: Vec<crate::pack::source::PackContentEntry>,
-) {
-    hasher.update(&(label.len() as u64).to_le_bytes());
-    hasher.update(label.as_bytes());
-    entries.sort_by(|a, b| a.path.cmp(&b.path));
-    hasher.update(&(entries.len() as u64).to_le_bytes());
-    for entry in entries {
-        hasher.update(&(entry.path.len() as u64).to_le_bytes());
-        hasher.update(entry.path.as_bytes());
-        hasher.update(&entry.size.to_le_bytes());
-        hasher.update(&entry.modified_secs.to_le_bytes());
-    }
 }
 
 #[cfg(test)]

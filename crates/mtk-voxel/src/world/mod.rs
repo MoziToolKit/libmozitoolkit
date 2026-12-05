@@ -25,6 +25,8 @@ mod block_entity_textures;
 mod debug;
 mod rebuild;
 mod region;
+#[cfg(test)]
+mod region_tests;
 mod stream;
 mod sync;
 

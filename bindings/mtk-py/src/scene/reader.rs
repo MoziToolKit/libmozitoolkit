@@ -236,10 +236,8 @@ pub fn load_and_mesh_scene_package<'py>(
     let cloud = bundle.sparse_voxels.to_point_cloud(Some(&cfg));
     let storage = cloud.reconstruct_storage();
 
-    let eff_models: Option<std::sync::Arc<mtk_model::BakedModelDatabase>> = bundle
-        .models
-        .map(std::sync::Arc::new)
-        .or_else(|| {
+    let eff_models: Option<std::sync::Arc<mtk_model::BakedModelDatabase>> =
+        bundle.models.map(std::sync::Arc::new).or_else(|| {
             if allow_host_fallback {
                 fallback_model_db.map(|db| db.inner.clone())
             } else {
@@ -283,16 +281,13 @@ pub fn load_and_mesh_scene_package<'py>(
     });
 
     let eff_ctm: Option<std::sync::Arc<mtk_resource::CtmSolver>> = if enable_ctm {
-        bundle
-            .ctm_solver
-            .map(std::sync::Arc::new)
-            .or_else(|| {
-                if allow_host_fallback {
-                    fallback_ctm_solver.map(|s| s.inner.clone())
-                } else {
-                    None
-                }
-            })
+        bundle.ctm_solver.map(std::sync::Arc::new).or_else(|| {
+            if allow_host_fallback {
+                fallback_ctm_solver.map(|s| s.inner.clone())
+            } else {
+                None
+            }
+        })
     } else {
         None
     };

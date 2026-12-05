@@ -19,9 +19,7 @@ use std::collections::HashMap;
 
 use crate::builtin::generators::cube::{CubeSpec, CUBE_FACES};
 use crate::parser::blockstate::BlockState;
-use crate::parser::model_json::{
-    BlockModelJson, BuiltinTransform, ElementJson, FaceJson, TextureValue,
-};
+use crate::parser::json::{BlockModelJson, BuiltinTransform, ElementJson, FaceJson, TextureValue};
 
 /// Texture sheet the chest models are unwrapped against (vanilla `Sheets.CHEST_SHEET`).
 const CHEST_TEXTURE_SIZE: f32 = 64.0;

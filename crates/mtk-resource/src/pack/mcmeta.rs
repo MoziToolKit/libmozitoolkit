@@ -2,7 +2,7 @@
 //! and compatibility checks modeled after Minecraft's `PackFormat`, `PackCompatibility`, and
 //! `OverlayMetadataSection`.
 
-use crate::identifier_pattern::ResourceFilterSection;
+use crate::identifier::ResourceFilterSection;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 

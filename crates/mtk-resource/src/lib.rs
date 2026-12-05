@@ -9,13 +9,11 @@ pub mod banner;
 mod ctm;
 mod error;
 mod identifier;
-mod identifier_pattern;
-pub mod launcher;
+mod launcher;
 mod meta;
 mod pack;
 mod probe;
 pub mod skin;
-mod texture_key;
 
 pub use atlas::{AtlasCategory, AtlasDefinition, AtlasSource, UnstitchRegion};
 pub use ctm::{
@@ -24,8 +22,14 @@ pub use ctm::{
     CtmSymmetry, CtmTileRef, NeighborSolidLookup, NeighborTileLookup,
 };
 pub use error::ResourceError;
-pub use identifier::ResourceLocation;
-pub use identifier_pattern::{FilterPattern, IdentifierPattern, ResourceFilterSection};
+pub use identifier::{
+    FilterPattern, IdentifierPattern, ResourceFilterSection, ResourceLocation, TextureKeyVariants,
+};
+pub use launcher::{
+    scan_all_instances, scan_custom_directory, DiscoveredInstance, DiscoveredMod,
+    DiscoveredResourcePack, LAUNCHER_CURSEFORGE, LAUNCHER_MODRINTH, LAUNCHER_MULTIMC,
+    LAUNCHER_OFFICIAL, LAUNCHER_PRISM,
+};
 pub use meta::{AnimationFrame, AnimationMetadata};
 #[cfg(feature = "zip")]
 pub use pack::ZipPack;
@@ -34,5 +38,6 @@ pub use pack::{
     PackFormat, PackFormatRange, PalettedPermutationSpec, PbrCompanions, ResourcePack,
     ResourcePackStack, UnstitchRegionSpec, VanillaVersionInfo, DEFAULT_CLIENT_RESOURCE_FORMAT,
 };
-pub use probe::{path_provides_vanilla_client, probe_pack, AssetSummary, PackProbe};
-pub use texture_key::TextureKeyVariants;
+pub use probe::{
+    path_provides_vanilla_client, probe_pack, probe_packs_batch, AssetSummary, PackProbe,
+};

@@ -1,4 +1,4 @@
-use crate::parser::model_json::FaceJson;
+use crate::parser::json::FaceJson;
 use std::collections::HashMap;
 
 /// Helper to create UV-explicit faces for a cuboid element with given texture variable and UVs.

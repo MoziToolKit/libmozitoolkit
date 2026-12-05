@@ -18,9 +18,9 @@
 
 - [`PackageHeader`](src/header.rs)：64 字节头部结构体，包含 Magic `b"MTKP"`、Profile、版本与 16 字节 Fingerprint。
 - [`PackageProfile`](src/header.rs)：包用途配置枚举（`AssetCache`, `SceneInterchange`）。
-- [`MtkPackageWriter`](src/writer.rs) / [`MtkPackageFileWriter`](src/writer.rs)：流式与文件原子包写入器，自动处理 64 字节边界对齐、分块压缩与 CRC32 计算。
+- [`MtkPackageWriter`](src/writer/mod.rs) / [`MtkPackageFileWriter`](src/writer/file.rs)：流式与文件原子包写入器，自动处理 64 字节边界对齐、分块压缩与 CRC32 计算。
 - [`MtkPackageReader`](src/reader.rs)：内存映射与缓冲包解析器，支持 `read_header_only` 微秒级头部校验、按块分类枚举 (`iter_chunk_identifiers`) 与按需解压提取。
-- [`ChunkWriteOptions`](src/writer.rs)：分块写入压缩配置（`raw()`, `zstd_fast()`）。
+- [`ChunkWriteOptions`](src/writer/mod.rs)：分块写入压缩配置（`raw()`, `zstd_fast()`）。
 
 ---
 

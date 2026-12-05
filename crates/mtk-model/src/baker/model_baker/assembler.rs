@@ -12,7 +12,7 @@ use crate::baker::baked_model::{BakedElement, BakedFace, BakedModel};
 use crate::baker::math::{bake_face_exact, rotate_direction, rotate_point};
 use crate::error::ModelError;
 use crate::parser::blockstate::{BlockState, VariantMatch};
-use crate::parser::model_json::BlockModelJson;
+use crate::parser::json::BlockModelJson;
 use crate::parser::obj::BakedObjFace;
 
 impl ModelBaker {
@@ -30,7 +30,7 @@ impl ModelBaker {
         let mut baked_elements = Vec::new();
         let mut baked_obj_faces: Vec<BakedObjFace> = Vec::new();
         let mut six_faces: [Option<BakedFace>; 6] = [None, None, None, None, None, None];
-        let mut primary_transforms = crate::parser::model_json::ItemTransforms::default();
+        let mut primary_transforms = crate::parser::json::ItemTransforms::default();
         let mut primary_gui_light = None;
 
         let allow_blockstate_builtin = variant_matches.len() == 1;
@@ -47,7 +47,7 @@ impl ModelBaker {
             if primary_gui_light.is_none() {
                 primary_gui_light = resolved.gui_light;
             }
-            if primary_transforms == crate::parser::model_json::ItemTransforms::default() {
+            if primary_transforms == crate::parser::json::ItemTransforms::default() {
                 primary_transforms = resolved.transforms.clone();
             }
 
@@ -309,7 +309,7 @@ impl ModelBaker {
     pub fn bake_resolved_model(
         &self,
         model_id: &str,
-        resolved: &crate::parser::model_json::ResolvedBlockModel,
+        resolved: &crate::parser::json::ResolvedBlockModel,
     ) -> BakedModel {
         let mut baked_elements = Vec::new();
         for elem in &resolved.elements {

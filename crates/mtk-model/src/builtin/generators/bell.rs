@@ -1,5 +1,5 @@
 use super::helpers::make_simple_faces;
-use crate::parser::model_json::{BlockModelJson, ElementJson, FaceJson, TextureValue};
+use crate::parser::json::{BlockModelJson, ElementJson, FaceJson, TextureValue};
 use std::collections::HashMap;
 
 /// Bell frame **and** body.
@@ -108,7 +108,7 @@ fn add_bell_body(model: &mut BlockModelJson) {
     if !textures.contains_key("bell_body") {
         textures.insert(
             "bell_body".to_string(),
-            crate::parser::model_json::TextureValue::Path("entity/bell/bell_body".to_string()),
+            crate::parser::json::TextureValue::Path("entity/bell/bell_body".to_string()),
         );
     }
 

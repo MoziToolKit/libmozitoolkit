@@ -5,7 +5,7 @@ use super::rotation::{
     calculate_facing, rotate_element_point, rotate_point, rotate_point_3d_with_pivot,
 };
 use super::uvlock::{apply_uvlock_to_uvs, recalculate_winding};
-use crate::parser::model_json::{BuiltinTransform, RotationJson};
+use crate::parser::json::{BuiltinTransform, RotationJson};
 
 /// Canonical vertex extents for standard cube faces according to Minecraft FaceInfo.
 pub(crate) fn get_face_canonical_vertex(

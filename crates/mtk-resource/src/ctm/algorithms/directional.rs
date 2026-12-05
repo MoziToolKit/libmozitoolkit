@@ -1,4 +1,4 @@
-use crate::ctm::types::extract_state_axis;
+use crate::ctm::model::extract_state_axis;
 use glam::IVec3;
 use mtk_core::Direction;
 

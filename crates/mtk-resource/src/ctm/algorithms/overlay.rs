@@ -1,5 +1,5 @@
+use crate::ctm::model::{extract_block_name, ConnectLogic, CtmRule};
 use crate::ctm::solver::{NeighborSolidLookup, NeighborTileLookup};
-use crate::ctm::types::{extract_block_name, ConnectLogic, CtmRule};
 use crate::identifier::{ResourceLocation, DEFAULT_NAMESPACE};
 use glam::IVec3;
 use mtk_core::Direction;

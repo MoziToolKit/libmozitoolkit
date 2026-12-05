@@ -1,6 +1,9 @@
 use std::collections::HashMap;
 use std::fs::File;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+#[cfg(not(target_arch = "wasm32"))]
+use rayon::prelude::*;
 
 mod classify_dir;
 mod classify_file;
@@ -184,6 +187,24 @@ pub(crate) fn finalize(mut probe: PackProbe, sig: Signals) -> PackProbe {
     probe
 }
 
+pub(crate) fn extract_fabric_mod_details(
+    details: &mut HashMap<String, serde_json::Value>,
+    manifest: &serde_json::Value,
+) {
+    for (src_key, dst_key) in [
+        ("id", "mod_id"),
+        ("name", "mod_name"),
+        ("version", "mod_version"),
+    ] {
+        if let Some(val) = manifest.get(src_key).and_then(|x| x.as_str()) {
+            details.insert(
+                dst_key.to_string(),
+                serde_json::Value::String(val.to_string()),
+            );
+        }
+    }
+}
+
 pub(crate) fn extract_pack_mcmeta_details(
     details: &mut HashMap<String, serde_json::Value>,
     meta: &serde_json::Value,
@@ -269,6 +290,18 @@ pub fn probe_pack(path: &Path) -> PackProbe {
     } else {
         probe.error = Some("invalid path".to_string());
         probe
+    }
+}
+
+/// Probes a batch of pack/JAR paths in parallel using Rayon.
+pub fn probe_packs_batch(paths: &[PathBuf]) -> Vec<PackProbe> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        paths.par_iter().map(|p| probe_pack(p)).collect()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        paths.iter().map(|p| probe_pack(p)).collect()
     }
 }
 

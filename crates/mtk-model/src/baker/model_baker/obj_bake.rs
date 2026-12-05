@@ -7,8 +7,8 @@ use mtk_core::Direction;
 
 use super::ModelBaker;
 use crate::baker::math::rotate_point;
-use crate::parser::loader_ext::ResolvedObjSpec;
-use crate::parser::model_json::BlockModelJson;
+use crate::parser::json::BlockModelJson;
+use crate::parser::mod_loaders::ResolvedObjSpec;
 use crate::parser::obj::{BakedObjFace, ObjAssetStore};
 
 #[inline]

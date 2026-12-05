@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use mtk_core::Direction;
 
-use crate::parser::model_json::ResolvedFace;
+use crate::parser::json::ResolvedFace;
 
 /// Check if a face should be skipped due to planar zero-thickness deduplication.
 #[inline]

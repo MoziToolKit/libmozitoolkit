@@ -4,7 +4,7 @@ use crate::baker::baked_model::BakedModel;
 use crate::baker::model_baker::ModelBaker;
 use crate::error::ModelError;
 use crate::parser::blockstate::{BlockState, BlockStateDefinition};
-use crate::parser::model_json::BlockModelJson;
+use crate::parser::json::BlockModelJson;
 
 /// Default thread budget for parallel baking.
 ///

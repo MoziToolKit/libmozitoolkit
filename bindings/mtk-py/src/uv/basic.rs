@@ -49,6 +49,7 @@ pub fn scale_mesh_uvs_inplace<'py>(
     let totals_ref = totals_slice.as_ref();
     let uvs_mut = unsafe { std::slice::from_raw_parts_mut(ptr, len) };
 
-    let scaled = py.detach(|| uv::scale_mesh_uvs_inplace(uvs_mut, starts_ref, totals_ref, scale_factor));
+    let scaled =
+        py.detach(|| uv::scale_mesh_uvs_inplace(uvs_mut, starts_ref, totals_ref, scale_factor));
     Ok(scaled)
 }

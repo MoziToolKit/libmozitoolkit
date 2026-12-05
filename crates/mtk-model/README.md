@@ -15,7 +15,7 @@
 - [2. 核心数据结构与枚举 (Core Structures & Enums)](#2-核心数据结构与枚举-core-structures--enums)
   - [2.1 BlockState 状态表示 (`parser/blockstate/state.rs`)](#21-blockstate-状态表示-parserblockstatestaters)
   - [2.2 状态机定义与变体匹配 (`parser/blockstate/definition.rs`)](#22-状态机定义与变体匹配-parserblockstatedefinitionrs)
-  - [2.3 原版 Model JSON 结构 (`parser/model_json.rs`)](#23-原版-model-json-结构-parsermodel_jsonrs)
+  - [2.3 原版 Model JSON 结构 (`parser/json/`)](#23-原版-model-json-结构-parserjson)
   - [2.4 烘焙几何结构体 (`baker/baked_model/`)](#24-烘焙几何结构体-bakerbaked_model)
   - [2.5 烘焙模型数据库 (`baker/baked_model/database.rs`)](#25-烘焙模型数据库-bakerbaked_modeldatabasers)
   - [2.6 预烘焙模型变体组 (`baker/baked_model/variant_group.rs`)](#26-预烘焙模型变体组-bakerbaked_modelvariant_grouprs)
@@ -91,7 +91,7 @@ pub struct BlockStateDefinition {
 
 ---
 
-### 2.3 原版 Model JSON 结构 (`parser/model_json.rs`)
+### 2.3 原版 Model JSON 结构 (`parser/json/`)
 ```rust
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct BlockModelJson {

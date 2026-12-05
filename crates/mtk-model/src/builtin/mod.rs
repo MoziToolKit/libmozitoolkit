@@ -15,7 +15,7 @@ pub(crate) mod json;
 
 use crate::baker::BakedModel;
 use crate::parser::blockstate::{BlockState, BlockStateDefinition};
-use crate::parser::model_json::BlockModelJson;
+use crate::parser::json::BlockModelJson;
 
 /// Builtin geometry registry.
 pub struct BuiltinModelRegistry;

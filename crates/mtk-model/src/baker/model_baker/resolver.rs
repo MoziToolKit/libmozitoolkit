@@ -2,7 +2,7 @@ use super::ModelBaker;
 use crate::builtin::BuiltinModelRegistry;
 use crate::error::ModelError;
 use crate::parser::blockstate::BlockState;
-use crate::parser::model_json::{BlockModelJson, ResolvedBlockModel};
+use crate::parser::json::{BlockModelJson, ResolvedBlockModel};
 
 impl ModelBaker {
     pub(crate) fn resolve_variant_model_with_entity<F>(

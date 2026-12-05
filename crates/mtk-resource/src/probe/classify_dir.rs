@@ -3,9 +3,9 @@ use std::io::Read;
 use std::path::Path;
 
 use super::{
-    extract_pack_mcmeta_details, finalize, summarize_assets_from_paths, PackProbe, Signals,
-    KIND_DATA_PACK, KIND_MOD, KIND_MODPACK, KIND_RESOURCE_PACK, KIND_VANILLA_CLIENT,
-    KIND_VANILLA_SERVER, META_LIMIT,
+    extract_fabric_mod_details, extract_pack_mcmeta_details, finalize, summarize_assets_from_paths,
+    PackProbe, Signals, KIND_DATA_PACK, KIND_MOD, KIND_MODPACK, KIND_RESOURCE_PACK,
+    KIND_VANILLA_CLIENT, KIND_VANILLA_SERVER, META_LIMIT,
 };
 
 pub(crate) fn collect_dir_asset_paths(
@@ -112,24 +112,7 @@ pub(crate) fn classify_dir(path: &Path, mut probe: PackProbe) -> PackProbe {
     if is_file(&["fabric.mod.json"]) {
         sig.add(KIND_MOD, 40, "fabric.mod.json");
         if let Some(m) = read_json(&["fabric.mod.json"]) {
-            if let Some(id) = m.get("id").and_then(|x| x.as_str()) {
-                probe.details.insert(
-                    "mod_id".to_string(),
-                    serde_json::Value::String(id.to_string()),
-                );
-            }
-            if let Some(name) = m.get("name").and_then(|x| x.as_str()) {
-                probe.details.insert(
-                    "mod_name".to_string(),
-                    serde_json::Value::String(name.to_string()),
-                );
-            }
-            if let Some(ver) = m.get("version").and_then(|x| x.as_str()) {
-                probe.details.insert(
-                    "mod_version".to_string(),
-                    serde_json::Value::String(ver.to_string()),
-                );
-            }
+            extract_fabric_mod_details(&mut probe.details, &m);
         }
     }
 

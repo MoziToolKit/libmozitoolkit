@@ -3,7 +3,7 @@ use mtk_core::Direction;
 use serde::{Deserialize, Serialize};
 
 pub use super::element::{BakedElement, BakedFace};
-use crate::parser::model_json::{GuiLight, ItemTransforms};
+use crate::parser::json::{GuiLight, ItemTransforms};
 use crate::parser::obj::BakedObjFace;
 
 /// Options for configuring mesh generation and face de-overlapping from baked models.

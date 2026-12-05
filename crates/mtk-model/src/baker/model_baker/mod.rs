@@ -17,7 +17,7 @@ use crate::error::ModelError;
 use crate::parser::blockstate::{
     BlockState, BlockStateDefinition, BlockStateResolver, VariantMatch,
 };
-use crate::parser::model_json::{BlockModelJson, ResolvedBlockModel};
+use crate::parser::json::{BlockModelJson, ResolvedBlockModel};
 use crate::parser::obj::ObjAssetStore;
 
 /// Universal, headless Minecraft Model Baker.
