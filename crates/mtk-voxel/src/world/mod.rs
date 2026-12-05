@@ -174,10 +174,19 @@ impl VoxelWorld {
         }
     }
 
-    /// Returns `true` if all geometry- and shading-affecting meshing options match `other`,
-    /// meaning incremental dirty-region rebuilds can safely reuse cached sections.
-    pub fn matches_meshing_config(&self, other: &MesherConfig) -> bool {
-        self.config.meshing_options_equal(other)
+    /// Returns `true` if all geometry- and shading-affecting meshing options match `other` (and
+    /// optionally CTM enabled state), meaning incremental dirty-region rebuilds can safely reuse
+    /// cached sections.
+    pub fn matches_meshing_config(&self, other: &MesherConfig, enable_ctm: Option<bool>) -> bool {
+        if !self.config.meshing_options_equal(other) {
+            return false;
+        }
+        if let Some(expected_ctm) = enable_ctm {
+            if self.config.ctm_solver.is_some() != expected_ctm {
+                return false;
+            }
+        }
+        true
     }
 
     /// Sets the active 3D selection bounding box.

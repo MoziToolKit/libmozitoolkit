@@ -508,14 +508,16 @@ mod tests {
     fn matches_meshing_config_detects_flag_changes() {
         let cfg = crate::types::MesherConfig::default();
         let world = VoxelWorld::new(Some(cfg.clone()), None, None);
-        assert!(world.matches_meshing_config(&cfg));
+        assert!(world.matches_meshing_config(&cfg, None));
+        assert!(world.matches_meshing_config(&cfg, Some(false)));
+        assert!(!world.matches_meshing_config(&cfg, Some(true)));
 
         let mut modified = cfg.clone();
         modified.enable_greedy_meshing = !cfg.enable_greedy_meshing;
-        assert!(!world.matches_meshing_config(&modified));
+        assert!(!world.matches_meshing_config(&modified, None));
 
         let mut ao_changed = cfg;
         ao_changed.enable_ao = !ao_changed.enable_ao;
-        assert!(!world.matches_meshing_config(&ao_changed));
+        assert!(!world.matches_meshing_config(&ao_changed, None));
     }
 }

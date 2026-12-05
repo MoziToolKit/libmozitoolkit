@@ -431,10 +431,12 @@ impl PyVoxelWorld {
         Ok(dict)
     }
 
-    /// Returns `True` if all geometry- and shading-affecting meshing options match `config`,
-    /// meaning incremental dirty-region rebuilds can safely reuse cached sections.
-    pub fn matches_config(&self, config: &PyMesherConfig) -> bool {
-        self.inner.matches_meshing_config(&config.inner)
+    /// Returns `True` if all geometry- and shading-affecting meshing options match `config` (and
+    /// optionally `enable_ctm`), meaning incremental dirty-region rebuilds can safely reuse cached
+    /// sections.
+    #[pyo3(signature = (config, enable_ctm=None))]
+    pub fn matches_config(&self, config: &PyMesherConfig, enable_ctm: Option<bool>) -> bool {
+        self.inner.matches_meshing_config(&config.inner, enable_ctm)
     }
 
     /// Incrementally rebuilds only the modified/dirty sections and returns a dict mapping (sx, sy, sz) to PyMeshData.

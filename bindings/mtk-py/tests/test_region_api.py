@@ -81,6 +81,8 @@ def test_extract_and_replace_region_point_cloud_with_cross_boundary_edit():
 def test_voxel_world_matches_config_detects_flag_changes():
     world = _make_two_region_world(origin_centered=False)
     assert world.matches_config(libmtk_py.MesherConfig(origin_centered=False)) is True
+    assert world.matches_config(libmtk_py.MesherConfig(origin_centered=False), enable_ctm=False) is True
+    assert world.matches_config(libmtk_py.MesherConfig(origin_centered=False), enable_ctm=True) is False
     assert world.matches_config(libmtk_py.MesherConfig(origin_centered=False, enable_ao=False)) is False
     assert world.matches_config(libmtk_py.MesherConfig(origin_centered=False, enable_greedy_meshing=True)) is False
 
