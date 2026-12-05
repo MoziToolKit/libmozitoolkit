@@ -27,10 +27,11 @@ pub use package::{
     ASSET_CACHE_FORMAT_VERSION as CACHE_FORMAT_VERSION, SCENE_PACKAGE_FORMAT_VERSION,
 };
 pub use prebake::{
-    cache_dir_stats, clear_cache_dir, evaluate_stack_readiness, fingerprint_str_to_bytes16,
-    newest_cache_package, prebake_all_models, precompile_all_assets,
-    precompile_all_assets_with_progress, resolve_active_cache_package, AssetCacheReader,
-    CacheDirStats, PrecompileConfig, PrecompileResult, StackReadiness, ASSET_CACHE_FORMAT_VERSION,
+    acquire_cache_lock, cache_dir_stats, cache_lock_status, clear_cache_dir,
+    evaluate_stack_readiness, fingerprint_str_to_bytes16, newest_cache_package, prebake_all_models,
+    precompile_all_assets, precompile_all_assets_with_progress, resolve_active_cache_package,
+    AssetCacheReader, CacheDirStats, CacheLockGuard, CacheLockMode, CacheLockStatus,
+    PrecompileConfig, PrecompileResult, StackReadiness, ASSET_CACHE_FORMAT_VERSION,
 };
 pub use render::{build_render_scene, RenderBatch, RenderScene};
 #[cfg(feature = "save")]
@@ -89,6 +90,9 @@ pub enum MtkError {
 
     #[error("Thread pool error: {0}")]
     ThreadPool(String),
+
+    #[error("Asset cache at '{path}' is locked ({reason})")]
+    CacheLocked { path: String, reason: String },
 
     #[error("{0}")]
     Validation(String),

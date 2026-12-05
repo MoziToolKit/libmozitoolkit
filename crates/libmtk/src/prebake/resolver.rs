@@ -7,7 +7,9 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use super::lock::{acquire_cache_lock, CACHE_LOCK_FILE_NAME};
 use super::reader::AssetCacheReader;
+use crate::MtkError;
 
 fn mtime(path: &Path) -> SystemTime {
     path.metadata()
@@ -180,6 +182,12 @@ pub fn cache_dir_stats(cache_dir: impl AsRef<Path>) -> CacheDirStats {
         if let Ok(rd) = std::fs::read_dir(&dir) {
             for entry in rd.flatten() {
                 let path = entry.path();
+                if path
+                    .file_name()
+                    .is_some_and(|name| name == CACHE_LOCK_FILE_NAME)
+                {
+                    continue;
+                }
                 if path.is_dir() {
                     stack.push(path);
                 } else if let Ok(meta) = entry.metadata() {
@@ -200,24 +208,32 @@ pub fn cache_dir_stats(cache_dir: impl AsRef<Path>) -> CacheDirStats {
 }
 
 /// Clears all files and subdirectories directly inside `cache_dir`, returning removed entry count.
-pub fn clear_cache_dir(cache_dir: impl AsRef<Path>) -> usize {
+///
+/// Acquires an exclusive cache lock on `cache_dir` before removing entries so active Live Sync
+/// sessions, meshing jobs, or concurrent precompilations cannot have their cache wiped out.
+pub fn clear_cache_dir(cache_dir: impl AsRef<Path>) -> Result<usize, MtkError> {
     let root = cache_dir.as_ref();
     if !root.is_dir() {
-        return 0;
+        return Ok(0);
     }
+    let _guard = acquire_cache_lock(root, true, "Clearing asset cache")?;
+
     let mut count = 0usize;
-    if let Ok(rd) = std::fs::read_dir(root) {
-        for entry in rd.flatten() {
-            let p = entry.path();
-            let ok = if p.is_dir() {
-                std::fs::remove_dir_all(&p).is_ok()
-            } else {
-                std::fs::remove_file(&p).is_ok()
-            };
-            if ok {
-                count += 1;
-            }
+    for entry in std::fs::read_dir(root)?.flatten() {
+        let p = entry.path();
+        if p.file_name()
+            .is_some_and(|name| name == CACHE_LOCK_FILE_NAME)
+        {
+            continue;
+        }
+        let ok = if p.is_dir() {
+            std::fs::remove_dir_all(&p).is_ok()
+        } else {
+            std::fs::remove_file(&p).is_ok()
+        };
+        if ok {
+            count += 1;
         }
     }
-    count
+    Ok(count)
 }

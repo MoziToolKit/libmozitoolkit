@@ -13,6 +13,7 @@ use mtk_material::BiomeResolver;
 use mtk_package::{ChunkWriteOptions, MtkPackageFileWriter, PackageProfile};
 use mtk_resource::ResourcePackStack;
 
+use crate::prebake::lock::acquire_cache_lock;
 use crate::prebake::models::prebake_all_models_with_preloaded;
 use crate::prebake::preload::{collect_painting_variants, preload_model_and_obj_assets};
 use crate::prebake::reader::fingerprint_str_to_bytes16;
@@ -93,16 +94,23 @@ fn precompile_all_assets_inner(
 
     let fingerprint = stack.compute_stack_fingerprint();
 
-    // Determine target .mtkcache file path
-    let package_path = if base_path.extension().is_some_and(|ext| ext == "mtkcache") {
-        if let Some(parent) = base_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        base_path.to_path_buf()
+    // Determine target .mtkcache file path and parent cache directory to lock
+    let (package_path, lock_dir) = if base_path.extension().is_some_and(|ext| ext == "mtkcache") {
+        let parent = base_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        fs::create_dir_all(parent)?;
+        (base_path.to_path_buf(), parent.to_path_buf())
     } else {
         fs::create_dir_all(base_path)?;
-        base_path.join(format!("{}.mtkcache", fingerprint))
+        (
+            base_path.join(format!("{}.mtkcache", fingerprint)),
+            base_path.to_path_buf(),
+        )
     };
+
+    let _cache_lock = acquire_cache_lock(&lock_dir, true, "Precompiling asset cache")?;
 
     let fp_bytes = fingerprint_str_to_bytes16(&fingerprint);
     let mut writer =

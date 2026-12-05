@@ -123,7 +123,11 @@ Python 模块名：`libmtk_py`
 - **`path_provides_vanilla_client(path: str) -> bool`**：严格门禁检测路径/ZIP 是否提供原版客户端完整权威资产（核心方块模型、状态与纹理）。
 - **`evaluate_stack_readiness(pack_paths: List[str], cache_dir: str) -> dict`**：单入口资源包就绪度与缓存状态判定门禁（返回 `{"status", "has_vanilla", "pack_count", "fingerprint", "package_path"}`，`status` 为 `"NO_PACKS"` | `"NO_VANILLA"` | `"READY"` | `"STALE"` | `"MISSING"`）。
 - **`BakedAtlas`**：烘焙图集容器；测试/开发用的 `AtlasBuilder` 位于 `libmtk_py.unstable.testing`。
-- **`precompile_all_assets(...)`**：端到端一键无头预烘焙管线；返回的 `PrecompileResult.warnings` 包含超出单张图集上限而回退静态第 0 帧的动画材质告警列表。
+- **`precompile_all_assets(...)`**：端到端一键无头预烘焙管线；返回的 `PrecompileResult.warnings` 包含超出单张图集上限而回退静态第 0 帧的动画材质告警列表。若缓存目录当前存在活跃锁（`LiveSync`、网格构建或并发预编译）将直接报错拒绝。
+- **缓存读写锁与清理**：
+  - `acquire_cache_lock(cache_dir, exclusive=False, reason="") -> CacheLockGuard`：获取缓存目录 RAII 共享读锁（实时同步/网格构建）或排他写锁（支持 `with` 上下文管理与 `.release()`），底层联合进程内租约表与 `.mtkcache.lock` OS 内核文件锁。
+  - `cache_lock_status(cache_dir) -> dict`：非阻塞查询锁定状态 `{"is_locked", "mode", "reason", "reader_count"}`。
+  - `clear_cache_dir(cache_dir) -> int` / `cache_dir_stats(cache_dir) -> dict`：清理或统计缓存目录（自动跳过 `.mtkcache.lock` 锚点，存在活跃锁时 `clear_cache_dir` 抛出 `RuntimeError`）。
 - **像素分析**：`batch_analyze_transparent_faces_f32`；单点采样 `sample_uv_alpha_f32` 位于 `unstable.testing`。
 
 ### 2.8 生物群系与色彩数学 (`material`)

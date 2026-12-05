@@ -50,7 +50,7 @@ impl MtkPackageFileWriter {
         // Only our own stale temp from a crashed run can collide (same pid+seq).
         let _ = fs::remove_file(&temp_path);
 
-        let file = File::create(&temp_path)?;
+        let file = create_protected_temp_file(&temp_path)?;
         let sync_file = file.try_clone().ok();
         let buffered = BufWriter::with_capacity(256 * 1024, file);
         let inner = match MtkPackageWriter::new(buffered, profile, fingerprint) {
@@ -150,6 +150,21 @@ impl Drop for MtkPackageFileWriter {
             let _ = fs::remove_file(&self.temp_path);
         }
     }
+}
+
+fn create_protected_temp_file(temp_path: &Path) -> std::io::Result<File> {
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_SHARE_READ (1): allow read inspection if needed, but block external
+        // processes (Explorer, scripts) from deleting or overwriting the temp file
+        // while baking is in progress.
+        const FILE_SHARE_READ: u32 = 1;
+        opts.share_mode(FILE_SHARE_READ);
+    }
+    opts.open(temp_path)
 }
 
 fn temporary_sibling(final_path: &Path) -> PathBuf {

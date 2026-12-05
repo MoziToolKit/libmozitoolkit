@@ -273,9 +273,121 @@ pub fn cache_dir_stats<'py>(py: Python<'py>, cache_dir: &str) -> PyResult<Bound<
     Ok(d)
 }
 
+/// RAII lock guard holding an active reader/writer lease on an asset cache directory.
+#[pyclass(name = "CacheLockGuard")]
+pub struct PyCacheLockGuard {
+    inner: std::sync::Mutex<Option<libmtk::CacheLockGuard>>,
+    cache_dir: String,
+    mode: &'static str,
+    reason: String,
+}
+
+#[pymethods]
+impl PyCacheLockGuard {
+    /// Whether this guard is still holding the cache lock.
+    #[getter]
+    pub fn is_locked(&self) -> bool {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+    }
+
+    /// Canonical path of the locked cache directory.
+    #[getter]
+    pub fn cache_dir(&self) -> &str {
+        &self.cache_dir
+    }
+
+    /// Lock mode: `"READING"` or `"WRITING"`.
+    #[getter]
+    pub fn mode(&self) -> &str {
+        self.mode
+    }
+
+    /// Human-readable reason associated with this lock.
+    #[getter]
+    pub fn reason(&self) -> &str {
+        &self.reason
+    }
+
+    /// Explicitly releases the lock before garbage collection.
+    pub fn release(&self) {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner()).take();
+        drop(guard);
+    }
+
+    fn __enter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
+    fn __exit__(
+        &self,
+        _exc_type: Option<Bound<'_, PyAny>>,
+        _exc_val: Option<Bound<'_, PyAny>>,
+        _exc_tb: Option<Bound<'_, PyAny>>,
+    ) -> bool {
+        self.release();
+        false
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "<CacheLockGuard mode={} locked={} cache_dir='{}' reason='{}'>",
+            self.mode,
+            self.is_locked(),
+            self.cache_dir,
+            self.reason
+        )
+    }
+}
+
+/// Acquires a shared reader (`exclusive=False`) or exclusive writer (`exclusive=True`) lock on `cache_dir`.
+#[pyfunction]
+#[pyo3(signature = (cache_dir, exclusive=false, reason=""))]
+pub fn acquire_cache_lock(
+    py: Python<'_>,
+    cache_dir: &str,
+    exclusive: bool,
+    reason: &str,
+) -> PyResult<PyCacheLockGuard> {
+    let dir_buf = std::path::PathBuf::from(cache_dir);
+    let reason_owned = reason.to_string();
+    let guard = py
+        .detach(|| libmtk::acquire_cache_lock(&dir_buf, exclusive, reason_owned))
+        .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
+
+    let canonical = guard.cache_dir().to_string_lossy().into_owned();
+    let mode = match guard.mode() {
+        libmtk::CacheLockMode::Shared => "READING",
+        libmtk::CacheLockMode::Exclusive => "WRITING",
+    };
+    let stored_reason = guard.reason().to_string();
+    Ok(PyCacheLockGuard {
+        inner: std::sync::Mutex::new(Some(guard)),
+        cache_dir: canonical,
+        mode,
+        reason: stored_reason,
+    })
+}
+
+/// Returns current lock state of `cache_dir` as `{"is_locked", "mode", "reason", "reader_count"}`.
+#[pyfunction]
+pub fn cache_lock_status<'py>(py: Python<'py>, cache_dir: &str) -> PyResult<Bound<'py, PyDict>> {
+    let dir_buf = std::path::PathBuf::from(cache_dir);
+    let status = py.detach(|| libmtk::cache_lock_status(&dir_buf));
+    let d = PyDict::new(py);
+    d.set_item("is_locked", status.is_locked)?;
+    d.set_item("mode", status.mode)?;
+    d.set_item("reason", status.reason)?;
+    d.set_item("reader_count", status.reader_count)?;
+    Ok(d)
+}
+
 /// Clears all files and subdirectories inside `cache_dir`, returning count of removed entries.
 #[pyfunction]
 pub fn clear_cache_dir(py: Python<'_>, cache_dir: &str) -> PyResult<usize> {
     let root = std::path::PathBuf::from(cache_dir);
-    Ok(py.detach(|| libmtk::clear_cache_dir(&root)))
+    py.detach(|| libmtk::clear_cache_dir(&root))
+        .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))
 }

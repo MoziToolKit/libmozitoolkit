@@ -107,6 +107,16 @@ pub fn evaluate_stack_readiness(
     cache_dir: impl AsRef<Path>,
 ) -> StackReadiness;
 
+pub fn acquire_cache_lock(
+    cache_dir: impl AsRef<Path>,
+    exclusive: bool,
+    reason: impl Into<String>,
+) -> Result<CacheLockGuard, MtkError>;
+
+pub fn cache_lock_status(cache_dir: impl AsRef<Path>) -> CacheLockStatus;
+
+pub fn clear_cache_dir(cache_dir: impl AsRef<Path>) -> Result<usize, MtkError>;
+
 // 3. 场景交换包导出与解析 (.mtkscene)
 pub fn export_scene_package<S: SceneAtlasSource>(
     path: impl AsRef<Path>,

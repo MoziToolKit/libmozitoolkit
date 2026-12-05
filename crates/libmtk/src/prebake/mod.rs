@@ -5,6 +5,7 @@
 
 mod engine;
 mod items;
+mod lock;
 mod models;
 mod preload;
 mod reader;
@@ -12,6 +13,9 @@ mod resolver;
 
 pub use engine::{
     precompile_all_assets, precompile_all_assets_with_progress, PrecompileConfig, PrecompileResult,
+};
+pub use lock::{
+    acquire_cache_lock, cache_lock_status, CacheLockGuard, CacheLockMode, CacheLockStatus,
 };
 pub use models::prebake_all_models;
 pub use reader::{fingerprint_str_to_bytes16, AssetCacheReader, ASSET_CACHE_FORMAT_VERSION};
