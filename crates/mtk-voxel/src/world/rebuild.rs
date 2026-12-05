@@ -47,13 +47,67 @@ impl VoxelWorld {
         self.rebuild_all_with_progress(None)
     }
 
+    /// Re-meshes all non-empty sections in parallel into `section_mesh_cache` without assembling
+    /// a unified world mesh.
+    ///
+    /// Intended for region-partitioned and streaming hosts that assemble regions individually via
+    /// `assemble_region()`. Clears any stale unified `world_mesh` to avoid holding duplicate RAM.
+    pub fn rebuild_sections_only(
+        &mut self,
+        progress: Option<ProgressCallback>,
+    ) -> Result<usize, VoxelError> {
+        let mut profiler = mtk_core::ExecutionProfiler::start();
+        let total = self.rebuild_sections_cache(progress, &mut profiler)?;
+        self.world_mesh = None;
+        self.used_chunk_ids.clear();
+        self.storage.clear_dirty_sections();
+        self.last_profile = Some(profiler.finish());
+        Ok(total)
+    }
+
     /// Re-meshes all non-empty sections in parallel with progress reporting and updates the section cache.
     pub fn rebuild_all_with_progress(
         &mut self,
         progress: Option<ProgressCallback>,
     ) -> Result<&MeshData, VoxelError> {
         let mut profiler = mtk_core::ExecutionProfiler::start();
+        let total = self.rebuild_sections_cache(progress, &mut profiler)?;
+        if total == 0 {
+            self.world_mesh = Some(MeshData::new());
+            self.used_chunk_ids.clear();
+            self.last_profile = Some(profiler.finish());
+            return self.world_mesh.as_ref().ok_or_else(|| {
+                VoxelError::MalformedSnapshot("World mesh is uninitialized".to_string())
+            });
+        }
 
+        if let Some(cb) = progress {
+            cb(ProgressReport::new(
+                "assembling_world_mesh",
+                total,
+                total,
+                format!("Assembled world mesh from {} chunks", total),
+            ));
+        }
+
+        profiler.measure("assemble", "mesh", |p| {
+            self.assemble_world_mesh(Some(p));
+        });
+        self.storage.clear_dirty_sections();
+
+        self.last_profile = Some(profiler.finish());
+        self.world_mesh.as_ref().ok_or_else(|| {
+            VoxelError::MalformedSnapshot("World mesh assembly produced no mesh".to_string())
+        })
+    }
+
+    /// Shared parallel section-meshing pass that populates `self.section_mesh_cache`.
+    /// Returns the number of non-empty storage sections processed.
+    pub(crate) fn rebuild_sections_cache(
+        &mut self,
+        progress: Option<ProgressCallback>,
+        profiler: &mut mtk_core::ExecutionProfiler,
+    ) -> Result<usize, VoxelError> {
         profiler.measure("prep", "mesh", |_| {
             self.sync_selection_bounds();
             self.ensure_dynamic_entities_resolved();
@@ -62,8 +116,6 @@ impl VoxelWorld {
         let non_empty = self.storage.get_all_non_empty_sections();
         if non_empty.is_empty() {
             self.section_mesh_cache.clear();
-            self.world_mesh = Some(MeshData::new());
-            self.used_chunk_ids.clear();
             if let Some(cb) = progress {
                 cb(ProgressReport::new(
                     "meshing_sections",
@@ -72,10 +124,7 @@ impl VoxelWorld {
                     "No sections to mesh",
                 ));
             }
-            self.last_profile = Some(profiler.finish());
-            return self.world_mesh.as_ref().ok_or_else(|| {
-                VoxelError::MalformedSnapshot("World mesh is uninitialized".to_string())
-            });
+            return Ok(0);
         }
 
         #[cfg(feature = "parallel")]
@@ -124,25 +173,7 @@ impl VoxelWorld {
             }
         });
 
-        if let Some(cb) = progress {
-            let total = non_empty.len();
-            cb(ProgressReport::new(
-                "assembling_world_mesh",
-                total,
-                total,
-                format!("Assembled world mesh from {} chunks", total),
-            ));
-        }
-
-        profiler.measure("assemble", "mesh", |p| {
-            self.assemble_world_mesh(Some(p));
-        });
-        self.storage.clear_dirty_sections();
-
-        self.last_profile = Some(profiler.finish());
-        self.world_mesh.as_ref().ok_or_else(|| {
-            VoxelError::MalformedSnapshot("World mesh assembly produced no mesh".to_string())
-        })
+        Ok(non_empty.len())
     }
 
     /// Incrementally rebuilds only the modified/dirty sections directly in-place into the

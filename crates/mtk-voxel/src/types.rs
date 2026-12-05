@@ -148,6 +148,8 @@ pub enum VoxelError {
     MissingVanillaBasePack(String),
     #[error("Missing assets: {0}")]
     MissingAssets(String),
+    #[error("Invalid region_chunks size: {0} (must be >= 1)")]
+    InvalidRegionSize(i32),
 }
 
 #[cfg(test)]

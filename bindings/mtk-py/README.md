@@ -92,7 +92,8 @@ Python 模块名：`libmtk_py`
   - `to_point_cloud() -> VoxelPointCloud`
   - `from_storage(storage, config=None, culler=None, model_db=None, num_threads=None)`
   - `create_debug_world(config=None, culler=None, model_db=None, num_threads=None, states=None, stack=None)`：至少给 `states`、`stack` 或 `model_db` 之一。
-  - `rebuild_all() -> MeshData`, `rebuild_dirty() -> Dict`, `get_world_mesh() -> MeshData`, `sync_from_storage(storage)`, `clear_cache()`, `hot_reload(config=None, model_db=None)`, `num_threads` (getter)
+  - `rebuild_all(callback=None) -> MeshData`, `rebuild_sections_only(callback=None) -> int`, `rebuild_dirty() -> Dict`, `get_world_mesh() -> MeshData`, `sync_from_storage(storage)`, `clear_cache()`, `hot_reload(config=None, model_db=None)`, `num_threads` (getter)
+  - Region 分块装配与局部点云：`active_regions(region_chunks, center_chunk=None) -> List[Tuple[int, int]]`, `assemble_region(rx, rz, region_chunks) -> Optional[MeshData]`, `rebuild_dirty_regions(region_chunks) -> Dict[Tuple[int, int], Optional[MeshData]]`, `extract_region_point_cloud(rx, rz, region_chunks) -> VoxelPointCloud`, `replace_region_from_point_cloud(rx, rz, region_chunks, cloud) -> int`
 - **`MesherConfig` (`PyMesherConfig`)**：网格化配置（AO 开关、平滑生物群系过渡 `smooth_biome_blend`、属性等价贪婪网格合并 `enable_greedy_meshing`（默认 `False`）、流体曲面、坐标系转换、线程数、顶点焊接模式 `weld_mode="manifold" | "per_vertex" | "none"`、`allow_network` 联网门禁开关）。
 - **`LiveSyncSession` (`PyLiveSyncSession`)**：原生 WebSocket (`ws://`) 与本地 IPC (`ipc://`) 实时协同客户端。
   - `start(url="ws://127.0.0.1:21924", auto_reconnect=True, max_reconnect_attempts=5, auth_token=None)`, `stop()`

@@ -28,6 +28,34 @@ pub(crate) fn attach_block_entity_textures(
     world.set_block_entity_textures(Some(Box::new(textures)));
 }
 
+impl PyVoxelWorld {
+    fn wrap_region_mesh(
+        &self,
+        mesh: mtk_core::MeshData,
+        profile: Option<mtk_core::ExecutionProfile>,
+    ) -> crate::mesh::PyMeshData {
+        let (dyn_atlases, dyn_slots) = self.inner.dynamic_entity_atlases_if_used();
+        let uses_dynamic = dyn_atlases.as_ref().is_some_and(|atlases| {
+            mesh.face_materials
+                .iter()
+                .any(|slot| atlases.contains_key(slot))
+        });
+        let (dynamic_entity_atlases, dynamic_entity_slots) = if uses_dynamic {
+            (dyn_atlases, dyn_slots)
+        } else {
+            (None, None)
+        };
+        crate::mesh::PyMeshData {
+            inner: mesh,
+            profile,
+            dynamic_entity_atlases,
+            dynamic_entity_slots,
+            materials_are_slots: false,
+            views: Default::default(),
+        }
+    }
+}
+
 #[pymethods]
 impl PyVoxelWorld {
     #[new]
@@ -148,6 +176,127 @@ impl PyVoxelWorld {
 
             views: Default::default(),
         })
+    }
+
+    /// Re-meshes all non-empty sections in parallel into the section cache without assembling a
+    /// unified world mesh. Returns the number of non-empty sections processed.
+    #[pyo3(signature = (callback=None))]
+    pub fn rebuild_sections_only(
+        &mut self,
+        py: Python<'_>,
+        callback: Option<Py<PyAny>>,
+    ) -> PyResult<usize> {
+        let count = if let Some(cb) = callback {
+            let cb_ref = &cb;
+            py.detach(|| {
+                self.inner.rebuild_sections_only(Some(&|prog| {
+                    Python::attach(|py| {
+                        let dict = pyo3::types::PyDict::new(py);
+                        let _ = dict.set_item("stage", prog.stage);
+                        let _ = dict.set_item("current", prog.current);
+                        let _ = dict.set_item("total", prog.total);
+                        let _ = dict.set_item("message", &prog.message);
+                        let _ = dict.set_item("percent", prog.percent());
+                        let _ = cb_ref.call1(py, (dict,));
+                    });
+                }))
+            })
+        } else {
+            py.detach(|| self.inner.rebuild_sections_only(None))
+        }
+        .map_err(map_voxel_err)?;
+        Ok(count)
+    }
+
+    /// Lists all active `(rx, rz)` region coordinates containing non-empty sections.
+    ///
+    /// When `center_chunk=(cx, cz)` is provided, regions are ordered outward from the center
+    /// region for progressive streaming.
+    #[pyo3(signature = (region_chunks, center_chunk=None))]
+    pub fn active_regions(
+        &self,
+        region_chunks: i32,
+        center_chunk: Option<(i32, i32)>,
+    ) -> PyResult<Vec<(i32, i32)>> {
+        self.inner
+            .active_regions(region_chunks, center_chunk)
+            .map_err(map_voxel_err)
+    }
+
+    /// Assembles and seam-welds a single `(rx, rz)` region from the cached section meshes.
+    /// Returns `None` if the region has no visible geometry.
+    pub fn assemble_region(
+        &self,
+        py: Python<'_>,
+        rx: i32,
+        rz: i32,
+        region_chunks: i32,
+    ) -> PyResult<Option<crate::mesh::PyMeshData>> {
+        let mesh_opt = py
+            .detach(|| self.inner.assemble_region(rx, rz, region_chunks))
+            .map_err(map_voxel_err)?;
+        Ok(mesh_opt.map(|mesh| self.wrap_region_mesh(mesh, None)))
+    }
+
+    /// Incrementally rebuilds only dirty sections and re-assembles only the affected `(rx, rz)`
+    /// regions, returning a dict mapping `(rx, rz)` to `MeshData` (or `None` when emptied).
+    pub fn rebuild_dirty_regions<'py>(
+        &mut self,
+        py: Python<'py>,
+        region_chunks: i32,
+    ) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+        let updated = py
+            .detach(|| self.inner.rebuild_dirty_regions(region_chunks))
+            .map_err(map_voxel_err)?;
+        let dict = pyo3::types::PyDict::new(py);
+        let profile = self.inner.last_profile.clone();
+        for (coord, mesh_opt) in updated {
+            match mesh_opt {
+                Some(mesh) => {
+                    let py_mesh = self.wrap_region_mesh(mesh, profile.clone());
+                    dict.set_item(coord, py_mesh)?;
+                }
+                None => {
+                    dict.set_item(coord, py.None())?;
+                }
+            }
+        }
+        Ok(dict)
+    }
+
+    /// Extracts the unculled `VoxelPointCloud` for a single `(rx, rz)` region.
+    pub fn extract_region_point_cloud(
+        &self,
+        py: Python<'_>,
+        rx: i32,
+        rz: i32,
+        region_chunks: i32,
+    ) -> PyResult<crate::point_cloud::PyVoxelPointCloud> {
+        let cloud = py
+            .detach(|| self.inner.extract_region_point_cloud(rx, rz, region_chunks))
+            .map_err(map_voxel_err)?;
+        Ok(crate::point_cloud::PyVoxelPointCloud {
+            inner: cloud,
+            views: Default::default(),
+        })
+    }
+
+    /// Replaces region `(rx, rz)` voxels from an edited `VoxelPointCloud`, automatically merging
+    /// cross-boundary edits and marking affected sections (plus 26-neighbors) dirty.
+    pub fn replace_region_from_point_cloud(
+        &mut self,
+        py: Python<'_>,
+        rx: i32,
+        rz: i32,
+        region_chunks: i32,
+        cloud: &crate::point_cloud::PyVoxelPointCloud,
+    ) -> PyResult<usize> {
+        let cloud_clone = cloud.inner.clone();
+        py.detach(|| {
+            self.inner
+                .replace_region_from_point_cloud(rx, rz, region_chunks, &cloud_clone)
+        })
+        .map_err(map_voxel_err)
     }
 
     /// Incrementally rebuilds only the modified/dirty sections and returns a dict mapping (sx, sy, sz) to PyMeshData.

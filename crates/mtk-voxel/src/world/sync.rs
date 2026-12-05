@@ -12,7 +12,7 @@ use super::VoxelWorld;
 ///
 /// The mesher samples a full 3x3x3 neighbourhood, so diagonal sections must be invalidated
 /// too, not just the six orthogonal ones.
-const NEIGHBOUR_OFFSETS_26: [IVec3; 26] = [
+pub(crate) const NEIGHBOUR_OFFSETS_26: [IVec3; 26] = [
     IVec3::new(-1, -1, -1),
     IVec3::new(-1, -1, 0),
     IVec3::new(-1, -1, 1),

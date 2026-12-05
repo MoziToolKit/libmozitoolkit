@@ -24,6 +24,7 @@ mod assembly;
 mod block_entity_textures;
 mod debug;
 mod rebuild;
+mod region;
 mod sync;
 
 pub use block_entity_textures::{

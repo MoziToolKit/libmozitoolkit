@@ -19,7 +19,19 @@ impl VoxelPointCloud {
     /// Block entity data (NBT) is extracted into the deduplicated `entity_palette`.
     pub fn extract_from_storage(storage: &VoxelStorage, config: &MesherConfig) -> Self {
         let non_empty = storage.get_all_non_empty_sections();
-        if non_empty.is_empty() {
+        Self::extract_sections_from_storage(storage, config, &non_empty)
+    }
+
+    /// Extracts an unculled `VoxelPointCloud` restricted to the specified section coordinates.
+    ///
+    /// Uses the full storage bounds for origin centering so partial/regional point clouds share
+    /// the exact same world coordinate frame as a full-world point cloud.
+    pub fn extract_sections_from_storage(
+        storage: &VoxelStorage,
+        config: &MesherConfig,
+        section_coords: &[IVec3],
+    ) -> Self {
+        if section_coords.is_empty() {
             return Self::new();
         }
 
@@ -34,7 +46,7 @@ impl VoxelPointCloud {
         }
 
         // Pre-estimate non-air block + static entity count for single reallocation
-        let total_est: usize = non_empty
+        let total_est: usize = section_coords
             .iter()
             .filter_map(|c| storage.sections.get(c))
             .map(|sec| sec.non_air_count as usize + sec.static_entities.len())
@@ -48,7 +60,7 @@ impl VoxelPointCloud {
         let mut biome_map = HashMap::new();
         let mut entity_map = HashMap::new();
 
-        for sec_coord in non_empty {
+        for &sec_coord in section_coords {
             if let Some(sec) = storage.sections.get(&sec_coord) {
                 if sec.is_empty() {
                     continue;
