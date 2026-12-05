@@ -121,7 +121,7 @@ Python 模块名：`libmtk_py`
 - **`ResourcePackStack` (`PyResourcePackStack`)**：虚拟文件系统 (VFS) 资源包层叠加载器。
 - **`probe_pack(path: str) -> dict`**：快速探测资源包（类型、格式版本、有效性、`has_renderable_assets`、`has_block_assets`、`asset_summary` 资产统计等）。
 - **`path_provides_vanilla_client(path: str) -> bool`**：严格门禁检测路径/ZIP 是否提供原版客户端完整权威资产（核心方块模型、状态与纹理）。
-- **`evaluate_cache_status(cache_dir, stack_pack_count, has_vanilla, expected_fingerprint=None) -> str`**：缓存状态判定门禁（返回 `"NO_PACKS"` | `"NO_VANILLA"` | `"READY"` | `"STALE"` | `"MISSING"`）。
+- **`evaluate_stack_readiness(pack_paths: List[str], cache_dir: str) -> dict`**：单入口资源包就绪度与缓存状态判定门禁（返回 `{"status", "has_vanilla", "pack_count", "fingerprint", "package_path"}`，`status` 为 `"NO_PACKS"` | `"NO_VANILLA"` | `"READY"` | `"STALE"` | `"MISSING"`）。
 - **`BakedAtlas`**：烘焙图集容器；测试/开发用的 `AtlasBuilder` 位于 `libmtk_py.unstable.testing`。
 - **`precompile_all_assets(...)`**：端到端一键无头预烘焙管线；返回的 `PrecompileResult.warnings` 包含超出单张图集上限而回退静态第 0 帧的动画材质告警列表。
 - **像素分析**：`batch_analyze_transparent_faces_f32`；单点采样 `sample_uv_alpha_f32` 位于 `unstable.testing`。

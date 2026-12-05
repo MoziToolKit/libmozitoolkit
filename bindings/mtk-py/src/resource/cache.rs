@@ -1,6 +1,5 @@
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use std::path::Path;
 
 /// Reader and inspector for precompiled `.mtkcache` packages.
 ///
@@ -236,21 +235,6 @@ pub fn newest_cache_package(cache_dir: &str) -> Option<String> {
 pub fn resolve_active_cache_package(cache_dir: &str, fingerprint: Option<&str>) -> Option<String> {
     libmtk::resolve_active_cache_package(cache_dir, fingerprint)
         .map(|path| path.to_string_lossy().into_owned())
-}
-
-/// Evaluates asset cache readiness status against active configuration.
-#[pyfunction]
-pub fn evaluate_cache_status(
-    py: Python<'_>,
-    cache_dir: &str,
-    stack_pack_count: usize,
-    has_vanilla: bool,
-    expected_fingerprint: &str,
-) -> &'static str {
-    let cdir = Path::new(cache_dir);
-    py.detach(|| {
-        libmtk::evaluate_cache_status(cdir, stack_pack_count, has_vanilla, expected_fingerprint)
-    })
 }
 
 /// Single-entrypoint Data-In / Data-Out stack readiness evaluator.

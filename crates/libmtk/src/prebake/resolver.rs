@@ -86,7 +86,7 @@ pub fn newest_cache_package(cache_dir: impl AsRef<Path>) -> Option<PathBuf> {
 
 /// Evaluates the readiness/freshness status of precompiled caches against an active stack and cache directory.
 /// Returns one of: "READY", "MISSING", "STALE", "NO_PACKS", "NO_VANILLA".
-pub fn evaluate_cache_status(
+pub(crate) fn evaluate_cache_status(
     cache_dir: impl AsRef<Path>,
     stack_pack_count: usize,
     has_vanilla: bool,

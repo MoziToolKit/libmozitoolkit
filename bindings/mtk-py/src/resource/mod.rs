@@ -8,8 +8,8 @@ mod discovery;
 mod stack;
 
 pub use cache::{
-    cache_dir_stats, clear_cache_dir, evaluate_cache_status, evaluate_stack_readiness,
-    newest_cache_package, resolve_active_cache_package, PyAssetCache,
+    cache_dir_stats, clear_cache_dir, evaluate_stack_readiness, newest_cache_package,
+    resolve_active_cache_package, PyAssetCache,
 };
 pub use discovery::{
     path_provides_vanilla_client, probe_pack, probe_packs_batch, scan_custom_instance_dir,

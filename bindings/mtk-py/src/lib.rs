@@ -46,7 +46,8 @@ use pyo3::prelude::*;
 ///     `evaluate_stack_readiness`/`cache_dir_stats`/`clear_cache_dir`, and `RegionStreamTask.drain_all`.
 /// v8: replaced `export_scene_package(..., options=None, **kwargs)` with explicit typed parameters
 ///     after sinking scene/save/gallery/biome/cache/launcher orchestration into core crates.
-pub const API_VERSION: u32 = 8;
+/// v9: removed redundant `evaluate_cache_status` in favor of canonical `evaluate_stack_readiness`.
+pub const API_VERSION: u32 = 9;
 
 pub(crate) use ctm::PyCtmSolver;
 pub(crate) use material::{
@@ -58,7 +59,7 @@ pub(crate) use mesh::PyMeshData;
 pub(crate) use model::PyBakedModelDatabase;
 pub(crate) use point_cloud::PyVoxelPointCloud;
 pub(crate) use resource::{
-    cache_dir_stats, clear_cache_dir, compute_stack_fingerprint_from_paths, evaluate_cache_status,
+    cache_dir_stats, clear_cache_dir, compute_stack_fingerprint_from_paths,
     evaluate_stack_readiness, newest_cache_package, path_provides_vanilla_client,
     precompile_all_assets, probe_pack, probe_packs_batch, resolve_active_cache_package,
     scan_custom_instance_dir, scan_minecraft_instances, PyAssetCache, PyResourcePackStack,
@@ -128,7 +129,6 @@ fn libmtk_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(scan_minecraft_instances, m)?)?;
     m.add_function(wrap_pyfunction!(scan_custom_instance_dir, m)?)?;
     m.add_function(wrap_pyfunction!(path_provides_vanilla_client, m)?)?;
-    m.add_function(wrap_pyfunction!(evaluate_cache_status, m)?)?;
     m.add_function(wrap_pyfunction!(evaluate_stack_readiness, m)?)?;
     m.add_function(wrap_pyfunction!(cache_dir_stats, m)?)?;
     m.add_function(wrap_pyfunction!(clear_cache_dir, m)?)?;

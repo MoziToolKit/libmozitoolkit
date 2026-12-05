@@ -17,6 +17,6 @@ pub use models::prebake_all_models;
 pub use reader::{fingerprint_str_to_bytes16, AssetCacheReader, ASSET_CACHE_FORMAT_VERSION};
 
 pub use resolver::{
-    cache_dir_stats, clear_cache_dir, evaluate_cache_status, evaluate_stack_readiness,
-    newest_cache_package, resolve_active_cache_package, CacheDirStats, StackReadiness,
+    cache_dir_stats, clear_cache_dir, evaluate_stack_readiness, newest_cache_package,
+    resolve_active_cache_package, CacheDirStats, StackReadiness,
 };
