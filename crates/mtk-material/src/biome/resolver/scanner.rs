@@ -4,7 +4,7 @@ use std::path::Path;
 
 use super::super::hardcoded::{classify_tint_category, get_hardcoded_tint_hex};
 use super::super::palettes::hex_to_linear_rgba;
-use super::types::BiomeResolver;
+use super::BiomeResolver;
 
 fn normalize_model_stem(raw: &str) -> String {
     let clean = raw.trim().to_ascii_lowercase();

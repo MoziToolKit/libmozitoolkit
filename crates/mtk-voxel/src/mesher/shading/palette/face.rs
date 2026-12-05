@@ -2,9 +2,8 @@ use glam::Vec2;
 use mtk_material::MaterialResolver;
 use mtk_model::{BakedFace, BakedObjFace};
 
-use crate::mesher::shading::anim::{extract_anim_metrics, lookup_animated_from_cache};
 use crate::mesher::shading::types::{PreResolvedFace, PreResolvedModelFace, PreResolvedObjFace};
-use crate::mesher::tint::compute_face_tint;
+use crate::mesher::shading::{compute_face_tint, extract_anim_metrics, lookup_animated_from_cache};
 use crate::types::MesherConfig;
 
 struct ResolvedAtlasBinding {

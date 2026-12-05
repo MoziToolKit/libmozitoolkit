@@ -68,7 +68,7 @@ impl PyVoxelWorld {
         model_db: Option<&crate::model::PyBakedModelDatabase>,
     ) -> Self {
         let cfg = config.map(|c| c.inner.clone());
-        let cul = Some(crate::cull::shared_face_culler());
+        let cul = Some(crate::shared_face_culler());
         let mdb = model_db.map(|db| db.inner.clone());
         let mut inner = mtk_voxel::VoxelWorld::new(cfg, cul, mdb);
         attach_block_entity_textures(&mut inner, config);
@@ -85,7 +85,7 @@ impl PyVoxelWorld {
         num_threads: Option<usize>,
     ) -> Self {
         let cfg = config.map(|c| c.inner.clone());
-        let cul = Some(crate::cull::shared_face_culler());
+        let cul = Some(crate::shared_face_culler());
         let mdb = model_db.map(|db| db.inner.clone());
         let threads = num_threads.or_else(|| config.and_then(|c| c.num_threads));
         let mut inner = mtk_voxel::VoxelWorld::from_storage(storage.inner.clone(), cfg, cul, mdb);
@@ -105,7 +105,7 @@ impl PyVoxelWorld {
         stack: Option<&crate::resource::PyResourcePackStack>,
     ) -> PyResult<Self> {
         let cfg = config.map(|c| c.inner.clone());
-        let cul = Some(crate::cull::shared_face_culler());
+        let cul = Some(crate::shared_face_culler());
         let mdb = model_db.map(|db| db.inner.clone());
         let threads = num_threads.or_else(|| config.and_then(|c| c.num_threads));
 

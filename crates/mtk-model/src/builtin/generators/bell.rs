@@ -1,4 +1,4 @@
-use super::helpers::make_simple_faces;
+use super::make_simple_faces;
 use crate::parser::json::{BlockModelJson, ElementJson, FaceJson, TextureValue};
 use std::collections::HashMap;
 

@@ -234,7 +234,7 @@ pub fn load_and_mesh_minecraft_save(
     }
 
     let cfg = config.map(|c| c.inner.clone());
-    let cul = Some(crate::cull::shared_face_culler());
+    let cul = Some(crate::shared_face_culler());
     let mdb = model_db.map(|db| db.inner.clone());
     let threads = num_threads.or_else(|| config.and_then(|c| c.num_threads));
     // Move `storage` directly into `VoxelWorld` (avoiding a full `VoxelStorage::clone()`);

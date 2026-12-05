@@ -2,13 +2,12 @@ use glam::{IVec3, Vec2};
 use mtk_core::Direction;
 use std::borrow::Cow;
 
-use crate::mesher::tint::compute_face_tint;
 use crate::types::MesherConfig;
 
-use super::anim::{extract_anim_metrics, lookup_animated_from_cache};
 use super::types::{
     CompactSubQuad, PreResolvedFace, PreResolvedModelFace, ResolvedFaceOutput, ResolvedFaceShading,
 };
+use super::{compute_face_tint, extract_anim_metrics, lookup_animated_from_cache};
 
 const UNIT_CUBE_IMAGE_UVS: [Vec2; 4] = [
     Vec2::new(0.0, 0.0),

@@ -1,4 +1,4 @@
-use super::helpers::vec2_to_tuples;
+use super::vec2_to_tuples;
 use glam::Vec2;
 use pyo3::prelude::*;
 

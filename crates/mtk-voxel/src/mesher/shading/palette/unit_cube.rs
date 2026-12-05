@@ -4,9 +4,8 @@ use mtk_cull::is_non_mesh_placeholder_block;
 use mtk_material::MaterialResolver;
 
 use crate::mesher::heuristic::get_unit_cube_texture_candidates;
-use crate::mesher::shading::anim::{extract_anim_metrics, lookup_animated_from_cache};
 use crate::mesher::shading::types::{PaletteMeshingData, PreResolvedFace};
-use crate::mesher::tint::compute_face_tint;
+use crate::mesher::shading::{compute_face_tint, extract_anim_metrics, lookup_animated_from_cache};
 use crate::types::MesherConfig;
 
 pub(crate) fn resolve_unit_cube_palette_data(

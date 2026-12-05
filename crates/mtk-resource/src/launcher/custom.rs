@@ -7,8 +7,9 @@ use super::modrinth::scan_modrinth_instances;
 use super::official::{scan_official_instances, scan_single_official_version_dir};
 use super::packs::resolve_instance_resource_packs;
 use super::prism::scan_single_prism_instance;
-use super::types::{DiscoveredInstance, ISOLATION_ISOLATED, LAUNCHER_CUSTOM, LOADER_UNKNOWN};
-use super::util::sorted_dir_entries;
+use super::{
+    sorted_dir_entries, DiscoveredInstance, ISOLATION_ISOLATED, LAUNCHER_CUSTOM, LOADER_UNKNOWN,
+};
 
 fn tag_custom_source(
     mut instances: Vec<DiscoveredInstance>,

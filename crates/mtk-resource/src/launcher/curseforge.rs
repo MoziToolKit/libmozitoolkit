@@ -3,8 +3,9 @@ use std::path::Path;
 
 use super::mod_loader::{detect_loader_from_label, scan_directory_mods};
 use super::packs::resolve_instance_resource_packs;
-use super::types::{DiscoveredInstance, ISOLATION_ISOLATED, LAUNCHER_CURSEFORGE};
-use super::util::{is_hidden_dir, sorted_dir_entries};
+use super::{
+    is_hidden_dir, sorted_dir_entries, DiscoveredInstance, ISOLATION_ISOLATED, LAUNCHER_CURSEFORGE,
+};
 
 pub(super) fn scan_curseforge_instances(instances_dir: &Path) -> Vec<DiscoveredInstance> {
     if !instances_dir.is_dir() {

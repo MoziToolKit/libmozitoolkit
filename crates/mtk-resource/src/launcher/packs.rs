@@ -1,8 +1,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use super::types::{DiscoveredResourcePack, RESOURCE_PACK_DIR_NAMES};
-use super::util::{is_disabled_ext, sorted_dir_entries};
+use super::{is_disabled_ext, sorted_dir_entries, DiscoveredResourcePack, RESOURCE_PACK_DIR_NAMES};
 
 fn percent_decode(input: &str, plus_as_space: bool) -> String {
     let bytes = input.as_bytes();

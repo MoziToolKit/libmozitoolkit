@@ -4,7 +4,6 @@
 
 mod attributes;
 mod ctm;
-mod cull;
 mod extrude;
 mod material;
 mod mesh;
@@ -65,6 +64,14 @@ pub(crate) use resource::{
 pub(crate) use sync::{discover_local_sync_instances, PyLiveSyncServer, PyLiveSyncSession};
 pub(crate) use texture::PyBakedAtlas;
 pub(crate) use voxel::{PyMesherConfig, PyRegionStreamTask, PyVoxelStorage, PyVoxelWorld};
+
+pub(crate) fn shared_face_culler() -> mtk_cull::FaceCuller {
+    static SHARED_FACE_CULLER: std::sync::OnceLock<mtk_cull::FaceCuller> =
+        std::sync::OnceLock::new();
+    SHARED_FACE_CULLER
+        .get_or_init(mtk_cull::FaceCuller::default)
+        .clone()
+}
 
 /// Returns the native core package semantic version string.
 #[pyfunction]

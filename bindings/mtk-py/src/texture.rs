@@ -1,8 +1,6 @@
-//! Atlas Builder and BakedAtlas Python bindings.
-
-//! # `mtk-py` Atlas Builder and Texture Baking Binding
+//! # `mtk-py` Atlas Builder, Texture Baking, and Alpha Sampling Bindings
 //!
-//! Exposes Atlas generation, sprite stitching, and UV mapping tables to Python.
+//! Exposes Atlas generation, sprite stitching, UV mapping tables, and alpha sampling to Python.
 
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyMemoryView};
@@ -291,4 +289,47 @@ impl PyAtlasBuilder {
             painting_variants: None,
         })
     }
+}
+
+#[pyfunction]
+#[pyo3(signature = (u, v, width, height, pixels, invert_y=false))]
+pub fn sample_uv_alpha_f32(
+    u: f32,
+    v: f32,
+    width: u32,
+    height: u32,
+    pixels: Vec<f32>,
+    invert_y: bool,
+) -> f32 {
+    mtk_texture::sample_alpha_f32(width, height, &pixels, u, v, invert_y)
+}
+
+#[pyfunction]
+#[pyo3(signature = (faces_uvs, width, height, pixels, mode="CENTER", threshold=0.01, invert_y=false))]
+pub fn batch_analyze_transparent_faces_f32(
+    py: Python<'_>,
+    faces_uvs: Vec<Vec<(f32, f32)>>,
+    width: u32,
+    height: u32,
+    pixels: Vec<f32>,
+    mode: &str,
+    threshold: f32,
+    invert_y: bool,
+) -> Vec<bool> {
+    let faces_vecs: Vec<Vec<glam::Vec2>> = faces_uvs
+        .into_iter()
+        .map(|uvs| uvs.iter().map(|(u, v)| glam::Vec2::new(*u, *v)).collect())
+        .collect();
+    let sample_mode = mtk_texture::SampleMode::from_str(mode);
+    py.detach(|| {
+        mtk_texture::batch_analyze_transparent_faces_f32(
+            &faces_vecs,
+            width,
+            height,
+            &pixels,
+            sample_mode,
+            threshold,
+            invert_y,
+        )
+    })
 }

@@ -11,22 +11,120 @@ mod modrinth;
 mod official;
 mod packs;
 mod prism;
-mod types;
-mod util;
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use crate::probe::{probe_pack, PackProbe};
 
 pub use custom::scan_custom_directory;
-pub use types::{
-    DiscoveredInstance, DiscoveredMod, DiscoveredResourcePack, LAUNCHER_CURSEFORGE,
-    LAUNCHER_MODRINTH, LAUNCHER_MULTIMC, LAUNCHER_OFFICIAL, LAUNCHER_PRISM,
-};
 
 use curseforge::scan_curseforge_instances;
 use modrinth::scan_modrinth_instances;
 use official::scan_official_instances;
 use prism::scan_prism_instances;
+
+/// Supported launcher kind identifiers.
+pub const LAUNCHER_OFFICIAL: &str = "OFFICIAL";
+pub const LAUNCHER_PRISM: &str = "PRISM";
+pub const LAUNCHER_MULTIMC: &str = "MULTIMC";
+pub const LAUNCHER_MODRINTH: &str = "MODRINTH";
+pub const LAUNCHER_CURSEFORGE: &str = "CURSEFORGE";
+pub const LAUNCHER_HMCL: &str = "HMCL";
+pub const LAUNCHER_PCL: &str = "PCL";
+pub const LAUNCHER_CUSTOM: &str = "CUSTOM";
+
+/// Instance directory isolation modes.
+pub const ISOLATION_ISOLATED: &str = "ISOLATED";
+pub const ISOLATION_SHARED: &str = "SHARED";
+
+/// Canonical Minecraft mod-loader identifiers.
+pub const LOADER_VANILLA: &str = "vanilla";
+pub const LOADER_FABRIC: &str = "fabric";
+pub const LOADER_NEOFORGE: &str = "neoforge";
+pub const LOADER_FORGE: &str = "forge";
+pub const LOADER_QUILT: &str = "quilt";
+pub const LOADER_UNKNOWN: &str = "unknown";
+
+/// Candidate directory names checked when discovering resource packs in a game directory.
+const RESOURCE_PACK_DIR_NAMES: &[&str] = &[
+    "resourcepacks",
+    "texturepacks",
+    "ResourcePacks",
+    "resource_packs",
+];
+
+#[derive(Debug, Clone)]
+pub struct DiscoveredResourcePack {
+    pub path: PathBuf,
+    pub name: String,
+    pub enabled: bool,
+    pub priority: i32,
+}
+
+#[derive(Debug, Clone)]
+pub struct DiscoveredMod {
+    pub path: PathBuf,
+    pub name: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct DiscoveredInstance {
+    pub name: String,
+    pub launcher_kind: String,
+    pub isolation_mode: String,
+    pub game_dir: PathBuf,
+    pub minecraft_version: String,
+    pub loader: String,
+    pub client_jar: Option<PathBuf>,
+    pub resource_packs: Vec<DiscoveredResourcePack>,
+    pub mods: Vec<DiscoveredMod>,
+    pub skipped_functional_mods: Vec<DiscoveredMod>,
+    pub icon_key: Option<String>,
+    pub extra: HashMap<String, String>,
+    pub custom_source_dir: Option<PathBuf>,
+}
+
+fn sorted_dir_entries(dir: &Path) -> Vec<PathBuf> {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut entries: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
+    entries.sort_by_key(|p| {
+        p.file_name()
+            .map(|n| n.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default()
+    });
+    entries
+}
+
+fn is_hidden_dir(path: &Path) -> bool {
+    !path.is_dir()
+        || path
+            .file_name()
+            .map(|n| n.to_string_lossy().starts_with('.'))
+            .unwrap_or(true)
+}
+
+fn is_disabled_ext(lower_name: &str) -> bool {
+    lower_name.ends_with(".disabled")
+        || lower_name.ends_with(".disable")
+        || lower_name.ends_with(".bak")
+        || lower_name.ends_with(".off")
+}
+
+fn verify_client_jar(jar_path: &Path) -> Option<PackProbe> {
+    if !jar_path.is_file() {
+        return None;
+    }
+    let probe = probe_pack(jar_path);
+    if probe.kind == "VANILLA_CLIENT" {
+        Some(probe)
+    } else {
+        None
+    }
+}
 
 /// Scans caller-provided launcher roots plus optional custom directories,
 /// cross-references client JARs by Minecraft version, deduplicates, and returns a sorted list.

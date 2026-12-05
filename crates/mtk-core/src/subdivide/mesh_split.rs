@@ -12,7 +12,7 @@ use super::grid::{
     calculate_face_target_grid, calculate_pixel_grid_cut_factors, interpolate_bilinear_2d,
     interpolate_bilinear_3d, interpolate_bilinear_4d,
 };
-use super::quad::{emit_quad_copy, QuadAccumulator};
+use super::{emit_quad_copy, QuadAccumulator};
 use crate::attributes::MeshAttribute;
 use crate::mesh::{MeshData, UvLayout};
 

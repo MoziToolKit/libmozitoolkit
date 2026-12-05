@@ -3,7 +3,7 @@ use super::super::hardcoded::{
     TINT_TYPE_GRASS, TINT_TYPE_HARDCODED, TINT_TYPE_WATER,
 };
 use super::super::palettes::hex_to_linear_rgba;
-use super::types::{BiomeResolver, TintInfo};
+use super::{BiomeResolver, TintInfo};
 
 impl BiomeResolver {
     /// Retrieve the paired overlay texture stem for a given base texture stem, if any.

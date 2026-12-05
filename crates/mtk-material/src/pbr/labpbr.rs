@@ -18,7 +18,7 @@ use mtk_texture::RgbaBuffer;
 use rayon::prelude::*;
 
 use crate::error::MaterialError;
-use crate::pbr::types::DecodedPbr;
+use crate::pbr::DecodedPbr;
 
 /// Old decoder's default `_s.R` when a chunk has no specular companion.
 /// `1.0 - 0.292893 = 0.707107` perceptual roughness.

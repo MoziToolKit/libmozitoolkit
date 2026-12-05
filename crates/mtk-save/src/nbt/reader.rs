@@ -1,8 +1,8 @@
 use std::borrow::Cow;
 use std::str;
 
-use crate::nbt::error::NbtError;
 use crate::nbt::tag::{NbtCompound, NbtList, NbtStr, NbtTag};
+use crate::nbt::NbtError;
 
 pub const TAG_END: u8 = 0;
 pub const TAG_BYTE: u8 = 1;

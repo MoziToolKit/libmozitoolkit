@@ -1,4 +1,4 @@
-//! Test-only APIs exposed under `unstable.testing`.
+//! Unstable and experimental APIs (`unstable.testing`) for DCC host integration and test harnesses.
 //!
 //! These entry points are kept out of the stable top-level namespace. Host
 //! production code must not depend on them.
@@ -8,8 +8,7 @@ use pyo3::prelude::*;
 use crate::attributes;
 use crate::model::{PyBakedModelDatabase, PyModelBaker};
 use crate::resource::PyAssetCache;
-use crate::texture::atlas::PyAtlasBuilder;
-use crate::texture::PyBakedAtlas;
+use crate::texture::{PyAtlasBuilder, PyBakedAtlas};
 use crate::voxel::PyVoxelStorage;
 use crate::{protocol, subdivide, texture, uv};
 
@@ -277,8 +276,9 @@ pub fn bake_item_model_mesh(
     Ok(crate::mesh::PyMeshData::from(mesh))
 }
 
-/// Registers the `testing` module on `parent_module`.
+/// Registers `unstable` and its `testing` submodule on `parent_module`.
 pub fn register_submodule(py: Python<'_>, parent_module: &Bound<'_, PyModule>) -> PyResult<()> {
+    let unstable = PyModule::new(py, "unstable")?;
     let sub = PyModule::new(py, "testing")?;
 
     // Fixtures.
@@ -345,6 +345,7 @@ pub fn register_submodule(py: Python<'_>, parent_module: &Bound<'_, PyModule>) -
     // Item generator debuggers
     sub.add_function(wrap_pyfunction!(bake_item_model_mesh, &sub)?)?;
 
-    parent_module.add_submodule(&sub)?;
+    unstable.add_submodule(&sub)?;
+    parent_module.add_submodule(&unstable)?;
     Ok(())
 }

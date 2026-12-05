@@ -24,7 +24,7 @@ impl PyLiveSyncSession {
     #[pyo3(signature = (config=None, model_db=None))]
     pub fn new(config: Option<&PyMesherConfig>, model_db: Option<&PyBakedModelDatabase>) -> Self {
         let cfg = config.map(|c| c.inner.clone());
-        let cul = Some(crate::cull::shared_face_culler());
+        let cul = Some(crate::shared_face_culler());
         let mdb = model_db.map(|db| db.inner.clone());
         let session = LiveSyncSession::new(cfg, cul, mdb);
         if let Some(cfg) = config {

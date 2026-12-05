@@ -3,8 +3,10 @@ use std::path::Path;
 
 use super::mod_loader::{detect_loader_from_label, scan_directory_mods};
 use super::packs::resolve_instance_resource_packs;
-use super::types::{DiscoveredInstance, ISOLATION_ISOLATED, LAUNCHER_MODRINTH, LOADER_VANILLA};
-use super::util::{is_hidden_dir, sorted_dir_entries, verify_client_jar};
+use super::{
+    is_hidden_dir, sorted_dir_entries, verify_client_jar, DiscoveredInstance, ISOLATION_ISOLATED,
+    LAUNCHER_MODRINTH, LOADER_VANILLA,
+};
 
 pub(super) fn scan_modrinth_instances(root: &Path) -> Vec<DiscoveredInstance> {
     let profiles_dir = root.join("profiles");

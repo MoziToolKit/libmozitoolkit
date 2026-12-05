@@ -3,7 +3,7 @@ use crate::error::ModelError;
 use crate::parser::json::{ItemTransforms, ModelTransform};
 
 use super::generator::bake_item_generated_model;
-use super::options::ItemMeshOptions;
+use super::ItemMeshOptions;
 
 /// Returns the standard default `ItemTransforms` for 2D extruded items (matching vanilla `item/generated.json`).
 pub fn default_item_generated_transforms() -> ItemTransforms {

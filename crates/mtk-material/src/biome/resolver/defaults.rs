@@ -1,4 +1,4 @@
-use super::types::BiomeResolver;
+use super::BiomeResolver;
 
 impl BiomeResolver {
     /// Seed authoritative vanilla texture tint categories and overlay pairings (SSOT).

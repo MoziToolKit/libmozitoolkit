@@ -1,10 +1,206 @@
-use super::super::resolver::PyBiomeResolver;
-use super::buffers::{BorrowedF32Buffer, BorrowedU32Buffer, BorrowedU8Buffer};
-use super::meta::PyVanillaColormaps;
-use crate::buffer::create_owned_f32_memoryview;
-use crate::voxel::PyVoxelStorage;
+//! Standalone Biome, Colormap, and Material attribute Python bindings.
+
+use std::sync::Arc;
+
+use pyo3::buffer::PyBuffer;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyMemoryView};
+
+use super::PyBiomeResolver;
+use crate::buffer::create_owned_f32_memoryview;
+use crate::voxel::PyVoxelStorage;
+
+enum BorrowedU8Buffer {
+    Py(PyBuffer<u8>),
+    Owned(Vec<u8>),
+}
+
+impl BorrowedU8Buffer {
+    fn extract(obj: &Bound<'_, PyAny>) -> PyResult<Self> {
+        if let Ok(buf) = PyBuffer::<u8>::get(obj) {
+            if buf.is_c_contiguous() {
+                return Ok(Self::Py(buf));
+            }
+        }
+        Ok(Self::Owned(obj.extract::<Vec<u8>>()?))
+    }
+
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Py(buf) => unsafe {
+                std::slice::from_raw_parts(buf.buf_ptr() as *const u8, buf.item_count())
+            },
+            Self::Owned(vec) => vec.as_slice(),
+        }
+    }
+}
+
+enum BorrowedF32Buffer {
+    Py(PyBuffer<f32>),
+    Owned(Vec<f32>),
+}
+
+impl BorrowedF32Buffer {
+    fn extract(obj: &Bound<'_, PyAny>) -> PyResult<Self> {
+        if let Ok(buf) = PyBuffer::<f32>::get(obj) {
+            if buf.is_c_contiguous() {
+                return Ok(Self::Py(buf));
+            }
+        }
+        Ok(Self::Owned(obj.extract::<Vec<f32>>()?))
+    }
+
+    fn as_slice(&self) -> &[f32] {
+        match self {
+            Self::Py(buf) => unsafe {
+                std::slice::from_raw_parts(buf.buf_ptr() as *const f32, buf.item_count())
+            },
+            Self::Owned(vec) => vec.as_slice(),
+        }
+    }
+}
+
+enum BorrowedU32Buffer {
+    Py(PyBuffer<u32>),
+    Owned(Vec<u32>),
+}
+
+impl BorrowedU32Buffer {
+    fn extract(obj: &Bound<'_, PyAny>) -> PyResult<Self> {
+        if let Ok(buf) = PyBuffer::<u32>::get(obj) {
+            if buf.is_c_contiguous() {
+                return Ok(Self::Py(buf));
+            }
+        }
+        Ok(Self::Owned(obj.extract::<Vec<u32>>()?))
+    }
+
+    fn as_slice(&self) -> &[u32] {
+        match self {
+            Self::Py(buf) => unsafe {
+                std::slice::from_raw_parts(buf.buf_ptr() as *const u32, buf.item_count())
+            },
+            Self::Owned(vec) => vec.as_slice(),
+        }
+    }
+}
+
+/// Retrieve canonical metadata and colors for a single biome.
+#[pyfunction]
+#[pyo3(signature = (biome_name))]
+pub fn get_biome_meta(py: Python<'_>, biome_name: &str) -> PyResult<Py<PyAny>> {
+    let pal = mtk_material::get_biome_palette(biome_name);
+    let dict = PyDict::new(py);
+    dict.set_item("id", pal.id)?;
+    dict.set_item("name", pal.name)?;
+    dict.set_item("temperature", pal.temperature)?;
+    dict.set_item("humidity", pal.humidity)?;
+    dict.set_item("grass_hex", pal.grass_hex)?;
+    dict.set_item("foliage_hex", pal.foliage_hex)?;
+    dict.set_item("dry_foliage_hex", pal.dry_foliage_hex)?;
+    dict.set_item("water_hex", pal.water_hex)?;
+    dict.set_item("grass_linear", pal.grass_linear())?;
+    dict.set_item("foliage_linear", pal.foliage_linear())?;
+    dict.set_item("dry_foliage_linear", pal.dry_foliage_linear())?;
+    dict.set_item("water_linear", pal.water_linear())?;
+    dict.set_item("colormap_uv", pal.colormap_uv())?;
+    dict.set_item("has_custom_grass", pal.has_custom_grass)?;
+    dict.set_item("has_custom_foliage", pal.has_custom_foliage)?;
+    dict.set_item("has_custom_dry_foliage", pal.has_custom_dry_foliage)?;
+    Ok(dict.into())
+}
+
+/// Retrieve a list of all canonical vanilla biomes.
+#[pyfunction]
+pub fn get_all_biomes(py: Python<'_>) -> PyResult<Py<PyAny>> {
+    let list = pyo3::types::PyList::empty(py);
+    for pal in mtk_material::CANONICAL_BIOMES {
+        let dict = PyDict::new(py);
+        dict.set_item("id", pal.id)?;
+        dict.set_item("name", pal.name)?;
+        dict.set_item("temperature", pal.temperature)?;
+        dict.set_item("humidity", pal.humidity)?;
+        dict.set_item("grass_hex", pal.grass_hex)?;
+        dict.set_item("foliage_hex", pal.foliage_hex)?;
+        dict.set_item("dry_foliage_hex", pal.dry_foliage_hex)?;
+        dict.set_item("water_hex", pal.water_hex)?;
+        dict.set_item("grass_linear", pal.grass_linear())?;
+        dict.set_item("foliage_linear", pal.foliage_linear())?;
+        dict.set_item("dry_foliage_linear", pal.dry_foliage_linear())?;
+        dict.set_item("water_linear", pal.water_linear())?;
+        dict.set_item("colormap_uv", pal.colormap_uv())?;
+        dict.set_item("has_custom_grass", pal.has_custom_grass)?;
+        dict.set_item("has_custom_foliage", pal.has_custom_foliage)?;
+        dict.set_item("has_custom_dry_foliage", pal.has_custom_dry_foliage)?;
+        list.append(dict)?;
+    }
+    Ok(list.into())
+}
+
+/// Native container for resident Minecraft vanilla/resource-pack colormaps.
+#[pyclass(name = "VanillaColormaps")]
+#[derive(Clone)]
+pub struct PyVanillaColormaps {
+    pub(crate) inner: Arc<mtk_material::VanillaColormaps>,
+}
+
+#[pymethods]
+impl PyVanillaColormaps {
+    fn __repr__(&self) -> String {
+        format!(
+            "<VanillaColormaps grass={}x{} foliage={}x{} dry_foliage={}x{}>",
+            self.inner.grass_width,
+            self.inner.grass_height,
+            self.inner.foliage_width,
+            self.inner.foliage_height,
+            self.inner.dry_foliage_width,
+            self.inner.dry_foliage_height
+        )
+    }
+}
+
+/// Sample resident vanilla colormap linear RGBA colors and hex strings from temperature and humidity.
+#[pyfunction]
+#[pyo3(signature = (temperature, humidity, colormaps=None))]
+pub fn sample_colormap_colors(
+    py: Python<'_>,
+    temperature: f32,
+    humidity: f32,
+    colormaps: Option<&PyVanillaColormaps>,
+) -> PyResult<Py<PyAny>> {
+    let cms = colormaps
+        .map(|c| c.inner.clone())
+        .unwrap_or_else(mtk_material::get_default_colormaps);
+    let dict = PyDict::new(py);
+    dict.set_item(
+        "grass_linear",
+        cms.sample_grass_linear(temperature, humidity),
+    )?;
+    dict.set_item(
+        "foliage_linear",
+        cms.sample_foliage_linear(temperature, humidity),
+    )?;
+    dict.set_item(
+        "dry_foliage_linear",
+        cms.sample_dry_foliage_linear(temperature, humidity),
+    )?;
+    dict.set_item("grass_srgb", cms.sample_grass_srgb(temperature, humidity))?;
+    dict.set_item(
+        "foliage_srgb",
+        cms.sample_foliage_srgb(temperature, humidity),
+    )?;
+    dict.set_item(
+        "dry_foliage_srgb",
+        cms.sample_dry_foliage_srgb(temperature, humidity),
+    )?;
+    dict.set_item("grass_hex", cms.sample_grass_hex(temperature, humidity))?;
+    dict.set_item("foliage_hex", cms.sample_foliage_hex(temperature, humidity))?;
+    dict.set_item(
+        "dry_foliage_hex",
+        cms.sample_dry_foliage_hex(temperature, humidity),
+    )?;
+    Ok(dict.into())
+}
 
 /// Palette-native biome tint computation returning flat float memoryviews.
 #[pyfunction]

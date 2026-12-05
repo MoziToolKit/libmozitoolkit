@@ -6,8 +6,7 @@ use clap::{Args, Subcommand};
 use mtk_model::{BlockState, ModelBaker};
 use serde::{Deserialize, Serialize};
 
-use crate::utils::assets::ReadFailureCell;
-use crate::utils::AssetStack;
+use crate::utils::{AssetStack, ReadFailureCell};
 
 #[derive(Subcommand, Debug)]
 pub enum ModelSubcommand {

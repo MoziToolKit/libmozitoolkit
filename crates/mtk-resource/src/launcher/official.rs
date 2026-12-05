@@ -5,11 +5,11 @@ use crate::probe::PackProbe;
 
 use super::mod_loader::{detect_loader_from_version_json, scan_directory_mods};
 use super::packs::resolve_instance_resource_packs;
-use super::types::{
-    DiscoveredInstance, DiscoveredMod, DiscoveredResourcePack, ISOLATION_ISOLATED,
-    ISOLATION_SHARED, LAUNCHER_HMCL, LAUNCHER_OFFICIAL, LAUNCHER_PCL, LOADER_VANILLA,
+use super::{
+    is_hidden_dir, sorted_dir_entries, verify_client_jar, DiscoveredInstance, DiscoveredMod,
+    DiscoveredResourcePack, ISOLATION_ISOLATED, ISOLATION_SHARED, LAUNCHER_HMCL, LAUNCHER_OFFICIAL,
+    LAUNCHER_PCL, LOADER_VANILLA,
 };
-use super::util::{is_hidden_dir, sorted_dir_entries, verify_client_jar};
 
 fn resolve_version_client_jar(
     ver_dir: &Path,

@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use glam::{Vec2, Vec3};
 use mtk_core::{greedy_mesh_2d_mask, greedy_span_1d, Direction, GreedyRect};
 
-use super::options::ItemMeshOptions;
+use super::ItemMeshOptions;
 use crate::baker::baked_model::element::{BakedElement, BakedFace};
 use crate::baker::BakedModel;
 use crate::error::ModelError;

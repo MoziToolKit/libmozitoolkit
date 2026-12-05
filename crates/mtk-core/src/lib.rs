@@ -14,8 +14,6 @@ mod polygon;
 mod profile;
 mod progress;
 mod random;
-#[cfg(feature = "serde")]
-mod serde_util;
 mod subdivide;
 pub mod threading;
 mod uv;
@@ -64,8 +62,34 @@ pub use progress::{ProgressCallback, ProgressReport, ProgressThrottler};
 pub use random::{
     determine_block_offset_type, get_block_offset, mc_coordinate_seed, JavaRandom, OffsetType,
 };
+
+/// Serializes a `HashMap` with its entries ordered by key.
+///
+/// `HashMap` iteration order is randomized for every map instance, so serializing one directly
+/// makes two bakes of the same input produce different payloads. Sorting here keeps lookups O(1)
+/// in memory, and emitting a map (rather than a sequence of pairs) keeps the wire shape identical
+/// to a plain `HashMap`, so already-written packages still deserialize.
 #[cfg(feature = "serde")]
-pub use serde_util::serialize_sorted_map;
+pub fn serialize_sorted_map<K, V, H, S>(
+    map: &std::collections::HashMap<K, V, H>,
+    serializer: S,
+) -> Result<S::Ok, S::Error>
+where
+    K: Ord + serde::Serialize,
+    V: serde::Serialize,
+    H: std::hash::BuildHasher,
+    S: serde::Serializer,
+{
+    use serde::ser::SerializeMap;
+
+    let mut entries: Vec<(&K, &V)> = map.iter().collect();
+    entries.sort_by(|a, b| a.0.cmp(b.0));
+    let mut ser = serializer.serialize_map(Some(entries.len()))?;
+    for (key, value) in entries {
+        ser.serialize_entry(key, value)?;
+    }
+    ser.end()
+}
 
 // 9. Adaptive Pixel Subdivision & Splitting
 pub use subdivide::{

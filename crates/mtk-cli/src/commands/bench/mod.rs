@@ -7,8 +7,7 @@ use std::time::Instant;
 use clap::{Args, Subcommand};
 use mtk_model::{BlockState, BlockStateResolver, ModelBaker};
 
-use crate::utils::assets::ReadFailureCell;
-use crate::utils::AssetStack;
+use crate::utils::{AssetStack, ReadFailureCell};
 use world::run_bench_world;
 
 #[derive(Subcommand, Debug)]

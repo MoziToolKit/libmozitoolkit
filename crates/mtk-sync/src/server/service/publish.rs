@@ -8,7 +8,7 @@ use crate::protocol::{
     encode_packet, DeltaChangeEntry, Packet, ProtocolError, MAX_PALETTE_ENTRIES,
 };
 use crate::server::baseline::{encode_baseline_from_raw, BaselineEncoderConfig, BaselineStream};
-use crate::server::delta::encode_delta_op;
+use crate::server::encode_delta_op;
 
 use super::config::{ServerCommand, ServerEvent};
 use super::server::LiveSyncServer;

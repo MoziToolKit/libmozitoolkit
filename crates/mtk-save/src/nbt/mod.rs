@@ -3,15 +3,31 @@
 //! Provides safe, fast, 100% Stable Rust and WebAssembly (`wasm32-unknown-unknown`)
 //! compatible parsing of Minecraft Java Edition NBT data structures.
 
-mod error;
 mod reader;
 mod tag;
 
 use std::io::Cursor;
 
-pub(crate) use error::NbtError;
+use thiserror::Error;
+
 pub(crate) use reader::*;
 pub(crate) use tag::*;
+
+/// Errors that can occur during lightweight NBT deserialization.
+#[derive(Debug, Error)]
+pub enum NbtError {
+    #[error("Unexpected end of NBT byte stream")]
+    UnexpectedEof,
+
+    #[error("Invalid NBT root tag ID: expected 10 (Compound) or 0 (End), found {0}")]
+    InvalidRootType(u8),
+
+    #[error("Unknown or invalid NBT tag ID: {0}")]
+    UnknownTagId(u8),
+
+    #[error("Malformed NBT data: {0}")]
+    InvalidData(String),
+}
 
 /// The decoded root NBT structure.
 #[derive(Debug, Clone, PartialEq)]

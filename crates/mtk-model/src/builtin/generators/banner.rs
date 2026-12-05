@@ -1,4 +1,4 @@
-use super::helpers::make_box_faces;
+use super::make_box_faces;
 use crate::parser::blockstate::BlockState;
 use crate::parser::json::{BlockModelJson, BuiltinTransform, ElementJson, TextureValue};
 use std::collections::HashMap;

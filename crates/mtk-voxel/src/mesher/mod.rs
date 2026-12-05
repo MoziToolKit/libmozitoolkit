@@ -11,7 +11,6 @@ pub(crate) mod palette_entry;
 mod section;
 pub(crate) mod shading;
 mod static_entity;
-pub(crate) mod tint;
 
 pub(crate) use collector::FaceAttributesCollector;
 pub use delta_mesher::DeltaMesher;

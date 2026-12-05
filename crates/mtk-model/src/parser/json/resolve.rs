@@ -6,8 +6,8 @@ use crate::parser::mod_loaders::{
 };
 
 use super::display::{ItemTransformJson, ItemTransforms, ItemTransformsJson, ModelTransform};
-use super::resolved::{ResolvedBlockModel, ResolvedElement, ResolvedFace};
 use super::schema::{BlockModelJson, TextureValue};
+use super::{ResolvedBlockModel, ResolvedElement, ResolvedFace};
 
 const MAX_PARENT_DEPTH: usize = 32;
 

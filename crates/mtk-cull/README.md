@@ -38,7 +38,7 @@
 
 | 类型 / 结构体 | 说明 |
 | :--- | :--- |
-| [`FaceCuller`](src/engine/face_culler.rs) | 统一面剔除引擎，内部维护线程安全的 `BlockCullMeta` 元数据缓存。 |
+| [`FaceCuller`](src/engine.rs) | 统一面剔除引擎，内部维护线程安全的 `BlockCullMeta` 元数据缓存。 |
 | [`BlockCullMeta`](src/types.rs) | 预烘焙方块剔除元数据，包含 6 向遮挡矩形列表 `face_shapes: [Vec<Aabb2d>; 6]`、满面位掩码 `full_face_mask` 与不透明标记。 |
 | [`CullCategory`](src/types.rs) | 方块剔除类别：`SolidOpaque`, `GlassTranslucent`, `CutoutLeaves`, `PartialShape`, `Fluid`, `NonOccluding`, `Air`。 |
 | [`LeavesCullMode`](src/types.rs) | 树叶剔除模式：`Fancy`（原版双面双透）、`SingleFace`（接触面单面保留，防闪烁）、`Fast`（不透明壳体互剔）、`None`。 |

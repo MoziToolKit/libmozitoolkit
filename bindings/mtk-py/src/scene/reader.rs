@@ -331,7 +331,7 @@ pub fn load_and_mesh_scene_package<'py>(
             let mut world = mtk_voxel::VoxelWorld::from_storage(
                 storage,
                 Some(cfg),
-                Some(crate::cull::shared_face_culler()),
+                Some(crate::shared_face_culler()),
                 eff_models.clone(),
             );
             world.num_threads = threads;

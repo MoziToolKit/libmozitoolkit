@@ -1,10 +1,10 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use super::types::{
-    DiscoveredMod, LOADER_FABRIC, LOADER_FORGE, LOADER_NEOFORGE, LOADER_QUILT, LOADER_VANILLA,
+use super::{
+    is_disabled_ext, sorted_dir_entries, DiscoveredMod, LOADER_FABRIC, LOADER_FORGE,
+    LOADER_NEOFORGE, LOADER_QUILT, LOADER_VANILLA,
 };
-use super::util::{is_disabled_ext, sorted_dir_entries};
 
 /// Maps a raw loader label or component UID substring to a canonical loader name.
 pub(super) fn detect_loader_from_label(raw: &str) -> &'static str {
