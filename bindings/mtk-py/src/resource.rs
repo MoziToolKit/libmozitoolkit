@@ -153,10 +153,19 @@ impl PyPrecompileResult {
 }
 
 /// Reader and inspector for precompiled `.mtkcache` packages.
+///
+/// Lazily memoizes decoded models, atlas, biome resolver, colormaps, and CTM solver
+/// inside Rust (`OnceLock`), so all DCC hosts get O(1) reuse without maintaining
+/// per-asset global caches in Python.
 #[pyclass(name = "AssetCache")]
 pub struct PyAssetCache {
     pub(crate) inner: libmtk::AssetCacheReader,
     package_path: String,
+    models_cache: std::sync::OnceLock<Py<crate::model::PyBakedModelDatabase>>,
+    atlas_cache: std::sync::OnceLock<Py<crate::texture::PyBakedAtlas>>,
+    biome_cache: std::sync::OnceLock<Py<crate::material::PyBiomeResolver>>,
+    colormaps_cache: std::sync::OnceLock<Option<Py<crate::material::PyVanillaColormaps>>>,
+    ctm_cache: std::sync::OnceLock<Option<Py<crate::ctm::PyCtmSolver>>>,
 }
 
 #[pymethods]
@@ -169,6 +178,11 @@ impl PyAssetCache {
         Ok(Self {
             inner: reader,
             package_path: path.to_string(),
+            models_cache: std::sync::OnceLock::new(),
+            atlas_cache: std::sync::OnceLock::new(),
+            biome_cache: std::sync::OnceLock::new(),
+            colormaps_cache: std::sync::OnceLock::new(),
+            ctm_cache: std::sync::OnceLock::new(),
         })
     }
 
@@ -205,19 +219,26 @@ impl PyAssetCache {
         Ok(dict)
     }
 
-    /// Loads baked model database directly from package.
-    pub fn load_models(&self) -> PyResult<crate::model::PyBakedModelDatabase> {
-        let db = self
-            .inner
-            .load_models()
-            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
-        Ok(crate::model::PyBakedModelDatabase {
-            inner: std::sync::Arc::new(db),
-        })
+    /// Loads baked model database directly from package (memoized in Rust).
+    pub fn load_models(&self, py: Python<'_>) -> PyResult<Py<crate::model::PyBakedModelDatabase>> {
+        if let Some(cached) = self.models_cache.get() {
+            return Ok(cached.clone_ref(py));
+        }
+        let db = std::sync::Arc::new(
+            self.inner
+                .load_models()
+                .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?,
+        );
+        let obj = Py::new(py, crate::model::PyBakedModelDatabase { inner: db })?;
+        let _ = self.models_cache.set(obj.clone_ref(py));
+        Ok(obj)
     }
 
-    /// Loads baked atlas address map directly from package.
-    pub fn load_atlas(&self) -> PyResult<crate::texture::PyBakedAtlas> {
+    /// Loads baked atlas address map directly from package (memoized in Rust).
+    pub fn load_atlas(&self, py: Python<'_>) -> PyResult<Py<crate::texture::PyBakedAtlas>> {
+        if let Some(cached) = self.atlas_cache.get() {
+            return Ok(cached.clone_ref(py));
+        }
         let map = self
             .inner
             .load_atlas_mapping()
@@ -229,7 +250,7 @@ impl PyAssetCache {
             .ok()
             .flatten()
             .map(std::sync::Arc::new);
-        Ok(crate::texture::PyBakedAtlas {
+        let atlas = crate::texture::PyBakedAtlas {
             inner: mtk_texture::BakedAtlas {
                 chunks: Vec::new(),
                 address_map: map,
@@ -237,25 +258,49 @@ impl PyAssetCache {
             },
             banner_baker,
             painting_variants,
-        })
+        };
+        let obj = Py::new(py, atlas)?;
+        let _ = self.atlas_cache.set(obj.clone_ref(py));
+        Ok(obj)
     }
 
-    /// Loads biome resolver directly from package.
-    pub fn load_biome_resolver(&self) -> PyResult<crate::material::PyBiomeResolver> {
+    /// Loads biome resolver directly from package (memoized in Rust).
+    pub fn load_biome_resolver(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<Py<crate::material::PyBiomeResolver>> {
+        if let Some(cached) = self.biome_cache.get() {
+            return Ok(cached.clone_ref(py));
+        }
         let resolver = self
             .inner
             .load_biome_resolver()
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
-        Ok(crate::material::PyBiomeResolver { inner: resolver })
+        let obj = Py::new(py, crate::material::PyBiomeResolver { inner: resolver })?;
+        let _ = self.biome_cache.set(obj.clone_ref(py));
+        Ok(obj)
     }
 
-    /// Loads colormaps from the asset cache package.
-    pub fn load_colormaps(&self) -> PyResult<Option<crate::material::PyVanillaColormaps>> {
+    /// Loads colormaps from the asset cache package (memoized in Rust).
+    pub fn load_colormaps(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<Option<Py<crate::material::PyVanillaColormaps>>> {
+        if let Some(cached) = self.colormaps_cache.get() {
+            return Ok(cached.as_ref().map(|c| c.clone_ref(py)));
+        }
         let cms = self
             .inner
             .load_colormaps()
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
-        Ok(cms.map(|c| crate::material::PyVanillaColormaps { inner: c }))
+        let obj = match cms {
+            Some(c) => Some(Py::new(py, crate::material::PyVanillaColormaps { inner: c })?),
+            None => None,
+        };
+        let _ = self
+            .colormaps_cache
+            .set(obj.as_ref().map(|c| c.clone_ref(py)));
+        Ok(obj)
     }
 
     /// Returns whether this asset cache carries packaged CTM rules.
@@ -263,15 +308,22 @@ impl PyAssetCache {
         self.inner.package_reader().has_chunk("ctm/rules")
     }
 
-    /// Loads CTM solver directly from package if CTM rules are present.
-    pub fn load_ctm_solver(&self) -> PyResult<Option<crate::ctm::PyCtmSolver>> {
+    /// Loads CTM solver directly from package if CTM rules are present (memoized in Rust).
+    pub fn load_ctm_solver(&self, py: Python<'_>) -> PyResult<Option<Py<crate::ctm::PyCtmSolver>>> {
+        if let Some(cached) = self.ctm_cache.get() {
+            return Ok(cached.as_ref().map(|s| s.clone_ref(py)));
+        }
         let solver = self
             .inner
             .load_ctm_solver()
-            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
-        Ok(solver.map(|s| crate::ctm::PyCtmSolver {
-            inner: std::sync::Arc::new(s),
-        }))
+            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?
+            .map(std::sync::Arc::new);
+        let obj = match solver {
+            Some(s) => Some(Py::new(py, crate::ctm::PyCtmSolver { inner: s })?),
+            None => None,
+        };
+        let _ = self.ctm_cache.set(obj.as_ref().map(|s| s.clone_ref(py)));
+        Ok(obj)
     }
 
     /// Loads raw atlas mapping JSON string directly from package.

@@ -527,4 +527,121 @@ impl PyLiveSyncSession {
             )
             .map_err(pyo3::exceptions::PyRuntimeError::new_err)
     }
+
+    /// Unified Data-In / Data-Out connect entrypoint.
+    ///
+    /// Automatically parses cached metadata (`cached_state_hash` hex string or int,
+    /// 6-int `cached_bounds`), verifies the companion `point_cloud` sparse state hash
+    /// natively in Rust, and chooses 0ms `start_with_cache` vs full-baseline `start`.
+    /// Returns `True` if 0ms fast-reconnect was verified and used, `False` for full baseline.
+    #[pyo3(signature = (
+        url="ws://127.0.0.1:21924",
+        auto_reconnect=true,
+        max_reconnect_attempts=5,
+        auth_token=None,
+        cached_uuid=None,
+        cached_epoch=0,
+        cached_sequence=0,
+        cached_state_hash=None,
+        cached_dimension="minecraft:overworld",
+        cached_bounds=None,
+        point_cloud=None
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    pub fn connect_auto(
+        &mut self,
+        py: Python<'_>,
+        url: &str,
+        auto_reconnect: bool,
+        max_reconnect_attempts: usize,
+        auth_token: Option<&str>,
+        cached_uuid: Option<&str>,
+        cached_epoch: u64,
+        cached_sequence: u64,
+        cached_state_hash: Option<&Bound<'_, PyAny>>,
+        cached_dimension: &str,
+        cached_bounds: Option<[i32; 6]>,
+        point_cloud: Option<&crate::point_cloud::PyVoxelPointCloud>,
+    ) -> PyResult<bool> {
+        let parsed_hash: u64 = match cached_state_hash {
+            None => 0,
+            Some(obj) => {
+                if let Ok(v) = obj.extract::<u64>() {
+                    v
+                } else if let Ok(s) = obj.extract::<String>() {
+                    let trimmed = s.trim();
+                    if let Some(hex) = trimmed
+                        .strip_prefix("0x")
+                        .or_else(|| trimmed.strip_prefix("0X"))
+                    {
+                        u64::from_str_radix(hex, 16).unwrap_or(0)
+                    } else {
+                        trimmed.parse::<u64>().unwrap_or(0)
+                    }
+                } else {
+                    0
+                }
+            }
+        };
+
+        let mut can_fast = false;
+        let mut min_pos = glam::IVec3::ZERO;
+        let mut size = glam::IVec3::ZERO;
+        let dim = if cached_dimension.trim().is_empty() {
+            "minecraft:overworld"
+        } else {
+            cached_dimension
+        };
+
+        if let (Some(uuid_str), Some(bounds), Some(pc)) = (cached_uuid, cached_bounds, point_cloud)
+        {
+            if !uuid_str.is_empty()
+                && parsed_hash != 0
+                && bounds[3] > 0
+                && bounds[4] > 0
+                && bounds[5] > 0
+            {
+                min_pos = glam::IVec3::new(bounds[0], bounds[1], bounds[2]);
+                size = glam::IVec3::new(bounds[3], bounds[4], bounds[5]);
+                let computed = py.detach(|| {
+                    pc.compute_sparse_state_hash(
+                        (min_pos.x, min_pos.y, min_pos.z),
+                        (size.x, size.y, size.z),
+                        dim,
+                    )
+                });
+                if computed == parsed_hash {
+                    can_fast = true;
+                }
+            }
+        }
+
+        self.inner.set_auth_token(auth_token.unwrap_or(""));
+        if can_fast {
+            if let Some(pc) = point_cloud {
+                self.inner.load_from_point_cloud(&pc.inner);
+            }
+            let uuid_bytes = parse_uuid_hex(cached_uuid.unwrap_or(""));
+            self.inner
+                .start_with_cache(
+                    url,
+                    auto_reconnect,
+                    max_reconnect_attempts,
+                    uuid_bytes,
+                    cached_epoch,
+                    cached_sequence,
+                    min_pos,
+                    size,
+                    parsed_hash,
+                    dim.to_string(),
+                )
+                .map_err(pyo3::exceptions::PyRuntimeError::new_err)?;
+            Ok(true)
+        } else {
+            self.inner
+                .start(url, auto_reconnect, max_reconnect_attempts)
+                .map_err(pyo3::exceptions::PyRuntimeError::new_err)?;
+            Ok(false)
+        }
+    }
 }
