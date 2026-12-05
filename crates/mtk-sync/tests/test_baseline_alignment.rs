@@ -112,7 +112,8 @@ fn test_unaligned_selection_with_multi_biomes_validates_state_hash() {
         },
         entity_json: None,
     });
-    let expected_hash = compute_sparse_state_hash(min_pos, size, "minecraft:overworld", entries);
+    let expected_hash =
+        compute_sparse_state_hash(min_pos, size, "minecraft:overworld", entries, &[]);
 
     send_baseline(&session, min_pos, size, &voxels, &biomes, 8, expected_hash);
 
@@ -155,7 +156,8 @@ fn test_arbitrary_unaligned_multi_biome_selection_quart_grid() {
             entity_json: None,
         },
     ];
-    let expected_hash = compute_sparse_state_hash(min_pos, size, "minecraft:overworld", entries);
+    let expected_hash =
+        compute_sparse_state_hash(min_pos, size, "minecraft:overworld", entries, &[]);
 
     send_baseline(&session, min_pos, size, &voxels, &biomes, 8, expected_hash);
 
@@ -178,6 +180,7 @@ fn test_superseded_baseline_frames_are_ignored() {
         size,
         "minecraft:overworld",
         std::iter::empty::<SparseBlockEntry>(),
+        &[],
     );
     let (payload, chunk_hash) = build_chunk(&voxels, &[]);
     let block_palette = vec!["minecraft:air".to_string(), "minecraft:stone".to_string()];
@@ -290,6 +293,7 @@ fn test_partial_section_biomes_are_filled_from_nearest_sample() {
         size,
         "minecraft:overworld",
         std::iter::empty::<SparseBlockEntry>(),
+        &[],
     );
 
     send_baseline(&session, min_pos, size, &voxels, &biomes, 8, expected_hash);
@@ -464,6 +468,7 @@ fn test_negative_unaligned_selection_with_multi_biomes_end_to_end() {
         &raw_biomes,
         &biome_to_name,
         &std::collections::HashMap::new(),
+        &[],
     );
 
     // 2. Encode baseline from raw (server path)
@@ -475,6 +480,7 @@ fn test_negative_unaligned_selection_with_multi_biomes_end_to_end() {
         &state_to_name,
         &raw_biomes,
         &biome_to_name,
+        &[],
         &[],
         &config,
     )

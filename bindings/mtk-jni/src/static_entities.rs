@@ -11,7 +11,7 @@ use jni::JNIEnv;
 use crate::convert::extract_string_array;
 use crate::server::SERVERS;
 
-fn decode_nbt_entities(
+pub(crate) fn decode_nbt_entities(
     env: &mut JNIEnv,
     uuids: &JObjectArray,
     nbt_payloads: &JObjectArray,
@@ -97,32 +97,34 @@ pub extern "system" fn Java_com_mozi1924_yefira_encoder_NativeSync_nativeServerG
     strings_to_jobject_array(&mut env, &ids)
 }
 
-/// Decodes raw Minecraft entity NBT payloads and publishes them as a baseline static entity batch.
-/// Pass `client_id <= 0` to broadcast to all connected clients.
+/// Invalidates the server's cached authoritative `state_hash` so the next handshake requires
+/// a fresh baseline rather than 0ms fast-reconnect.
 #[no_mangle]
-pub extern "system" fn Java_com_mozi1924_yefira_encoder_NativeSync_nativeServerPublishBaselineStaticEntities(
-    mut env: JNIEnv,
+pub extern "system" fn Java_com_mozi1924_yefira_encoder_NativeSync_nativeServerInvalidateStateHash(
+    _env: JNIEnv,
     _class: JClass,
     handle: jlong,
-    client_id: jlong,
-    uuids: JObjectArray,
-    nbt_payloads: JObjectArray,
+) {
+    if let Some(server) = SERVERS.get(handle as u64) {
+        server.invalidate_state_hash();
+    }
+}
+
+/// Returns `true` when the server currently holds a non-zero cached `state_hash` for the
+/// active selection.
+#[no_mangle]
+pub extern "system" fn Java_com_mozi1924_yefira_encoder_NativeSync_nativeServerHasValidStateHash(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
 ) -> jboolean {
-    let Some(server) = SERVERS.get(handle as u64) else {
-        return JNI_FALSE;
-    };
-    let entities = decode_nbt_entities(&mut env, &uuids, &nbt_payloads);
-    let target = if client_id > 0 {
-        Some(client_id as u64)
+    let valid = SERVERS
+        .get(handle as u64)
+        .is_some_and(|s| s.has_valid_state_hash());
+    if valid {
+        JNI_TRUE
     } else {
-        None
-    };
-    match server.publish_baseline_static_entities(target, entities) {
-        Ok(()) => JNI_TRUE,
-        Err(err) => {
-            eprintln!("[mtk-jni] nativeServerPublishBaselineStaticEntities failed: {err}");
-            JNI_FALSE
-        }
+        JNI_FALSE
     }
 }
 

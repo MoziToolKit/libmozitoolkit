@@ -230,6 +230,7 @@ impl PyLiveSyncServer {
                 &raw_biomes,
                 &biome_palette,
                 &entities,
+                &[],
             )
             .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("{:?}", e)))
     }

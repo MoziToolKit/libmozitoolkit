@@ -321,41 +321,46 @@ pub(crate) fn handle_baseline_end(
                 };
 
                 let rc = state.region_chunks.load(Ordering::Relaxed);
-                let (ready_event, built_sections) = {
+                let center_chunk = if state.size.x > 0 && state.size.z > 0 {
+                    Some((
+                        (state.min_pos.x + state.size.x / 2).div_euclid(16),
+                        (state.min_pos.z + state.size.z / 2).div_euclid(16),
+                    ))
+                } else {
+                    None
+                };
+
+                let (deferred_unified_event, built_sections) = {
                     let mut w = lock_world_write(world);
                     let count = w.storage.sections.len();
                     if rc >= 1 {
                         let _ = w.rebuild_sections_only(Some(&progress_cb));
-                        let coords = w.active_regions(rc, None).unwrap_or_default();
-                        let regions: Vec<((i32, i32), Option<mtk_core::MeshData>)> = coords
-                            .into_iter()
-                            .map(|(rx, rz)| {
-                                ((rx, rz), w.assemble_region(rx, rz, rc).ok().flatten())
-                            })
-                            .collect();
+                        let coords = w.active_regions(rc, center_chunk).unwrap_or_default();
                         let profile = w.last_profile.clone();
                         let gen = generation_atomic.fetch_add(1, Ordering::SeqCst) + 1;
-                        (
-                            SyncEvent::RegionMeshesReady {
+                        let mut profile_opt = profile;
+                        for (idx, (rx, rz)) in coords.into_iter().enumerate() {
+                            let mesh = w.assemble_region(rx, rz, rc).ok().flatten();
+                            let _ = event_sender.send(SyncEvent::RegionMeshesReady {
                                 region_chunks: rc,
-                                regions,
-                                is_full_sync: true,
+                                regions: vec![((rx, rz), mesh)],
+                                is_full_sync: idx == 0,
                                 generation: gen,
-                                profile,
-                            },
-                            count,
-                        )
+                                profile: profile_opt.take(),
+                            });
+                        }
+                        (None, count)
                     } else {
                         let _ = w.rebuild_all_with_progress(Some(&progress_cb));
                         let mesh = w.get_world_mesh().cloned().unwrap_or_default();
                         let profile = w.last_profile.clone();
                         let gen = generation_atomic.fetch_add(1, Ordering::SeqCst) + 1;
                         (
-                            SyncEvent::WorldMeshReady {
+                            Some(SyncEvent::WorldMeshReady {
                                 mesh,
                                 generation: gen,
                                 profile,
-                            },
+                            }),
                             count,
                         )
                     }
@@ -363,7 +368,9 @@ pub(crate) fn handle_baseline_end(
 
                 if replay_gap {
                     state.awaiting_baseline();
-                    let _ = event_sender.send(ready_event);
+                    if let Some(ev) = deferred_unified_event {
+                        let _ = event_sender.send(ev);
+                    }
                     let _ = event_sender.send(SyncEvent::StreamFinished { built_sections });
                     send_resync_request(
                         state,
@@ -396,7 +403,9 @@ pub(crate) fn handle_baseline_end(
                             );
                         }
                     }
-                    let _ = event_sender.send(ready_event);
+                    if let Some(ev) = deferred_unified_event {
+                        let _ = event_sender.send(ev);
+                    }
                     let _ = event_sender.send(SyncEvent::StreamFinished { built_sections });
                 }
             }

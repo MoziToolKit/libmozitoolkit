@@ -98,6 +98,7 @@ fn test_ipc_only_server_discovery_baseline_delta_and_optional_token() {
             &raw_biomes,
             &biome_to_name,
             &[],
+            &[],
         )
         .expect("IPC baseline submit must succeed");
 

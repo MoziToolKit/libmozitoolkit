@@ -191,7 +191,25 @@ pub fn encode_baseline_from_storage(
     }
     let biome_palette = biome_builder.finish(Some("minecraft:plains"));
 
-    // 3. Compute authoritative state_hash
+    // 3. Collect in-bounds static entities & compute authoritative state_hash
+    let max_x = min_pos.x + size.x;
+    let max_y = min_pos.y + size.y;
+    let max_z = min_pos.z + size.z;
+    let static_entities: Vec<mtk_model::StaticEntityData> = storage
+        .sections
+        .values()
+        .flat_map(|sec| sec.static_entities.iter())
+        .filter(|se| {
+            let [wx, wy, wz] = se.block_pos;
+            wx >= min_pos.x
+                && wx < max_x
+                && wy >= min_pos.y
+                && wy < max_y
+                && wz >= min_pos.z
+                && wz < max_z
+        })
+        .cloned()
+        .collect();
     let state_hash = compute_sparse_state_hash_for_storage(storage, min_pos, size, dimension);
 
     // 4. Delegate to chunking assembly
@@ -205,12 +223,14 @@ pub fn encode_baseline_from_storage(
         biome_palette,
         quart_biome_indices,
         block_entities,
+        static_entities,
         state_hash,
         config,
     )
 }
 
 /// Encodes raw memory arrays into a canonical RFC v3.1 baseline stream (ideal for JNI / low-overhead FFI).
+#[allow(clippy::too_many_arguments)]
 pub fn encode_baseline_from_raw(
     min_pos: IVec3,
     size: IVec3,
@@ -220,6 +240,7 @@ pub fn encode_baseline_from_raw(
     raw_biomes: &[u32],
     biome_to_name: &[String],
     block_entities: &[(IVec3, Vec<u8>)], // Relative coords + raw uncompressed NBT bytes
+    static_entities: &[mtk_model::StaticEntityData],
     config: &BaselineEncoderConfig,
 ) -> Result<BaselineStream, ProtocolError> {
     let total_voxels = validate_baseline_bounds(size)?;
@@ -277,13 +298,24 @@ pub fn encode_baseline_from_raw(
     }
     let biome_palette = biome_builder.finish(Some("minecraft:plains"));
 
-    // 3. Compute state hash using the canonical SSOT calculator (voxels + biomes only;
-    //    Protocol v7 block entities are raw NBT decoded on the client side).
-    let empty_entities: HashMap<IVec3, &str> = HashMap::new();
+    // 3. Compute state hash using the canonical SSOT calculator (voxels + biomes + decoded
+    //    BlockEntity visual JSON + sorted StaticEntity visual JSON).
     let raw_block_entities: Vec<(IVec3, Vec<u8>)> = block_entities
         .iter()
         .filter(|(_, nbt)| !nbt.is_empty())
         .cloned()
+        .collect();
+
+    let decoded_block_entities: HashMap<IVec3, String> = raw_block_entities
+        .iter()
+        .filter_map(|(rel_pos, nbt)| {
+            mtk_save::decode_block_entity_nbt(nbt, i32::MAX)
+                .map(|be| (*rel_pos, be.to_visual_json()))
+        })
+        .collect();
+    let entity_refs: HashMap<IVec3, &str> = decoded_block_entities
+        .iter()
+        .map(|(&pos, json)| (pos, json.as_str()))
         .collect();
 
     let state_hash = compute_sparse_state_hash_from_raw(
@@ -294,7 +326,8 @@ pub fn encode_baseline_from_raw(
         state_to_name,
         raw_biomes,
         biome_to_name,
-        &empty_entities,
+        &entity_refs,
+        static_entities,
     );
 
     // 4. Delegate to chunking assembly
@@ -308,11 +341,13 @@ pub fn encode_baseline_from_raw(
         biome_palette,
         quart_biome_indices,
         raw_block_entities,
+        static_entities.to_vec(),
         state_hash,
         config,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn assemble_baseline_stream(
     min_pos: IVec3,
     size: IVec3,
@@ -323,6 +358,7 @@ fn assemble_baseline_stream(
     biome_palette: Vec<String>,
     quart_biome_indices: Vec<u16>,
     block_entities: Vec<(IVec3, Vec<u8>)>,
+    static_entities: Vec<mtk_model::StaticEntityData>,
     state_hash: u64,
     config: &BaselineEncoderConfig,
 ) -> Result<BaselineStream, ProtocolError> {
@@ -492,7 +528,22 @@ fn assemble_baseline_stream(
         }
     }
 
-    // 4. BASELINE_END must be sent after all payload chunks and entities
+    // 4. Optional BASELINE_STATIC_ENTITIES (chunked <= 256 per frame, sent before BASELINE_END
+    //    so client BaselineAssembler::finalize validates and meshes voxels + static entities in one pass)
+    const MAX_STATIC_ENTITIES_PER_FRAME: usize = 256;
+    if !static_entities.is_empty() {
+        let mut iter = static_entities.into_iter().peekable();
+        while iter.peek().is_some() {
+            let batch: Vec<_> = iter.by_ref().take(MAX_STATIC_ENTITIES_PER_FRAME).collect();
+            packets.push(Packet::BaselineStaticEntities {
+                epoch: config.epoch,
+                snapshot_uuid: config.snapshot_uuid,
+                entities: batch,
+            });
+        }
+    }
+
+    // 5. BASELINE_END must be sent after all payload chunks and entities
     packets.push(end_packet);
 
     Ok(BaselineStream {

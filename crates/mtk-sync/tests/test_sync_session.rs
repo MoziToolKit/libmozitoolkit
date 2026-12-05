@@ -74,6 +74,7 @@ fn test_baseline_assembly_and_meshing() {
             biome: "minecraft:plains",
             entity_json: None,
         }],
+        &[],
     );
 
     // 1. Send Welcome -> FullBaselineRequired
@@ -167,6 +168,7 @@ fn test_delta_staging_and_replay_after_baseline() {
         size,
         "minecraft:overworld",
         std::iter::empty::<SparseBlockEntry>(),
+        &[],
     );
 
     // Welcome
@@ -271,6 +273,7 @@ fn test_staged_palette_update_delta_and_block_entity_replayed_after_baseline() {
         size,
         "minecraft:overworld",
         std::iter::empty::<SparseBlockEntry>(),
+        &[],
     );
 
     session.process_packet_direct(Packet::Welcome {

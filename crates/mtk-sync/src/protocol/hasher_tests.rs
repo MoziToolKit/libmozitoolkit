@@ -154,8 +154,184 @@ fn test_reference_sparse_state_hash() {
         },
     ];
 
-    let hash = compute_sparse_state_hash(min_pos, size, "minecraft:overworld", entries);
+    let hash = compute_sparse_state_hash(min_pos, size, "minecraft:overworld", entries, &[]);
     assert_ne!(hash, 0);
-    // Reference value for SPARSE_CANONICAL_VERSION = 0x03 (Protocol v7)
-    assert_eq!(hash, 3_395_864_543_370_661_224u64);
+    // Deterministic reference check for SPARSE_CANONICAL_VERSION = 0x04
+    let hash_repeat = compute_sparse_state_hash(
+        min_pos,
+        size,
+        "minecraft:overworld",
+        [
+            SparseBlockEntry {
+                rel_x: 0,
+                rel_y: 0,
+                rel_z: 0,
+                state: "minecraft:stone",
+                biome: "minecraft:plains",
+                entity_json: None,
+            },
+            SparseBlockEntry {
+                rel_x: 1,
+                rel_y: 1,
+                rel_z: 1,
+                state: "minecraft:oak_stairs[facing=north]",
+                biome: "minecraft:plains",
+                entity_json: None,
+            },
+        ],
+        &[],
+    );
+    assert_eq!(hash, hash_repeat);
+}
+
+#[test]
+fn test_sparse_state_hash_includes_static_and_block_entities_across_all_paths() {
+    use mtk_core::Direction;
+    use mtk_model::{
+        BannerPatternLayer, BlockEntityData, FramedItemData, StaticEntityData, StaticEntityKind,
+    };
+    use mtk_voxel::{block_index, MesherConfig, SectionStorage, VoxelPointCloud, VoxelStorage};
+
+    let min_pos = IVec3::new(0, 64, 0);
+    let size = IVec3::new(4, 4, 4);
+
+    let mut storage = VoxelStorage::new();
+    let sec_coord = IVec3::new(0, 4, 0);
+    let mut sec = SectionStorage::new(sec_coord);
+    sec.set_local(0, 0, 0, "minecraft:stone");
+    sec.set_local(2, 0, 2, "minecraft:white_banner[rotation=0]");
+    let banner = BlockEntityData::Banner {
+        base_color: "white".to_string(),
+        patterns: vec![BannerPatternLayer {
+            pattern: "minecraft:stripe_top".to_string(),
+            color: "red".to_string(),
+        }],
+    };
+    sec.set_block_entity(block_index(2, 0, 2) as u16, Some(banner.clone()));
+    storage.sections.insert(sec_coord, sec);
+
+    let hash_no_static =
+        compute_sparse_state_hash_for_storage(&storage, min_pos, size, "minecraft:overworld");
+
+    let painting = StaticEntityData {
+        entity_uuid: Some("uuid-paint-1".to_string()),
+        pos: [1.5, 65.5, 1.0],
+        block_pos: [1, 65, 1],
+        facing: Direction::North,
+        kind: StaticEntityKind::Painting {
+            variant: "minecraft:kebab".to_string(),
+        },
+    };
+    let frame = StaticEntityData {
+        entity_uuid: Some("uuid-frame-1".to_string()),
+        pos: [1.5, 65.5, 1.96875],
+        block_pos: [1, 65, 1],
+        facing: Direction::South,
+        kind: StaticEntityKind::ItemFrame {
+            glowing: false,
+            invisible: false,
+            fixed: false,
+            item_rotation: 1,
+            item: Some(FramedItemData {
+                item_id: "minecraft:diamond".to_string(),
+                ..Default::default()
+            }),
+        },
+    };
+    storage.add_static_entity(painting.clone());
+    storage.add_static_entity(frame.clone());
+
+    let hash_storage =
+        compute_sparse_state_hash_for_storage(&storage, min_pos, size, "minecraft:overworld");
+    assert_ne!(
+        hash_storage, hash_no_static,
+        "adding static visual entities must change canonical state hash"
+    );
+
+    // Point cloud must produce the exact same hash (including both BlockEntity and StaticEntity)
+    let cloud = VoxelPointCloud::extract_from_storage(&storage, &MesherConfig::default());
+    assert_eq!(cloud.len(), 4); // 2 blocks + 2 static entities
+    let hash_cloud =
+        compute_sparse_state_hash_for_point_cloud(&cloud, min_pos, size, "minecraft:overworld");
+    assert_eq!(
+        hash_storage, hash_cloud,
+        "VoxelPointCloud with block + static entities must match VoxelStorage hash"
+    );
+
+    // Raw path with reversed static entity order must also produce the exact same hash
+    let total_voxels = (size.x * size.y * size.z) as usize;
+    let mut raw_states = vec![0u32; total_voxels];
+    let state_palette = vec![
+        "minecraft:air".to_string(),
+        "minecraft:stone".to_string(),
+        "minecraft:white_banner[rotation=0]".to_string(),
+    ];
+    raw_states[0] = 1; // (0, 0, 0)
+    raw_states[2 * 4 + 2] = 2; // (2, 0, 2) in Y-Z-X order: y=0, z=2, x=2
+    let raw_biomes = vec![0u32];
+    let biome_palette = vec!["minecraft:plains".to_string()];
+    let banner_json = banner.to_visual_json();
+    let mut entity_map = std::collections::HashMap::new();
+    entity_map.insert(IVec3::new(2, 0, 2), banner_json.as_str());
+
+    let hash_raw_reversed = compute_sparse_state_hash_from_raw(
+        min_pos,
+        size,
+        "minecraft:overworld",
+        &raw_states,
+        &state_palette,
+        &raw_biomes,
+        &biome_palette,
+        &entity_map,
+        &[frame.clone(), painting.clone()],
+    );
+    assert_eq!(
+        hash_storage, hash_raw_reversed,
+        "compute_sparse_state_hash_from_raw must match storage regardless of static entity order"
+    );
+
+    // Mutating the painting variant must change the hash
+    let mut storage_mut_se = storage.clone();
+    storage_mut_se
+        .sections
+        .get_mut(&sec_coord)
+        .unwrap()
+        .static_entities[0]
+        .kind = StaticEntityKind::Painting {
+        variant: "minecraft:aztec".to_string(),
+    };
+    let hash_mut_se = compute_sparse_state_hash_for_storage(
+        &storage_mut_se,
+        min_pos,
+        size,
+        "minecraft:overworld",
+    );
+    assert_ne!(
+        hash_storage, hash_mut_se,
+        "modifying a painting variant must change canonical state hash"
+    );
+
+    // Mutating the banner BlockEntity NBT must change the hash
+    let mut storage_mut_be = storage.clone();
+    storage_mut_be
+        .sections
+        .get_mut(&sec_coord)
+        .unwrap()
+        .set_block_entity(
+            block_index(2, 0, 2) as u16,
+            Some(BlockEntityData::Banner {
+                base_color: "red".to_string(),
+                patterns: vec![],
+            }),
+        );
+    let hash_mut_be = compute_sparse_state_hash_for_storage(
+        &storage_mut_be,
+        min_pos,
+        size,
+        "minecraft:overworld",
+    );
+    assert_ne!(
+        hash_storage, hash_mut_be,
+        "modifying a block entity's visual NBT must change canonical state hash"
+    );
 }

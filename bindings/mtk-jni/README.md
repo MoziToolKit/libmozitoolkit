@@ -105,7 +105,8 @@ public static native boolean nativeServerSubmitBaseline(
     String dimension,
     int[] rawStates, String[] statePalette,
     int[] rawBiomes, String[] biomePalette,
-    int[] entityCoords, byte[][] entityPayloads
+    int[] entityCoords, byte[][] entityPayloads,
+    String[] staticEntityUuids, byte[][] staticEntityNbts
 );
 
 // 增量变动批量广播（自动注册调色板并下发 DeltaOp / DeltaBlockEntity 原生 NBT 载荷）
@@ -127,16 +128,14 @@ public static native String[] nativeServerGetSubscribedEntities(long handle);
 // 查询所有已连接客户端在 Hello 握手中声明的实体方块类型并集（如 minecraft:banner, yuushya:showblockentity）
 public static native String[] nativeServerGetSubscribedBlockEntities(long handle);
 
-// 将原版实体 NBT（entity.saveWithoutId）交由 Rust 统一解码并推送全量静态实体基线（0x13）
-// clientId <= 0 时广播给所有客户端
-public static native boolean nativeServerPublishBaselineStaticEntities(
-    long handle, long clientId, String[] uuids, byte[][] nbtPayloads
-);
-
-// 增量推送静态实体新增/更新（原版 NBT）与 UUID 删除（0x14）
+// 增量推送静态实体新增/更新（原版 NBT）与 UUID 删除（0x14），并自动失效服务端 state_hash
 public static native boolean nativeServerPushStaticEntityDelta(
     long handle, String[] upsertUuids, byte[][] upsertNbtPayloads, String[] removalUuids
 );
+
+// 显式失效服务端缓存的 state_hash（用于无客户端连接期间的离线编辑防护）与查询状态
+public static native void nativeServerInvalidateStateHash(long handle);
+public static native boolean nativeServerHasValidStateHash(long handle);
 ```
 
 ### 2.5 Protocol v5 事件轮询

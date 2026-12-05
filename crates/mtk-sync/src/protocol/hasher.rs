@@ -7,9 +7,9 @@ use xxhash_rust::xxh64::Xxh64;
 
 use mtk_model::normalize_canonical_blockstate;
 
-/// Canonical encoding version for sparse state hash: 0x03 (Protocol v7: voxels + biomes only;
-/// block entities are client-decoded from native NBT streams).
-pub const SPARSE_CANONICAL_VERSION: u8 = 0x03;
+/// Canonical encoding version for sparse state hash: 0x04 (voxels + biomes + decoded
+/// BlockEntity visual JSON + canonically sorted StaticEntity visual JSON).
+pub const SPARSE_CANONICAL_VERSION: u8 = 0x04;
 
 /// Canonical Sparse Block Entry for authoritative fingerprinting.
 pub struct SparseBlockEntry<'a> {
@@ -26,14 +26,15 @@ pub struct SparseBlockEntry<'a> {
 /// Only non-air blocks are hashed. Air blocks and empty spaces are completely ignored.
 /// Non-air blocks MUST be provided in canonical (Y-slowest, Z-next, X-fastest) order.
 ///
-/// Note: Visual entities (paintings, item frames, armor stands) belong to scene packages (.mtkscene)
-/// and DCC representations, not discrete block voxel state synchronized via RFC v3.1 block delta streams.
-/// Therefore they do not affect `compute_sparse_state_hash`.
+/// Decoded `BlockEntityData` visual JSON is hashed inline per non-air block, and in-bounds
+/// `StaticEntityData` entries (paintings, item frames) are hashed in deterministic
+/// `(block_pos.y, block_pos.z, block_pos.x, canonical_json)` order right after the block stream.
 pub fn compute_sparse_state_hash<'a, I>(
     min_pos: IVec3,
     size: IVec3,
     dimension_str: &str,
     non_air_blocks: I,
+    static_entities: &[mtk_model::StaticEntityData],
 ) -> u64
 where
     I: IntoIterator<Item = SparseBlockEntry<'a>>,
@@ -81,11 +82,54 @@ where
         }
     }
 
+    // 3. Canonically sorted static visual entities inside the bounding volume
+    let static_entries: Vec<([i32; 3], String)> = static_entities
+        .iter()
+        .map(|se| (se.block_pos, se.to_visual_json()))
+        .collect();
+    hash_static_entities(&mut hasher, min_pos, size, static_entries);
+
     hasher.digest()
+}
+
+fn hash_static_entities(
+    hasher: &mut Xxh64,
+    min_pos: IVec3,
+    size: IVec3,
+    mut entries: Vec<([i32; 3], String)>,
+) {
+    let max_x = min_pos.x + size.x;
+    let max_y = min_pos.y + size.y;
+    let max_z = min_pos.z + size.z;
+
+    entries.retain(|([wx, wy, wz], _)| {
+        *wx >= min_pos.x
+            && *wx < max_x
+            && *wy >= min_pos.y
+            && *wy < max_y
+            && *wz >= min_pos.z
+            && *wz < max_z
+    });
+
+    entries.sort_by(|a, b| {
+        a.0[1]
+            .cmp(&b.0[1])
+            .then_with(|| a.0[2].cmp(&b.0[2]))
+            .then_with(|| a.0[0].cmp(&b.0[0]))
+            .then_with(|| a.1.cmp(&b.1))
+    });
+
+    hasher.update(&(entries.len() as u32).to_le_bytes());
+    for (_, json) in entries {
+        let bytes = json.as_bytes();
+        hasher.update(&(bytes.len() as u32).to_le_bytes());
+        hasher.update(bytes);
+    }
 }
 
 /// Computes the authoritative canonical sparse state_hash directly from raw memory arrays.
 /// Guarantees bit-for-bit equivalence with `compute_sparse_state_hash_for_storage`.
+#[allow(clippy::too_many_arguments)]
 pub fn compute_sparse_state_hash_from_raw(
     min_pos: IVec3,
     size: IVec3,
@@ -95,6 +139,7 @@ pub fn compute_sparse_state_hash_from_raw(
     raw_biomes: &[u32],
     biome_palette: &[String],
     entity_map: &std::collections::HashMap<IVec3, &str>,
+    static_entities: &[mtk_model::StaticEntityData],
 ) -> u64 {
     let quart_grid = super::quart::QuartGrid::from_bounds(min_pos, size);
     let total_voxels = (size.x as usize) * (size.y as usize) * (size.z as usize);
@@ -140,7 +185,7 @@ pub fn compute_sparse_state_hash_from_raw(
                 })
             });
 
-    compute_sparse_state_hash(min_pos, size, dimension_str, non_air_iter)
+    compute_sparse_state_hash(min_pos, size, dimension_str, non_air_iter, static_entities)
 }
 
 /// Parses a UUID string in canonical 8-4-4-4-12 or 32-hex-digit form into `(most_sig, least_sig)`.
@@ -327,9 +372,15 @@ pub fn compute_sparse_state_hash_for_storage(
                                 hasher.update(&(biome_bytes.len() as u16).to_le_bytes());
                                 hasher.update(biome_bytes);
 
-                                // Protocol v7: BlockEntities are client-decoded raw NBT streams
-                                // (like StaticEntities) and do not participate in the voxel hash.
-                                hasher.update(&0u32.to_le_bytes());
+                                let local_idx = mtk_voxel::block_index(lx, ly, lz) as u16;
+                                if let Some(be) = sec.get_block_entity(local_idx) {
+                                    let json = be.to_visual_json();
+                                    let json_bytes = json.as_bytes();
+                                    hasher.update(&(json_bytes.len() as u32).to_le_bytes());
+                                    hasher.update(json_bytes);
+                                } else {
+                                    hasher.update(&0u32.to_le_bytes());
+                                }
                             }
                         }
                     }
@@ -338,6 +389,14 @@ pub fn compute_sparse_state_hash_for_storage(
             }
         }
     }
+
+    let static_entries: Vec<([i32; 3], String)> = storage
+        .sections
+        .values()
+        .flat_map(|sec| sec.static_entities.iter())
+        .map(|se| (se.block_pos, se.to_visual_json()))
+        .collect();
+    hash_static_entities(&mut hasher, min_pos, size, static_entries);
 
     hasher.digest()
 }
@@ -369,6 +428,7 @@ pub fn compute_sparse_state_hash_for_point_cloud(
 
     let count = cloud.len();
     if count == 0 {
+        hasher.update(&0u32.to_le_bytes());
         return hasher.digest();
     }
 
@@ -394,7 +454,54 @@ pub fn compute_sparse_state_hash_for_point_cloud(
             .then_with(|| cloud.block_x[a].cmp(&cloud.block_x[b]))
     });
 
+    enum PaletteEntityKind {
+        Static(String),
+        Block(String),
+    }
+
+    let has_entity_indices =
+        cloud.entity_indices.len() == count && !cloud.entity_palette.is_empty();
+    let entity_kinds: Vec<Option<PaletteEntityKind>> = if has_entity_indices {
+        cloud
+            .entity_palette
+            .iter()
+            .map(|json_str| {
+                if let Some(se) = mtk_model::StaticEntityData::from_visual_json(json_str) {
+                    Some(PaletteEntityKind::Static(se.to_visual_json()))
+                } else {
+                    mtk_model::BlockEntityData::from_visual_json(json_str)
+                        .map(|be| PaletteEntityKind::Block(be.to_visual_json()))
+                }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    let mut static_entries: Vec<([i32; 3], String)> = Vec::new();
+
     for i in indices {
+        let mut block_entity_json: Option<&str> = None;
+        if has_entity_indices {
+            let ent_idx = cloud.entity_indices[i];
+            if ent_idx >= 0 {
+                if let Some(Some(kind)) = entity_kinds.get(ent_idx as usize) {
+                    match kind {
+                        PaletteEntityKind::Static(json) => {
+                            static_entries.push((
+                                [cloud.block_x[i], cloud.block_y[i], cloud.block_z[i]],
+                                json.clone(),
+                            ));
+                            continue;
+                        }
+                        PaletteEntityKind::Block(json) => {
+                            block_entity_json = Some(json.as_str());
+                        }
+                    }
+                }
+            }
+        }
+
         let state = cloud.state_at(i).unwrap_or("minecraft:air");
         let norm_state = normalize_canonical_blockstate(state);
         if norm_state == "minecraft:air" {
@@ -426,10 +533,16 @@ pub fn compute_sparse_state_hash_for_point_cloud(
         hasher.update(&(biome_bytes.len() as u16).to_le_bytes());
         hasher.update(biome_bytes);
 
-        // Protocol v7: BlockEntities are client-decoded raw NBT streams and do not affect
-        // the voxel+biome state hash.
-        hasher.update(&0u32.to_le_bytes());
+        if let Some(json) = block_entity_json.filter(|s| !s.trim().is_empty()) {
+            let json_bytes = json.as_bytes();
+            hasher.update(&(json_bytes.len() as u32).to_le_bytes());
+            hasher.update(json_bytes);
+        } else {
+            hasher.update(&0u32.to_le_bytes());
+        }
     }
+
+    hash_static_entities(&mut hasher, min_pos, size, static_entries);
 
     hasher.digest()
 }

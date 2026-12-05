@@ -28,6 +28,7 @@ impl LiveSyncServer {
         raw_biomes: &[u32],
         biome_palette: &[String],
         block_entities: &[(IVec3, Vec<u8>)],
+        static_entities: &[mtk_model::StaticEntityData],
     ) -> Result<u64, ProtocolError> {
         // Unique per baseline so a client assembling a newer stream drops chunks that arrive
         // late from an aborted one.
@@ -54,8 +55,28 @@ impl LiveSyncServer {
             raw_biomes,
             biome_palette,
             block_entities,
+            static_entities,
             &encoder_config,
         )?;
+
+        // Update tracked filled-map references from the baseline static entities
+        {
+            let mut refs = lock_unpoisoned(&self.inner.entity_map_refs);
+            refs.clear();
+            for se in static_entities {
+                if let (
+                    Some(uuid),
+                    mtk_model::StaticEntityKind::ItemFrame {
+                        item: Some(item), ..
+                    },
+                ) = (&se.entity_uuid, &se.kind)
+                {
+                    if let Some(map_id) = item.map_id {
+                        refs.insert(uuid.clone(), map_id);
+                    }
+                }
+            }
+        }
 
         // Update selection context with computed state_hash
         {
@@ -97,63 +118,20 @@ impl LiveSyncServer {
         self.inner.subscribed_block_entities()
     }
 
-    /// Publishes a full baseline batch of static entities (paintings, item frames) to a specific
-    /// client or broadcasts to all connected clients when `client_id` is `None`.
-    pub fn publish_baseline_static_entities(
-        &self,
-        client_id: Option<u64>,
-        entities: Vec<mtk_model::StaticEntityData>,
-    ) -> Result<(), ProtocolError> {
-        {
-            let mut refs = lock_unpoisoned(&self.inner.entity_map_refs);
-            refs.clear();
-            for se in &entities {
-                if let (
-                    Some(uuid),
-                    mtk_model::StaticEntityKind::ItemFrame {
-                        item: Some(item), ..
-                    },
-                ) = (&se.entity_uuid, &se.kind)
-                {
-                    if let Some(map_id) = item.map_id {
-                        refs.insert(uuid.clone(), map_id);
-                    }
-                }
-            }
+    /// Invalidates the cached authoritative `state_hash` so the next handshake requires a fresh
+    /// baseline rather than skipping rebuild via 0ms fast-reconnect.
+    pub fn invalidate_state_hash(&self) {
+        let mut sel = lock_unpoisoned(&self.inner.selection);
+        if let Some(s) = sel.as_mut() {
+            s.state_hash = 0;
         }
-        let epoch = self.inner.epoch.load(Ordering::Relaxed);
-        // Chunk static entities so large galleries of item frames / paintings never exceed frame limits.
-        const MAX_STATIC_ENTITIES_PER_FRAME: usize = 256;
-        if entities.is_empty() {
-            let pkt = Packet::BaselineStaticEntities {
-                epoch,
-                snapshot_uuid: [0u8; 16],
-                entities,
-            };
-            let bytes = encode_packet(&pkt)?;
-            if let Some(cid) = client_id {
-                self.send_packet_bytes(cid, bytes)?;
-            } else {
-                self.broadcast_packet_bytes(bytes);
-            }
-        } else {
-            let mut iter = entities.into_iter().peekable();
-            while iter.peek().is_some() {
-                let batch: Vec<_> = iter.by_ref().take(MAX_STATIC_ENTITIES_PER_FRAME).collect();
-                let pkt = Packet::BaselineStaticEntities {
-                    epoch,
-                    snapshot_uuid: [0u8; 16],
-                    entities: batch,
-                };
-                let bytes = encode_packet(&pkt)?;
-                if let Some(cid) = client_id {
-                    self.send_packet_bytes(cid, bytes)?;
-                } else {
-                    self.broadcast_packet_bytes(bytes);
-                }
-            }
-        }
-        Ok(())
+    }
+
+    /// Returns `true` when the server currently holds a non-zero cached `state_hash` for the
+    /// active selection (i.e. eligible for 0ms fast-reconnect).
+    pub fn has_valid_state_hash(&self) -> bool {
+        let sel = lock_unpoisoned(&self.inner.selection);
+        sel.as_ref().is_some_and(|s| s.state_hash != 0)
     }
 
     /// Broadcasts incremental static entity upserts and UUID removals to all connected clients.
@@ -197,6 +175,7 @@ impl LiveSyncServer {
         };
         let bytes = encode_packet(&pkt)?;
         self.broadcast_packet_bytes(bytes);
+        self.invalidate_state_hash();
         Ok(())
     }
 

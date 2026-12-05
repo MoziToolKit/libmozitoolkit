@@ -64,6 +64,7 @@ fn run_fast_reconnect_verified_skip_rebuild_case(url: &str, server: &LiveSyncSer
         &raw_biomes,
         &biome_to_name,
         &[],
+        &[],
     );
     if let Err(err) = submit_res {
         let extra_server_events = server.poll_events();
@@ -311,11 +312,20 @@ fn test_handshake_entity_subscription_and_static_entity_sync_e2e() {
     assert!(subscribed.contains(&"minecraft:item_frame".to_string()));
     assert!(subscribed.contains(&"minecraft:glow_item_frame".to_string()));
 
-    // Publish minimal baseline (1 stone block) + baseline static painting
+    // 1. Publish minimal baseline (1 stone block) + baseline static painting atomically
     let voxels = vec![1u32, 0, 0, 0, 0, 0, 0, 0];
     let palette = vec!["minecraft:air".to_string(), "minecraft:stone".to_string()];
     let biomes = vec![0u32];
     let biome_palette = vec!["minecraft:plains".to_string()];
+    let painting = mtk_model::StaticEntityData {
+        entity_uuid: Some("uuid-paint-1".to_string()),
+        pos: [0.5, 64.5, 0.96875],
+        block_pos: [0, 64, 0],
+        facing: mtk_core::Direction::North,
+        kind: mtk_model::StaticEntityKind::Painting {
+            variant: "minecraft:kebab".to_string(),
+        },
+    };
     server
         .submit_baseline(
             0,
@@ -327,16 +337,23 @@ fn test_handshake_entity_subscription_and_static_entity_sync_e2e() {
             &biomes,
             &biome_palette,
             &[],
+            std::slice::from_ref(&painting),
         )
         .expect("baseline publish");
+    assert!(
+        server.has_valid_state_hash(),
+        "server must hold a valid state_hash right after baseline submit"
+    );
 
     let deadline = Instant::now() + Duration::from_secs(3);
     let mut baseline_done = false;
+    let mut baseline_events = Vec::new();
     while Instant::now() < deadline {
         for ev in client.poll_events() {
             if matches!(ev, SyncEvent::StreamFinished { .. }) {
                 baseline_done = true;
             }
+            baseline_events.push(ev);
         }
         if baseline_done {
             break;
@@ -345,36 +362,13 @@ fn test_handshake_entity_subscription_and_static_entity_sync_e2e() {
     }
     assert!(baseline_done, "baseline must complete");
 
-    // 1. Publish baseline static entity (painting)
-    let painting = mtk_model::StaticEntityData {
-        entity_uuid: Some("uuid-paint-1".to_string()),
-        pos: [0.5, 64.5, 0.96875],
-        block_pos: [0, 64, 0],
-        facing: mtk_core::Direction::North,
-        kind: mtk_model::StaticEntityKind::Painting {
-            variant: "minecraft:kebab".to_string(),
-        },
+    let got_painting = {
+        let w = client.world.read().expect("read world");
+        w.storage
+            .sections
+            .get(&IVec3::new(0, 4, 0))
+            .is_some_and(|sec| sec.static_entities.len() == 1 && sec.static_entities[0] == painting)
     };
-    server
-        .publish_baseline_static_entities(None, vec![painting.clone()])
-        .expect("publish baseline static entities");
-
-    let deadline = Instant::now() + Duration::from_secs(3);
-    let mut got_painting = false;
-    let mut baseline_events = Vec::new();
-    while Instant::now() < deadline {
-        baseline_events.extend(client.poll_events());
-        {
-            let w = client.world.read().expect("read world");
-            if let Some(sec) = w.storage.sections.get(&IVec3::new(0, 4, 0)) {
-                if sec.static_entities.len() == 1 && sec.static_entities[0] == painting {
-                    got_painting = true;
-                    break;
-                }
-            }
-        }
-        std::thread::sleep(Duration::from_millis(15));
-    }
     if !got_painting {
         let server_events = server.poll_events();
         let w = client.world.read().expect("read world");
@@ -384,7 +378,7 @@ fn test_handshake_entity_subscription_and_static_entity_sync_e2e() {
             .get(&IVec3::new(0, 4, 0))
             .map(|s| s.static_entities.clone());
         panic!(
-            "client must receive baseline painting (status={}, connected={}, client_events={:?}, server_events={:?}, sec_0_4_0={:?})",
+            "client must receive baseline painting atomically with baseline (status={}, connected={}, client_events={:?}, server_events={:?}, sec_0_4_0={:?})",
             client.status(),
             client.is_connected(),
             baseline_events,
@@ -393,7 +387,7 @@ fn test_handshake_entity_subscription_and_static_entity_sync_e2e() {
         );
     }
 
-    // 2. Push delta: remove painting and upsert a glow item frame
+    // 2. Push delta: remove painting and upsert a glow item frame (must invalidate server state_hash)
     let frame = mtk_model::StaticEntityData {
         entity_uuid: Some("uuid-frame-1".to_string()),
         pos: [1.5, 64.5, 0.96875],
@@ -413,6 +407,10 @@ fn test_handshake_entity_subscription_and_static_entity_sync_e2e() {
     server
         .push_static_entity_delta(vec![frame.clone()], vec!["uuid-paint-1".to_string()])
         .expect("push static entity delta");
+    assert!(
+        !server.has_valid_state_hash(),
+        "push_static_entity_delta must invalidate server state_hash"
+    );
 
     let deadline = Instant::now() + Duration::from_secs(3);
     let mut delta_applied = false;

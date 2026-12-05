@@ -4,7 +4,6 @@
 //! and the native Client assembler (receiver) across protocol binary codecs.
 
 use glam::IVec3;
-use mtk_model::BlockEntityData;
 use mtk_sync::server::{
     decide_handshake, encode_baseline_from_raw, encode_baseline_from_storage, encode_delta_op,
     BaselineEncoderConfig, HandshakeContext,
@@ -33,10 +32,16 @@ fn test_loopback_storage_baseline_assembly() {
         Some("minecraft:desert"),
     );
 
-    // Add a block entity
-    let skull_data =
-        BlockEntityData::new_skull(mtk_model::skull::SkullKind::Skeleton, Some(2), None);
-    storage.set_block_entity(11, -5, 20, Some(skull_data));
+    // Add a static entity (painting) — transmitted via BaselineStaticEntities and hashed in state_hash
+    storage.add_static_entity(mtk_model::StaticEntityData {
+        entity_uuid: Some("uuid-loopback-1".to_string()),
+        pos: [11.5, -4.5, 20.96875],
+        block_pos: [11, -5, 20],
+        facing: mtk_core::Direction::North,
+        kind: mtk_model::StaticEntityKind::Painting {
+            variant: "minecraft:kebab".to_string(),
+        },
+    });
 
     let dimension = "minecraft:overworld";
     let config = BaselineEncoderConfig {
@@ -87,6 +92,10 @@ fn test_loopback_storage_baseline_assembly() {
                         asm.block_entities.insert(rel_pos, be);
                     }
                 }
+            }
+            Packet::BaselineStaticEntities { entities, .. } => {
+                let asm = client_assembler.as_mut().expect("Assembler must exist");
+                asm.static_entities.extend(entities);
             }
             _ => {}
         }
@@ -157,6 +166,7 @@ fn test_loopback_raw_array_baseline_assembly() {
         &state_names,
         &raw_biomes,
         &biome_names,
+        &[],
         &[],
         &config,
     )

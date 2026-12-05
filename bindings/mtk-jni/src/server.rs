@@ -378,6 +378,7 @@ pub extern "system" fn Java_com_mozi1924_yefira_encoder_NativeSync_nativeServerC
 /// Submits a raw baseline scan to the server. The server computes state_hash, updates selection,
 /// initializes the dynamic palette, encodes chunked baseline frames, and streams to client_id (or broadcasts if 0).
 #[no_mangle]
+#[allow(clippy::too_many_arguments)]
 pub extern "system" fn Java_com_mozi1924_yefira_encoder_NativeSync_nativeServerSubmitBaseline(
     mut env: JNIEnv,
     _class: JClass,
@@ -396,6 +397,8 @@ pub extern "system" fn Java_com_mozi1924_yefira_encoder_NativeSync_nativeServerS
     biome_palette: JObjectArray,
     entity_coords: JIntArray,
     entity_payloads: JObjectArray,
+    static_entity_uuids: JObjectArray,
+    static_entity_nbts: JObjectArray,
 ) -> jboolean {
     let Some(server) = SERVERS.get(handle as u64) else {
         return 0;
@@ -438,6 +441,12 @@ pub extern "system" fn Java_com_mozi1924_yefira_encoder_NativeSync_nativeServerS
         block_entities.push((IVec3::new(rx, ry, rz), nbt_bytes));
     }
 
+    let static_entities = crate::static_entities::decode_nbt_entities(
+        &mut env,
+        &static_entity_uuids,
+        &static_entity_nbts,
+    );
+
     match server.submit_baseline(
         client_id as u64,
         IVec3::new(min_x, min_y, min_z),
@@ -448,6 +457,7 @@ pub extern "system" fn Java_com_mozi1924_yefira_encoder_NativeSync_nativeServerS
         &biomes,
         &biome_names,
         &block_entities,
+        &static_entities,
     ) {
         Ok(_) => 1,
         Err(err) => {
