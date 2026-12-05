@@ -373,3 +373,84 @@ fn test_texture_alpha_dynamic_cull_meta_update() {
         );
     }
 }
+
+#[test]
+fn test_framed_solid_cube_and_five_face_connected_block_culling() {
+    let mut baker = ModelBaker::new();
+
+    // 1. A solid cube whose name contains "framed" (e.g. yuushya:oak_framed_raw_wood_a)
+    //    must NOT be misclassified as non-cube/non-opaque by the "frame" heuristic.
+    let cube_loader = |id: &str| -> Option<BlockModelJson> {
+        let json = match id {
+            "yuushya:block/oak_framed_raw_wood_a" => {
+                r##"{"parent":"minecraft:block/cube_all","textures":{"all":"yuushya:block/framed_oak"}}"##
+            }
+            "minecraft:block/cube_all" => {
+                r##"{"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"down":{"texture":"#all","cullface":"down"},"up":{"texture":"#all","cullface":"up"},"north":{"texture":"#all","cullface":"north"},"south":{"texture":"#all","cullface":"south"},"west":{"texture":"#all","cullface":"west"},"east":{"texture":"#all","cullface":"east"}}}]}"##
+            }
+            "yuushya:block/oak_blindwall_left" => {
+                // 5-face connected solid cube (omits internal east face)
+                r##"{"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"down":{"texture":"#all","cullface":"down"},"up":{"texture":"#all","cullface":"up"},"north":{"texture":"#all","cullface":"north"},"south":{"texture":"#all","cullface":"south"},"west":{"texture":"#all","cullface":"west"}}}],"textures":{"all":"yuushya:block/oak_blindwall_compact"}}"##
+            }
+            _ => return None,
+        };
+        serde_json::from_str(json).ok()
+    };
+
+    let mut framed = baker
+        .bake_blockstate("yuushya:oak_framed_raw_wood_a", None, cube_loader)
+        .expect("Should bake framed cube");
+    framed.update_cull_meta_with_atlas(|_| Some(true));
+    assert!(framed.is_cube);
+    assert!(framed.is_opaque);
+    let framed_meta = framed.get_or_compute_cull_meta();
+    assert_eq!(framed_meta.category, mtk_cull::CullCategory::SolidOpaque);
+    assert_eq!(framed_meta.full_face_mask, mtk_core::DirMask::ALL);
+
+    // 2. A 5-face connected solid block with Y=90 rotation keeps its rotated 5 full opaque faces
+    //    in full_face_mask after atlas opacity confirmation, and culls adjacent solid blocks & peers.
+    let bs_json = r#"{"variants":{"facing=east,pos=left":{"model":"yuushya:block/oak_blindwall_left","y":90}}}"#;
+    let bs_def: mtk_model::BlockStateDefinition = serde_json::from_str(bs_json).unwrap();
+    let mut blindwall = baker
+        .bake_blockstate(
+            "yuushya:b_oak_blindwall[facing=east,pos=left]",
+            Some(&bs_def),
+            cube_loader,
+        )
+        .expect("Should bake 5-face blindwall");
+    blindwall.update_cull_meta_with_atlas(|_| Some(true));
+    assert!(blindwall.is_opaque);
+    let bw_meta = blindwall.get_or_compute_cull_meta();
+    assert!(bw_meta.is_opaque);
+    assert!(bw_meta.has_full_face(mtk_core::Direction::Down));
+    assert!(bw_meta.has_full_face(mtk_core::Direction::East));
+    assert!(bw_meta.has_full_face(mtk_core::Direction::West));
+    assert!(bw_meta.has_full_face(mtk_core::Direction::North));
+    // Original missing east face rotates to south under y=90.
+    assert!(!bw_meta.has_full_face(mtk_core::Direction::South));
+
+    let culler = mtk_cull::FaceCuller::default();
+    let dirt_meta = culler.get_meta("minecraft:dirt", None, Some(true));
+    assert!(
+        !culler.should_render_face(
+            &dirt_meta,
+            Some(&bw_meta),
+            mtk_core::Direction::Up,
+            None,
+            None,
+            None
+        ),
+        "Dirt UP face under opaque 5-face blindwall must be culled"
+    );
+    assert!(
+        !culler.should_render_face(
+            &bw_meta,
+            Some(&bw_meta),
+            mtk_core::Direction::East,
+            None,
+            None,
+            None
+        ),
+        "Adjacent y=90 rotated 5-face blindwall East/West full faces must cull each other"
+    );
+}

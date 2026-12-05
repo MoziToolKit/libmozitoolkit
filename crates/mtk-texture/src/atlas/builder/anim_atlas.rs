@@ -40,6 +40,7 @@ pub(crate) fn build_anim_atlas_chunks(
         return Ok(());
     }
 
+    let ctm_active_rects = super::collect_ctm_spritesheet_active_rects(&address_map.ctm_rules);
     let mut anim_stitcher = Stitcher::new(config.max_width, config.max_height, config.mip_level);
     let mut anim_sprite_map: HashMap<ResourceLocation, DecodedSprite> = HashMap::new();
 
@@ -184,7 +185,12 @@ pub(crate) fn build_anim_atlas_chunks(
                     has_specular: slot_has_specular,
                     has_overlay: slot_has_overlay,
                     average_color: Some(sp.albedo.average_rgb_hex()),
-                    is_opaque: sp.albedo.is_opaque(),
+                    is_opaque: super::sprite_is_opaque(
+                        &sp.albedo,
+                        sp.frame_height,
+                        sp.frame_count,
+                        ctm_active_rects.get(&sp.sprite_id).map(Vec::as_slice),
+                    ),
                     slot_index: None,
                 };
 

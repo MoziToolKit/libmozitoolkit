@@ -158,13 +158,18 @@ impl FaceCuller {
         let opp_dir = direction.opposite();
 
         // 1. Solid / glass blocks must never have external faces culled by adjacent non-full / partial blocks
+        // unless the neighbor is an opaque full-face occluder on `opp_dir` (e.g. slabs, stairs, snow
+        // cover, or 5-face solid connected blocks like blindwalls).
         let is_snow_cover = direction == Direction::Up
             && (neighbor_meta.block_name == "snow" || neighbor_meta.block_name.ends_with(":snow"))
             && neighbor_meta.has_full_face(Direction::Down);
+        let is_opaque_full_partial =
+            neighbor_meta.is_opaque && neighbor_meta.has_full_face(opp_dir);
 
         if (state_meta.category == CullCategory::SolidOpaque
             || state_meta.category == CullCategory::GlassTranslucent)
             && !is_snow_cover
+            && !is_opaque_full_partial
             && (neighbor_meta.category == CullCategory::NonOccluding
                 || (neighbor_meta.category == CullCategory::PartialShape
                     && !(neighbor_meta.block_name.ends_with("_slab")

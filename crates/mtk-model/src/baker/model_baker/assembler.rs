@@ -270,8 +270,8 @@ impl ModelBaker {
         let mut quads: Vec<([glam::Vec3; 4], Direction)> = Vec::new();
         if !baked_elements.is_empty() {
             for elem in &baked_elements {
-                for (&dir, face) in &elem.faces {
-                    quads.push((face.vertices, dir));
+                for face in elem.faces.values() {
+                    quads.push((face.vertices, face.direction));
                 }
             }
         } else if is_cube {

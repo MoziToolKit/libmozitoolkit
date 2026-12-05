@@ -340,8 +340,8 @@ impl BakedModel {
         let mut quads: Vec<([Vec3; 4], Direction)> = Vec::new();
         if !self.elements.is_empty() {
             for elem in &self.elements {
-                for (&dir, face) in &elem.faces {
-                    quads.push((face.vertices, dir));
+                for face in elem.faces.values() {
+                    quads.push((face.vertices, face.direction));
                 }
             }
         } else if self.is_cube {
@@ -433,14 +433,16 @@ impl BakedModel {
         }
 
         if checked_any {
-            let new_is_opaque = self.is_cube && all_textures_opaque;
+            let new_is_opaque = self.obj_faces.is_empty()
+                && (!self.elements.is_empty() || self.is_cube)
+                && all_textures_opaque;
             if self.is_opaque != new_is_opaque {
                 self.is_opaque = new_is_opaque;
                 let mut quads: Vec<([glam::Vec3; 4], mtk_core::Direction)> = Vec::new();
                 if !self.elements.is_empty() {
                     for elem in &self.elements {
-                        for (&dir, face) in &elem.faces {
-                            quads.push((face.vertices, dir));
+                        for face in elem.faces.values() {
+                            quads.push((face.vertices, face.direction));
                         }
                     }
                 } else if self.is_cube {

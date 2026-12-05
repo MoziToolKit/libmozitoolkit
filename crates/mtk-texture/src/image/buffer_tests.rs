@@ -130,3 +130,19 @@ fn test_rgba_buffer_opacity_check() {
     assert!(!translucent_buf.is_opaque());
     assert!(translucent_buf.has_transparency());
 }
+
+#[test]
+fn test_rgba_buffer_rect_opacity_check() {
+    // Simulate an 8x8 CTM spritesheet (2x2 tiles of 4x4) where the bottom-right cell is empty transparent.
+    let mut sheet = RgbaBuffer::solid(8, 8, 120, 120, 120, 255);
+    for y in 4..8 {
+        for x in 4..8 {
+            sheet.set_pixel(x, y, [0, 0, 0, 0]);
+        }
+    }
+    assert!(!sheet.is_opaque());
+    assert!(sheet.is_rect_opaque(0, 0, 4, 4));
+    assert!(sheet.is_rect_opaque(4, 0, 4, 4));
+    assert!(sheet.is_rect_opaque(0, 4, 4, 4));
+    assert!(!sheet.is_rect_opaque(4, 4, 4, 4));
+}

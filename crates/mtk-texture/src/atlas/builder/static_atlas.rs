@@ -26,6 +26,7 @@ pub(crate) fn build_static_atlas_chunks(
         return Ok(());
     }
 
+    let ctm_active_rects = super::collect_ctm_spritesheet_active_rects(&address_map.ctm_rules);
     let mut stitcher = Stitcher::new(config.max_width, config.max_height, config.mip_level);
     let mut sprite_map: HashMap<ResourceLocation, DecodedSprite> = HashMap::new();
 
@@ -153,7 +154,12 @@ pub(crate) fn build_static_atlas_chunks(
                     has_specular: slot_has_specular,
                     has_overlay: slot_has_overlay,
                     average_color: Some(sp.albedo.average_rgb_hex()),
-                    is_opaque: sp.albedo.is_opaque(),
+                    is_opaque: super::sprite_is_opaque(
+                        &sp.albedo,
+                        sp.albedo.height,
+                        1,
+                        ctm_active_rects.get(&sp.sprite_id).map(Vec::as_slice),
+                    ),
                     slot_index: None,
                 };
 
@@ -229,4 +235,89 @@ pub(crate) fn build_static_atlas_chunks(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{collect_ctm_spritesheet_active_rects, sprite_is_opaque};
+    use crate::RgbaBuffer;
+    use mtk_resource::{ConnectLogic, CtmMethod, CtmRule, ResourceLocation};
+
+    fn make_8x8_fusion_rule(sheet_id: &ResourceLocation) -> CtmRule {
+        // 47 active tiles in the top 6 rows of an 8x8 sheet (leaving row 5 col 7 and rows 6..8 empty).
+        let mut rects = Vec::with_capacity(47);
+        for idx in 0..47u32 {
+            let col = idx % 8;
+            let row = idx / 8;
+            rects.push([
+                col as f32 / 8.0,
+                row as f32 / 8.0,
+                (col + 1) as f32 / 8.0,
+                (row + 1) as f32 / 8.0,
+            ]);
+        }
+        CtmRule {
+            name: "test_fusion_full".to_string(),
+            source_path: "assets/test/textures/block/casing.png.mcmeta".to_string(),
+            priority: 0,
+            pack_priority: 0,
+            prioritized: true,
+            is_overlay: false,
+            method: CtmMethod::Full,
+            tiles: vec![Some(sheet_id.clone()); 47],
+            tile_uv_rects: rects,
+            match_blocks: Vec::new(),
+            match_tiles: vec![sheet_id.clone()],
+            connect_logic: ConnectLogic::SameState,
+            connect_blocks: Vec::new(),
+            connect_tiles: Vec::new(),
+            orientation_mode: Default::default(),
+            overlay_layer: Default::default(),
+            faces: mtk_core::DirMask::ALL,
+            inner_seams: false,
+            biomes: None,
+            biomes_negated: false,
+            height_ranges: None,
+            tint_index: None,
+            tint_block: None,
+        }
+    }
+
+    #[test]
+    fn ctm_spritesheet_ignores_unused_transparent_cells_for_opacity() {
+        let sheet_id = ResourceLocation::new("test", "block/casing");
+        let rule = make_8x8_fusion_rule(&sheet_id);
+        let active_rects = collect_ctm_spritesheet_active_rects(&[rule]);
+
+        // 128x128 sheet: fill the 47 active 16x16 tiles opaque, leave the 17 unused cells transparent.
+        let mut sheet = RgbaBuffer::solid(128, 128, 0, 0, 0, 0);
+        for idx in 0..47u32 {
+            let x0 = (idx % 8) * 16;
+            let y0 = (idx / 8) * 16;
+            for y in y0..(y0 + 16) {
+                for x in x0..(x0 + 16) {
+                    sheet.set_pixel(x, y, [140, 140, 140, 255]);
+                }
+            }
+        }
+
+        // Whole-image check would falsely mark this solid CTM block as non-opaque.
+        assert!(!sheet.is_opaque());
+        // Active-tile check accurately preserves opacity so face culling stays SolidOpaque.
+        assert!(sprite_is_opaque(
+            &sheet,
+            sheet.height,
+            1,
+            active_rects.get(&sheet_id).map(Vec::as_slice),
+        ));
+
+        // Making a pixel inside an active tile translucent must still report non-opaque.
+        sheet.set_pixel(4, 4, [140, 140, 140, 128]);
+        assert!(!sprite_is_opaque(
+            &sheet,
+            sheet.height,
+            1,
+            active_rects.get(&sheet_id).map(Vec::as_slice),
+        ));
+    }
 }

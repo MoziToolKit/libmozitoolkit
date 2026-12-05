@@ -378,6 +378,35 @@ impl RgbaBuffer {
             .all(|chunk| chunk[3] == 255)
     }
 
+    /// Returns `true` if all pixels within the sub-rectangle `[x..x+w, y..y+h]`
+    /// (clamped to buffer bounds) have alpha == 255.
+    pub fn is_rect_opaque(&self, x: u32, y: u32, w: u32, h: u32) -> bool {
+        if self.pixels.is_empty() || w == 0 || h == 0 || self.width == 0 || self.height == 0 {
+            return true;
+        }
+        let x0 = x.min(self.width);
+        let y0 = y.min(self.height);
+        let x1 = x.saturating_add(w).min(self.width);
+        let y1 = y.saturating_add(h).min(self.height);
+        if x0 >= x1 || y0 >= y1 {
+            return true;
+        }
+        let stride = self.width as usize * 4;
+        for row in y0..y1 {
+            let row_start = row as usize * stride + x0 as usize * 4;
+            let row_end = row as usize * stride + x1 as usize * 4;
+            if !self.pixels[row_start..row_end]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|px| px[3] == 255)
+            {
+                return false;
+            }
+        }
+        true
+    }
+
     /// Returns `true` if any pixel in this buffer has alpha < 255 (contains cutout or translucent pixels).
     #[inline]
     pub fn has_transparency(&self) -> bool {

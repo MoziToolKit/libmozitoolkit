@@ -528,6 +528,60 @@ fn apply_ctm_spritesheet_default_frames(address_map: &mut AtlasAddressMap) {
     }
 }
 
+/// Collects active sub-tile UV rects (`[u0, v0, u1, v1]` in top-down image space) for each CTM
+/// spritesheet texture so opacity checks inspect only referenced cells and ignore unused transparent
+/// padding cells (e.g. the 17 empty cells in an 8x8 Fusion `full` sheet or the 1 empty cell in
+/// 8x6 / 12x4 sheets).
+pub(crate) fn collect_ctm_spritesheet_active_rects(
+    ctm_rules: &[mtk_resource::CtmRule],
+) -> HashMap<mtk_resource::ResourceLocation, Vec<[f32; 4]>> {
+    let mut map: HashMap<mtk_resource::ResourceLocation, Vec<[f32; 4]>> = HashMap::new();
+    for rule in ctm_rules {
+        if rule.tile_uv_rects.is_empty() {
+            continue;
+        }
+        for (tile_opt, &rect) in rule.tiles.iter().zip(rule.tile_uv_rects.iter()) {
+            if rect == [0.0, 0.0, 1.0, 1.0] {
+                continue;
+            }
+            if let Some(tile_loc) = tile_opt {
+                let entry = map.entry(tile_loc.clone()).or_default();
+                if !entry.contains(&rect) {
+                    entry.push(rect);
+                }
+            }
+        }
+    }
+    map
+}
+
+/// Evaluates whether a sprite is opaque, checking only active sub-tile rects when the sprite is
+/// a CTM spritesheet so unused transparent cells do not demote solid blocks to translucent.
+pub(crate) fn sprite_is_opaque(
+    albedo: &RgbaBuffer,
+    frame_height: u32,
+    frame_count: u32,
+    active_rects: Option<&[[f32; 4]]>,
+) -> bool {
+    let Some(rects) = active_rects.filter(|r| !r.is_empty()) else {
+        return albedo.is_opaque();
+    };
+    let frames = frame_count.max(1);
+    for frame_idx in 0..frames {
+        let y_off = frame_idx.saturating_mul(frame_height);
+        for &[u0, v0, u1, v1] in rects {
+            let x0 = (u0.clamp(0.0, 1.0) * albedo.width as f32).round() as u32;
+            let y0 = y_off + (v0.clamp(0.0, 1.0) * frame_height as f32).round() as u32;
+            let x1 = (u1.clamp(0.0, 1.0) * albedo.width as f32).round() as u32;
+            let y1 = y_off + (v1.clamp(0.0, 1.0) * frame_height as f32).round() as u32;
+            if !albedo.is_rect_opaque(x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0)) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// Helper to blit and apply edge-clamping padding to an optional layer buffer.
 pub(crate) fn blit_and_pad_optional_layer(
     dest: &mut Option<crate::RgbaBuffer>,
