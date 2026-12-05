@@ -1,8 +1,6 @@
 mod plan;
 mod region_io;
 mod selection;
-#[cfg(test)]
-mod tests;
 
 pub use plan::{PlannedExternalChunk, PlannedRegionFile, RegionSelectionPlan};
 pub use selection::{
@@ -427,3 +425,6 @@ fn finalize_loaded_sections(
 
     loaded_sections
 }
+
+#[cfg(test)]
+mod tests;
