@@ -36,6 +36,7 @@ fn test_fluid_side_and_top_texture_keys_with_atlas() {
     let config = MesherConfig {
         atlas_address_map: Some(std::sync::Arc::new(address_map)),
         enable_ao: false,
+        enable_greedy_meshing: false,
         ..Default::default()
     };
 
@@ -335,10 +336,10 @@ fn test_bubble_column_and_waterlogged_continuous_fluid_mesh_no_hollow_wall() {
         }
     }
 
-    // All 4 blocks must produce top fluid surfaces (around y ~ 4.888)
-    let top_quads_count = quads
+    // All 4 blocks must produce continuous top fluid surfaces (around y ~ 4.888) covering area 4.0
+    let top_area: f32 = quads
         .iter()
-        .filter(|quad| {
+        .filter_map(|quad| {
             let p0 = mesh.positions[quad[0] as usize];
             let p1 = mesh.positions[quad[1] as usize];
             let p2 = mesh.positions[quad[2] as usize];
@@ -346,13 +347,21 @@ fn test_bubble_column_and_waterlogged_continuous_fluid_mesh_no_hollow_wall() {
             let is_horizontal_y = (p0[1] - p1[1]).abs() < 1e-4
                 && (p1[1] - p2[1]).abs() < 1e-4
                 && (p2[1] - p3[1]).abs() < 1e-4;
-            is_horizontal_y && p0[1] > 4.5
+            if is_horizontal_y && p0[1] > 4.5 {
+                let min_x = p0[0].min(p1[0]).min(p2[0]).min(p3[0]);
+                let max_x = p0[0].max(p1[0]).max(p2[0]).max(p3[0]);
+                let min_z = p0[2].min(p1[2]).min(p2[2]).min(p3[2]);
+                let max_z = p0[2].max(p1[2]).max(p2[2]).max(p3[2]);
+                Some((max_x - min_x) * (max_z - min_z))
+            } else {
+                None
+            }
         })
-        .count();
+        .sum();
 
-    assert_eq!(
-        top_quads_count, 4,
-        "All 4 adjacent fluid blocks (water, bubble_column, waterlogged light, water) must emit top fluid surfaces"
+    assert!(
+        (top_area - 4.0).abs() < 1e-4,
+        "All 4 adjacent fluid blocks (water, bubble_column, waterlogged light, water) must cover top fluid area 4.0, got {top_area}"
     );
 }
 

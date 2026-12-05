@@ -94,6 +94,11 @@ impl SectionMesher {
         } else {
             None
         };
+        let mut fluid_greedy_acc = if config.enable_greedy_meshing {
+            Some(super::greedy_fluid::FluidGreedyAccumulator::new())
+        } else {
+            None
+        };
         let mut has_non_grid_geometry = false;
 
         let is_solid_opaque_fn = |px: usize, py: usize, pz: usize| -> bool {
@@ -164,6 +169,7 @@ impl SectionMesher {
                             culler,
                             config,
                             &mut collector,
+                            fluid_greedy_acc.as_mut(),
                         );
 
                         if meta.is_fluid && !meta.is_waterlogged {
@@ -900,6 +906,9 @@ impl SectionMesher {
                 world_origin,
                 &mut grid_pool,
             );
+        }
+        if let Some(acc) = fluid_greedy_acc {
+            acc.flush(&mut mesh, &mut collector, config, world_origin);
         }
 
         if !padded.static_entities.is_empty() {

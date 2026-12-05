@@ -263,11 +263,13 @@ fn test_verify_100_percent_match_against_blender_mozi_toolkit() {
     let unwelded_config = MesherConfig {
         weld_mode: mtk_core::WeldMode::None,
         origin_centered: false,
+        enable_greedy_meshing: false,
         ..Default::default()
     };
     let welded_config = MesherConfig {
         weld_mode: mtk_core::WeldMode::Manifold,
         origin_centered: false,
+        enable_greedy_meshing: false,
         ..Default::default()
     };
 

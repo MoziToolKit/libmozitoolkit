@@ -119,8 +119,8 @@ fn make_single_sprite_atlas(texture: &str, bounds: [f32; 4]) -> Arc<AtlasAddress
 }
 
 #[test]
-fn test_greedy_disabled_by_default() {
-    assert!(!MesherConfig::default().enable_greedy_meshing);
+fn test_greedy_enabled_by_default() {
+    assert!(MesherConfig::default().enable_greedy_meshing);
 }
 
 #[test]
@@ -387,4 +387,172 @@ fn test_greedy_separates_rotated_uvs_and_keeps_isolated_faces_direct() {
     for tf in transforms {
         assert_eq!(*tf, [1.0, 1.0, 0.0, 0.0]);
     }
+}
+
+#[test]
+fn test_greedy_merges_calm_ocean_and_lava_sea() {
+    for fluid_state in ["minecraft:water[level=0]", "minecraft:lava[level=0]"] {
+        let mut world = VoxelStorage::new();
+        world.set_bounds(0, 0, 0, 16, 16, 16);
+        for x in 0..16 {
+            for z in 0..16 {
+                world.set_block(x, 0, z, fluid_state, None);
+            }
+        }
+        let padded = world.get_section_padded_array(IVec3::ZERO);
+        let culler = FaceCuller::default();
+
+        let cfg_off = MesherConfig {
+            enable_greedy_meshing: false,
+            ..Default::default()
+        };
+        let mesh_off =
+            SectionMesher::mesh_section(&padded, &culler, |_| ModelSource::None, &cfg_off);
+        // 256 top + 256 bottom + 4*16 sides = 576 quads
+        assert_eq!(
+            mesh_off.quad_count(),
+            576,
+            "unmerged fluid count for {fluid_state}"
+        );
+
+        let cfg_on = MesherConfig {
+            enable_greedy_meshing: true,
+            ..Default::default()
+        };
+        let mesh_on = SectionMesher::mesh_section(&padded, &culler, |_| ModelSource::None, &cfg_on);
+        // 1 top (16x16) + 1 bottom (16x16) + 4 horizontal 16x1 sides = 6 quads!
+        assert_eq!(
+            mesh_on.quad_count(),
+            6,
+            "greedy fluid count for {fluid_state}"
+        );
+
+        // Verify top face preserved exact 8/9 height (not snapped to 1.0)
+        let max_y = mesh_on
+            .positions
+            .iter()
+            .map(|p| p[1])
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            (max_y - (8.0 / 9.0)).abs() < 1e-4,
+            "expected calm fluid height 8/9, got {max_y}"
+        );
+    }
+}
+
+#[test]
+fn test_greedy_merges_full_height_waterfall_sides_2d() {
+    let mut world = VoxelStorage::new();
+    world.set_bounds(0, 0, 0, 16, 16, 16);
+    // 4-wide x 5-tall lavafall column: bottom 4 rows have lava above them (full height 1.0),
+    // top row (y=4) has air above (height 8/9).
+    for x in 0..4 {
+        for y in 0..5 {
+            world.set_block(x, y, 0, "minecraft:lava[level=0]", None);
+        }
+    }
+    let padded = world.get_section_padded_array(IVec3::ZERO);
+    let culler = FaceCuller::default();
+
+    let cfg_off = MesherConfig {
+        enable_greedy_meshing: false,
+        ..Default::default()
+    };
+    let mesh_off = SectionMesher::mesh_section(&padded, &culler, |_| ModelSource::None, &cfg_off);
+
+    let cfg_on = MesherConfig {
+        enable_greedy_meshing: true,
+        ..Default::default()
+    };
+    let mesh_on = SectionMesher::mesh_section(&padded, &culler, |_| ModelSource::None, &cfg_on);
+
+    // Unmerged: 4 top + 4 bottom + 2*(4*5) front/back + 2*5 left/right = 58 quads
+    assert_eq!(mesh_off.quad_count(), 58);
+    // Greedy:
+    // - Top: 1 (4x1 at y=4 + 8/9)
+    // - Bottom: 1 (4x1 at y=0)
+    // - Front/Back (North & South): each has 1 (4x4 full height y=0..4) + 1 (4x1 partial height y=4) = 2*2 = 4
+    // - Left/Right (West & East): each has 1 (1x4 full height y=0..4) + 1 (1x1 partial height y=4) = 2*2 = 4
+    // Total = 1 + 1 + 4 + 4 = 10 quads!
+    assert_eq!(mesh_on.quad_count(), 10);
+}
+
+#[test]
+fn test_greedy_fluid_preserves_sloped_flow_and_biome_split() {
+    // 1. Sloped flowing water: source at x=0, flowing levels 1..=3 at x=1..=3
+    let mut world = VoxelStorage::new();
+    world.set_bounds(0, 0, 0, 16, 16, 16);
+    world.set_block(0, 0, 0, "minecraft:water[level=0]", None);
+    world.set_block(1, 0, 0, "minecraft:water[level=1]", None);
+    world.set_block(2, 0, 0, "minecraft:water[level=2]", None);
+    world.set_block(3, 0, 0, "minecraft:water[level=3]", None);
+
+    let padded = world.get_section_padded_array(IVec3::ZERO);
+    let culler = FaceCuller::default();
+    let mesh_off = SectionMesher::mesh_section(
+        &padded,
+        &culler,
+        |_| ModelSource::None,
+        &MesherConfig {
+            enable_greedy_meshing: false,
+            ..Default::default()
+        },
+    );
+    let mesh_on = SectionMesher::mesh_section(
+        &padded,
+        &culler,
+        |_| ModelSource::None,
+        &MesherConfig {
+            enable_greedy_meshing: true,
+            ..Default::default()
+        },
+    );
+    // Bottom face (4x1) merges from 4 -> 1 (-3 quads), while sloped top & sloped sides stay 1x1.
+    assert_eq!(mesh_on.quad_count(), mesh_off.quad_count() - 3);
+
+    // 2. Flat 16x16 ocean split across two different water biome colors (x < 8 ocean, x >= 8 swamp).
+    // Uniform interiors merge into large quads while the 5x5 smoothed biome transition band stays crisp.
+    let mut ocean = VoxelStorage::new();
+    ocean.set_bounds(0, 0, 0, 16, 16, 16);
+    for x in 0..16 {
+        let biome = if x < 8 {
+            "minecraft:ocean"
+        } else {
+            "minecraft:swamp"
+        };
+        for z in 0..16 {
+            ocean.set_block(x, 0, z, "minecraft:water[level=0]", Some(biome));
+        }
+    }
+    let ocean_padded = ocean.get_section_padded_array(IVec3::ZERO);
+
+    let ocean_off = SectionMesher::mesh_section(
+        &ocean_padded,
+        &culler,
+        |_| ModelSource::None,
+        &MesherConfig {
+            enable_greedy_meshing: false,
+            ..Default::default()
+        },
+    );
+    let ocean_on = SectionMesher::mesh_section(
+        &ocean_padded,
+        &culler,
+        |_| ModelSource::None,
+        &MesherConfig {
+            enable_greedy_meshing: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(ocean_off.quad_count(), 576);
+    assert!(
+        ocean_on.quad_count() < 120,
+        "greedy should collapse uniform ocean/swamp interiors dramatically ({} vs {})",
+        ocean_on.quad_count(),
+        ocean_off.quad_count()
+    );
+    assert!(
+        ocean_on.quad_count() > 6,
+        "biome transition band must not collapse into a single monochrome quad"
+    );
 }

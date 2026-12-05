@@ -27,7 +27,10 @@ fn test_point_cloud_extraction_no_culling_and_roundtrip() {
         Some("minecraft:plains"),
     );
 
-    let config = MesherConfig::default();
+    let config = MesherConfig {
+        enable_greedy_meshing: false,
+        ..Default::default()
+    };
 
     // 1. Verify point cloud extraction contains ALL 28 blocks without culling
     let cloud = world.to_point_cloud(&config);
@@ -140,7 +143,10 @@ fn test_user_carving_via_point_cloud_deletion() {
     }
 
     let culler = FaceCuller::default();
-    let config = MesherConfig::default();
+    let config = MesherConfig {
+        enable_greedy_meshing: false,
+        ..Default::default()
+    };
 
     // 2. Initial meshing of the solid cube:
     // Outer boundary has 4*4 = 16 faces per direction * 6 directions = 96 quads (192 triangles)
@@ -337,7 +343,10 @@ fn test_point_cloud_explicit_bounds_clipping() {
     // Also populate a neighbor section that is completely outside bounds
     storage.set_block(20, 2, 2, "minecraft:glass", None);
 
-    let config = MesherConfig::default();
+    let config = MesherConfig {
+        enable_greedy_meshing: false,
+        ..Default::default()
+    };
     let cloud = storage.to_point_cloud(&config);
 
     // Only the block at (2, 2, 2) should be present
@@ -384,7 +393,10 @@ fn test_point_cloud_block_entity_palette_and_roundtrip() {
     world.set_block(3, 3, 3, "minecraft:banner", Some("minecraft:plains"));
     world.set_block_entity(3, 3, 3, Some(banner.clone()));
 
-    let config = MesherConfig::default();
+    let config = MesherConfig {
+        enable_greedy_meshing: false,
+        ..Default::default()
+    };
     let cloud = world.to_point_cloud(&config);
 
     assert_eq!(cloud.len(), 4);

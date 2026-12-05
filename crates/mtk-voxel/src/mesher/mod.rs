@@ -4,6 +4,7 @@ pub(crate) mod collector;
 mod delta_mesher;
 pub(crate) mod emitter;
 pub(crate) mod greedy;
+pub(crate) mod greedy_fluid;
 pub(crate) mod grid_pool;
 pub(crate) mod heuristic;
 pub(crate) mod palette_entry;

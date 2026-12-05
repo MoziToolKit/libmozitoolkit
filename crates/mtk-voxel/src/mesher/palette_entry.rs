@@ -82,6 +82,7 @@ pub(crate) fn emit_fluid_at(
     culler: &FaceCuller,
     config: &MesherConfig,
     collector: &mut super::collector::FaceAttributesCollector,
+    fluid_greedy: Option<&mut super::greedy_fluid::FluidGreedyAccumulator>,
 ) {
     // Borrowed, not owned: this runs for every neighbor probe of every fluid face, and the
     // owned version allocated a `String` per probe.
@@ -139,6 +140,7 @@ pub(crate) fn emit_fluid_at(
         0,
         Some(collector),
         fluid_col,
+        fluid_greedy.map(|acc| ((lx, ly, lz), acc)),
     );
 }
 

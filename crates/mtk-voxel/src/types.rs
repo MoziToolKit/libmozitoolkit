@@ -64,7 +64,7 @@ pub struct MesherConfig {
     pub unknown_block_strategy: UnknownBlockStrategy,
     /// Whether to enable smooth biome blending across quad face corners.
     pub smooth_biome_blend: bool,
-    /// Whether to merge adjacent coplanar cubic faces with identical shading, tint, and AO attributes.
+    /// Whether to merge adjacent coplanar cubic and flat fluid faces with identical shading, tint, and AO attributes.
     pub enable_greedy_meshing: bool,
 }
 
@@ -89,7 +89,7 @@ impl Default for MesherConfig {
             enable_animated_textures: true,
             unknown_block_strategy: UnknownBlockStrategy::FallbackCube,
             smooth_biome_blend: true,
-            enable_greedy_meshing: false,
+            enable_greedy_meshing: true,
         }
     }
 }

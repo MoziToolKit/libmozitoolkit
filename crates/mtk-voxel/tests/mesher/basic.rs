@@ -14,7 +14,10 @@ fn test_solid_cube_culling_in_mesher() {
 
     let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
     let culler = FaceCuller::default();
-    let config = MesherConfig::default();
+    let config = MesherConfig {
+        enable_greedy_meshing: false,
+        ..Default::default()
+    };
 
     let mesh = SectionMesher::mesh_section(&padded, &culler, |_| ModelSource::None, &config);
 
@@ -25,6 +28,7 @@ fn test_solid_cube_culling_in_mesher() {
 
     let unwelded_config = MesherConfig {
         weld_mode: mtk_voxel::WeldMode::None,
+        enable_greedy_meshing: false,
         ..Default::default()
     };
     let unwelded_mesh =
@@ -42,7 +46,10 @@ fn test_fluid_and_solid_meshing() {
 
     let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
     let culler = FaceCuller::default();
-    let config = MesherConfig::default();
+    let config = MesherConfig {
+        enable_greedy_meshing: false,
+        ..Default::default()
+    };
 
     let mesh = SectionMesher::mesh_section(&padded, &culler, |_| ModelSource::None, &config);
 
@@ -64,7 +71,10 @@ fn test_parallel_batch_mesher() {
     let p1 = world.get_section_padded_array(IVec3::new(1, 0, 0));
 
     let culler = FaceCuller::default();
-    let config = MesherConfig::default();
+    let config = MesherConfig {
+        enable_greedy_meshing: false,
+        ..Default::default()
+    };
 
     let results = SectionMesher::mesh_sections_parallel_with_source_and_progress(
         &[p0, p1],
@@ -91,7 +101,10 @@ fn test_mesher_custom_attributes() {
 
     let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
     let culler = FaceCuller::default();
-    let config = MesherConfig::default();
+    let config = MesherConfig {
+        enable_greedy_meshing: false,
+        ..Default::default()
+    };
 
     let mesh = SectionMesher::mesh_section(&padded, &culler, |_| ModelSource::None, &config);
     assert_eq!(mesh.face_count(), 6);

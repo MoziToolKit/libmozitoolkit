@@ -21,7 +21,7 @@ const SLICE_CELLS: usize = SECTION_SIZE * SECTION_SIZE;
 const TOTAL_PLANES: usize = 6 * SECTION_SIZE;
 
 #[inline]
-fn f32_bits(v: f32) -> u32 {
+pub(super) fn f32_bits(v: f32) -> u32 {
     if v == 0.0 {
         0
     } else {
@@ -47,7 +47,7 @@ fn ao_uniform(ao: &[f32; 4]) -> bool {
 }
 
 #[inline]
-fn quantize_color_u16(c: [f32; 4]) -> [u16; 4] {
+pub(super) fn quantize_color_u16(c: [f32; 4]) -> [u16; 4] {
     [
         (c[0].clamp(0.0, 1.0) * 65535.0).round() as u16,
         (c[1].clamp(0.0, 1.0) * 65535.0).round() as u16,
@@ -89,14 +89,14 @@ struct GreedyCell {
 }
 
 /// Extracted full-rectangle sprite UV window and corner orientation.
-struct RectUvInfo {
-    uv_rect: [f32; 4],
-    uv_orient: u8,
+pub(super) struct RectUvInfo {
+    pub uv_rect: [f32; 4],
+    pub uv_orient: u8,
 }
 
 /// Extracts `(u_min, v_min, u_size, v_size)` and corner orientation from 4 canonical-order UVs.
 /// Returns `None` if the UVs do not form a non-degenerate axis-aligned rectangle.
-fn extract_rect_uv(canon_uvs: &[Vec2; 4]) -> Option<RectUvInfo> {
+pub(super) fn extract_rect_uv(canon_uvs: &[Vec2; 4]) -> Option<RectUvInfo> {
     let mut u_min = f32::INFINITY;
     let mut u_max = f32::NEG_INFINITY;
     let mut v_min = f32::INFINITY;
@@ -159,7 +159,7 @@ fn extract_rect_uv(canon_uvs: &[Vec2; 4]) -> Option<RectUvInfo> {
 
 /// Decodes 4 local `{0, 1}` corner coordinates from `uv_orient` and scales them to `w × h`.
 #[inline]
-fn compute_tiled_local_uvs(uv_orient: u8, w: usize, h: usize) -> [[f32; 2]; 4] {
+pub(super) fn compute_tiled_local_uvs(uv_orient: u8, w: usize, h: usize) -> [[f32; 2]; 4] {
     let mut local = [Vec2::ZERO; 4];
     for (k, slot) in local.iter_mut().enumerate() {
         let code = (uv_orient >> (k * 2)) & 0b11;
@@ -189,7 +189,12 @@ fn compute_tiled_local_uvs(uv_orient: u8, w: usize, h: usize) -> [[f32; 2]; 4] {
 
 /// Maps local `(lx, ly, lz)` to `(slice, u, v)` for the given face direction.
 #[inline]
-fn slice_uv_coords(dir: Direction, lx: usize, ly: usize, lz: usize) -> (usize, usize, usize) {
+pub(super) fn slice_uv_coords(
+    dir: Direction,
+    lx: usize,
+    ly: usize,
+    lz: usize,
+) -> (usize, usize, usize) {
     match dir {
         Direction::East | Direction::West => (lx, lz, ly),
         Direction::Up | Direction::Down => (ly, lx, lz),

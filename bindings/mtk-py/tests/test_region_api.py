@@ -84,7 +84,7 @@ def test_voxel_world_matches_config_detects_flag_changes():
     assert world.matches_config(libmtk_py.MesherConfig(origin_centered=False), enable_ctm=False) is True
     assert world.matches_config(libmtk_py.MesherConfig(origin_centered=False), enable_ctm=True) is False
     assert world.matches_config(libmtk_py.MesherConfig(origin_centered=False, enable_ao=False)) is False
-    assert world.matches_config(libmtk_py.MesherConfig(origin_centered=False, enable_greedy_meshing=True)) is False
+    assert world.matches_config(libmtk_py.MesherConfig(origin_centered=False, enable_greedy_meshing=False)) is False
 
 
 def test_region_stream_task_delivers_center_outward():

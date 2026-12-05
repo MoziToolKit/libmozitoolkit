@@ -310,6 +310,7 @@ fn test_mesher_average_color_and_tint_injection() {
     let culler = FaceCuller::default();
     let config = MesherConfig {
         atlas_address_map: Some(std::sync::Arc::new(address_map)),
+        enable_greedy_meshing: false,
         ..Default::default()
     };
 
@@ -431,6 +432,7 @@ fn test_mesher_baked_model_atlas_uvs_average_color() {
     let culler = FaceCuller::default();
     let config = MesherConfig {
         atlas_address_map: Some(std::sync::Arc::new(address_map)),
+        enable_greedy_meshing: false,
         ..Default::default()
     };
 
