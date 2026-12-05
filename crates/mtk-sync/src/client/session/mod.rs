@@ -3,7 +3,8 @@
 //! Provides the primary high-level entrypoint for WebSocket connection,
 //! event queue polling, VoxelWorld synchronization, and DNA mesh handoff.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
 
@@ -11,7 +12,7 @@ use crossbeam_channel::{Receiver, Sender};
 use mtk_core::MeshData;
 use mtk_cull::FaceCuller;
 use mtk_model::BakedModelDatabase;
-use mtk_voxel::{MesherConfig, VoxelStorage, VoxelWorld};
+use mtk_voxel::{MesherConfig, VoxelError, VoxelPointCloud, VoxelStorage, VoxelWorld};
 
 use crate::client::{ClientCommand, SyncClient};
 use crate::SyncEvent;
@@ -54,6 +55,8 @@ pub struct LiveSyncSession {
     cmd_sender: Option<Sender<ClientCommand>>,
     /// Shared secret sent in every HELLO (RFC v3.1 §4.1, trimmed).
     auth_token: String,
+    /// Active macro-chunk region granularity (`0` = Unified, `>= 1` = R x R chunks).
+    region_chunks: Arc<AtomicI32>,
 }
 
 impl LiveSyncSession {
@@ -71,6 +74,9 @@ impl LiveSyncSession {
             mtk_block_entity_textures::BlockEntityTextures::default(),
         )));
 
+        let state = SessionState::new();
+        let region_chunks = Arc::clone(&state.region_chunks);
+
         Self {
             world: Arc::new(RwLock::new(world)),
             client: None,
@@ -81,10 +87,60 @@ impl LiveSyncSession {
             status: Arc::new(RwLock::new("DISCONNECTED".to_string())),
             worker_handle: None,
             generation: Arc::new(AtomicU64::new(1)),
-            state: Arc::new(Mutex::new(SessionState::new())),
+            state: Arc::new(Mutex::new(state)),
             cmd_sender: None,
             auth_token: String::new(),
+            region_chunks,
         }
+    }
+
+    /// Sets the active macro-chunk region granularity (`0` = Unified single mesh, `>= 1` = R x R chunks).
+    pub fn set_region_chunks(&self, region_chunks: i32) {
+        self.region_chunks
+            .store(region_chunks.max(0), Ordering::Relaxed);
+    }
+
+    /// Returns the active macro-chunk region granularity (`0` = Unified single mesh).
+    pub fn region_chunks(&self) -> i32 {
+        self.region_chunks.load(Ordering::Relaxed)
+    }
+
+    /// Re-meshes all non-empty sections into the section cache without assembling a unified mesh.
+    pub fn rebuild_sections_only(&self) -> usize {
+        let mut w = self.world.write().unwrap_or_else(|e| e.into_inner());
+        w.rebuild_sections_only(None).unwrap_or(0)
+    }
+
+    /// Lists all active `(rx, rz)` region coordinates in the current Live Sync world.
+    pub fn active_regions(
+        &self,
+        region_chunks: i32,
+        center_chunk: Option<(i32, i32)>,
+    ) -> Result<Vec<(i32, i32)>, VoxelError> {
+        let w = self.world.read().unwrap_or_else(|e| e.into_inner());
+        w.active_regions(region_chunks, center_chunk)
+    }
+
+    /// Assembles a single `(rx, rz)` region mesh from the Live Sync section cache.
+    pub fn assemble_region(
+        &self,
+        rx: i32,
+        rz: i32,
+        region_chunks: i32,
+    ) -> Result<Option<MeshData>, VoxelError> {
+        let w = self.world.read().unwrap_or_else(|e| e.into_inner());
+        w.assemble_region(rx, rz, region_chunks)
+    }
+
+    /// Extracts the companion `VoxelPointCloud` for a single `(rx, rz)` region.
+    pub fn extract_region_point_cloud(
+        &self,
+        rx: i32,
+        rz: i32,
+        region_chunks: i32,
+    ) -> Result<VoxelPointCloud, VoxelError> {
+        let w = self.world.read().unwrap_or_else(|e| e.into_inner());
+        w.extract_region_point_cloud(rx, rz, region_chunks)
     }
 
     /// Sets the shared secret attached to every HELLO handshake (RFC v3.1 §4.1).
@@ -295,6 +351,13 @@ impl LiveSyncSession {
     pub fn poll_events_coalesced(&self) -> Vec<SyncEvent> {
         let events = self.poll_events();
         let mut latest_mesh: Option<(u64, MeshData, Option<mtk_core::ExecutionProfile>)> = None;
+        let mut coalesced_regions: Option<(
+            i32,
+            bool,
+            u64,
+            BTreeMap<(i32, i32), Option<MeshData>>,
+            Option<mtk_core::ExecutionProfile>,
+        )> = None;
         let mut out = Vec::with_capacity(events.len());
         for event in events {
             match event {
@@ -311,12 +374,52 @@ impl LiveSyncSession {
                         latest_mesh = Some((generation, mesh, profile));
                     }
                 }
+                SyncEvent::RegionMeshesReady {
+                    region_chunks,
+                    regions,
+                    is_full_sync,
+                    generation,
+                    profile,
+                } => match coalesced_regions.as_mut() {
+                    Some((cur_rc, cur_full, cur_gen, map, cur_profile))
+                        if *cur_rc == region_chunks =>
+                    {
+                        if is_full_sync {
+                            map.clear();
+                            *cur_full = true;
+                        }
+                        for (coord, mesh_opt) in regions {
+                            map.insert(coord, mesh_opt);
+                        }
+                        if generation >= *cur_gen {
+                            *cur_gen = generation;
+                            *cur_profile = profile;
+                        }
+                    }
+                    _ => {
+                        let mut map = BTreeMap::new();
+                        for (coord, mesh_opt) in regions {
+                            map.insert(coord, mesh_opt);
+                        }
+                        coalesced_regions =
+                            Some((region_chunks, is_full_sync, generation, map, profile));
+                    }
+                },
                 other => out.push(other),
             }
         }
         if let Some((generation, mesh, profile)) = latest_mesh {
             out.push(SyncEvent::WorldMeshReady {
                 mesh,
+                generation,
+                profile,
+            });
+        }
+        if let Some((region_chunks, is_full_sync, generation, map, profile)) = coalesced_regions {
+            out.push(SyncEvent::RegionMeshesReady {
+                region_chunks,
+                regions: map.into_iter().collect(),
+                is_full_sync,
                 generation,
                 profile,
             });

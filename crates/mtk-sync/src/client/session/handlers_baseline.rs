@@ -320,23 +320,50 @@ pub(crate) fn handle_baseline_end(
                     }
                 };
 
-                let (world_mesh, built_sections, profile) = {
+                let rc = state.region_chunks.load(Ordering::Relaxed);
+                let (ready_event, built_sections) = {
                     let mut w = lock_world_write(world);
-                    let _ = w.rebuild_all_with_progress(Some(&progress_cb));
-                    let mesh = w.get_world_mesh().cloned().unwrap_or_default();
                     let count = w.storage.sections.len();
-                    let profile = w.last_profile.clone();
-                    (mesh, count, profile)
+                    if rc >= 1 {
+                        let _ = w.rebuild_sections_only(Some(&progress_cb));
+                        let coords = w.active_regions(rc, None).unwrap_or_default();
+                        let regions: Vec<((i32, i32), Option<mtk_core::MeshData>)> = coords
+                            .into_iter()
+                            .map(|(rx, rz)| {
+                                ((rx, rz), w.assemble_region(rx, rz, rc).ok().flatten())
+                            })
+                            .collect();
+                        let profile = w.last_profile.clone();
+                        let gen = generation_atomic.fetch_add(1, Ordering::SeqCst) + 1;
+                        (
+                            SyncEvent::RegionMeshesReady {
+                                region_chunks: rc,
+                                regions,
+                                is_full_sync: true,
+                                generation: gen,
+                                profile,
+                            },
+                            count,
+                        )
+                    } else {
+                        let _ = w.rebuild_all_with_progress(Some(&progress_cb));
+                        let mesh = w.get_world_mesh().cloned().unwrap_or_default();
+                        let profile = w.last_profile.clone();
+                        let gen = generation_atomic.fetch_add(1, Ordering::SeqCst) + 1;
+                        (
+                            SyncEvent::WorldMeshReady {
+                                mesh,
+                                generation: gen,
+                                profile,
+                            },
+                            count,
+                        )
+                    }
                 };
 
-                let gen = generation_atomic.fetch_add(1, Ordering::SeqCst) + 1;
                 if replay_gap {
                     state.awaiting_baseline();
-                    let _ = event_sender.send(SyncEvent::WorldMeshReady {
-                        mesh: world_mesh,
-                        generation: gen,
-                        profile,
-                    });
+                    let _ = event_sender.send(ready_event);
                     let _ = event_sender.send(SyncEvent::StreamFinished { built_sections });
                     send_resync_request(
                         state,
@@ -369,11 +396,7 @@ pub(crate) fn handle_baseline_end(
                             );
                         }
                     }
-                    let _ = event_sender.send(SyncEvent::WorldMeshReady {
-                        mesh: world_mesh,
-                        generation: gen,
-                        profile,
-                    });
+                    let _ = event_sender.send(ready_event);
                     let _ = event_sender.send(SyncEvent::StreamFinished { built_sections });
                 }
             }

@@ -35,6 +35,17 @@ pub enum SyncEvent {
         profile: Option<mtk_core::ExecutionProfile>,
     },
 
+    /// One or more macro-chunk region meshes have been assembled (full baseline or incremental delta).
+    RegionMeshesReady {
+        region_chunks: i32,
+        /// `(rx, rz) -> Some(MeshData)` to update, or `None` when a region became empty.
+        regions: Vec<((i32, i32), Option<MeshData>)>,
+        /// `true` on full baseline rebuild; `false` on localized incremental delta update.
+        is_full_sync: bool,
+        generation: u64,
+        profile: Option<mtk_core::ExecutionProfile>,
+    },
+
     /// Stream batch progress update.
     StreamProgress {
         stage: String,

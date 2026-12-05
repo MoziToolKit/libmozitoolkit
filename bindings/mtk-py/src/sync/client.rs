@@ -70,6 +70,82 @@ impl PyLiveSyncSession {
         }
     }
 
+    /// Sets the active macro-chunk region granularity (`0` = Unified single mesh, `>= 1` = R x R chunks).
+    pub fn set_region_chunks(&self, region_chunks: i32) {
+        self.inner.set_region_chunks(region_chunks);
+    }
+
+    /// Returns the active macro-chunk region granularity (`0` = Unified single mesh).
+    #[getter]
+    pub fn region_chunks(&self) -> i32 {
+        self.inner.region_chunks()
+    }
+
+    /// Re-meshes all non-empty sections into the section cache without assembling a unified mesh.
+    pub fn rebuild_sections_only(&self, py: Python<'_>) -> usize {
+        py.detach(|| self.inner.rebuild_sections_only())
+    }
+
+    /// Lists all active `(rx, rz)` region coordinates in the current Live Sync world.
+    #[pyo3(signature = (region_chunks, center_chunk=None))]
+    pub fn active_regions(
+        &self,
+        region_chunks: i32,
+        center_chunk: Option<(i32, i32)>,
+    ) -> PyResult<Vec<(i32, i32)>> {
+        self.inner
+            .active_regions(region_chunks, center_chunk)
+            .map_err(crate::voxel::map_voxel_err)
+    }
+
+    /// Assembles a single `(rx, rz)` region mesh from the Live Sync section cache.
+    pub fn assemble_region(
+        &self,
+        py: Python<'_>,
+        rx: i32,
+        rz: i32,
+        region_chunks: i32,
+    ) -> PyResult<Option<PyMeshData>> {
+        let mesh_opt = py
+            .detach(|| self.inner.assemble_region(rx, rz, region_chunks))
+            .map_err(crate::voxel::map_voxel_err)?;
+        Ok(mesh_opt.map(|mesh| {
+            let (dyn_atlases, dyn_slots) = if mesh.has_dynamic_entity_chunks() {
+                (
+                    Some(self.inner.dynamic_entity_atlases()),
+                    Some(self.inner.dynamic_entity_slots()),
+                )
+            } else {
+                (None, None)
+            };
+            PyMeshData {
+                inner: mesh,
+                profile: None,
+                dynamic_entity_atlases: dyn_atlases,
+                dynamic_entity_slots: dyn_slots,
+                materials_are_slots: false,
+                views: Default::default(),
+            }
+        }))
+    }
+
+    /// Extracts the companion `VoxelPointCloud` for a single `(rx, rz)` region.
+    pub fn extract_region_point_cloud(
+        &self,
+        py: Python<'_>,
+        rx: i32,
+        rz: i32,
+        region_chunks: i32,
+    ) -> PyResult<crate::point_cloud::PyVoxelPointCloud> {
+        let cloud = py
+            .detach(|| self.inner.extract_region_point_cloud(rx, rz, region_chunks))
+            .map_err(crate::voxel::map_voxel_err)?;
+        Ok(crate::point_cloud::PyVoxelPointCloud {
+            inner: cloud,
+            views: Default::default(),
+        })
+    }
+
     /// Meshes the entire active VoxelStorage volume and returns a unified `MeshData`.
     pub fn get_world_mesh(&self) -> PyMeshData {
         let mesh = self.inner.get_world_mesh();
@@ -258,6 +334,59 @@ impl PyLiveSyncSession {
                     };
                     dict.set_item("mesh", py_mesh)?;
                     dict.set_item("generation", generation)?;
+                }
+                SyncEvent::RegionMeshesReady {
+                    region_chunks,
+                    regions,
+                    is_full_sync,
+                    generation,
+                    profile,
+                } => {
+                    dict.set_item("type", "REGION_MESHES_READY")?;
+                    dict.set_item("region_chunks", region_chunks)?;
+                    dict.set_item("is_full_sync", is_full_sync)?;
+                    dict.set_item("generation", generation)?;
+                    let any_dynamic = regions
+                        .iter()
+                        .any(|(_, m)| m.as_ref().is_some_and(|x| x.has_dynamic_entity_chunks()));
+                    let (shared_atlases, shared_slots) = if any_dynamic {
+                        (
+                            Some(self.inner.dynamic_entity_atlases()),
+                            Some(self.inner.dynamic_entity_slots()),
+                        )
+                    } else {
+                        (None, None)
+                    };
+                    let regions_dict = PyDict::new(py);
+                    let mut profile_opt = profile;
+                    for (coord, mesh_opt) in regions {
+                        match mesh_opt {
+                            Some(mesh) => {
+                                let uses_dyn = mesh.has_dynamic_entity_chunks();
+                                let py_mesh = PyMeshData {
+                                    inner: mesh,
+                                    profile: profile_opt.take(),
+                                    dynamic_entity_atlases: if uses_dyn {
+                                        shared_atlases.clone()
+                                    } else {
+                                        None
+                                    },
+                                    dynamic_entity_slots: if uses_dyn {
+                                        shared_slots.clone()
+                                    } else {
+                                        None
+                                    },
+                                    materials_are_slots: false,
+                                    views: Default::default(),
+                                };
+                                regions_dict.set_item(coord, py_mesh)?;
+                            }
+                            None => {
+                                regions_dict.set_item(coord, py.None())?;
+                            }
+                        }
+                    }
+                    dict.set_item("regions", regions_dict)?;
                 }
                 SyncEvent::StreamProgress {
                     stage,

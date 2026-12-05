@@ -99,7 +99,8 @@ Python 模块名：`libmtk_py`
   - `start(url="ws://127.0.0.1:21924", auto_reconnect=True, max_reconnect_attempts=5, auth_token=None)`, `stop()`
   - `auth_token` 会随默认 HELLO 发送（RFC v3.1 §4.1；Python 侧先 `strip()`；
     两端令牌会各自 trim 后比较），启用 Yefira `authToken` 时必须传入。
-  - `poll_events(coalesce_meshes=False)`：`True` 时只保留最新 `WORLD_MESH_READY` generation；事件类型包含 `STATUS_CHANGE`, `SELECTION_UPDATED`, `HANDSHAKE`, `WORLD_MESH_READY`, `STREAM_PROGRESS`, `STREAM_FINISHED`, `DELTA_APPLIED`, `VERIFIED`, `WARNING`, `ERROR`。
+  - `poll_events(coalesce_meshes=False)`：`True` 时只保留最新 `WORLD_MESH_READY` generation 并按 `(rx, rz)` 合并 `REGION_MESHES_READY`；事件类型包含 `STATUS_CHANGE`, `SELECTION_UPDATED`, `HANDSHAKE`, `WORLD_MESH_READY`, `REGION_MESHES_READY`, `STREAM_PROGRESS`, `STREAM_FINISHED`, `DELTA_APPLIED`, `VERIFIED`, `WARNING`, `ERROR`。
+  - Region 增量模式：`set_region_chunks(region_chunks)` / `region_chunks`（`0` = 单一网格，`>= 1` = `R×R` 区块分块增量同步）、`rebuild_sections_only()`、`active_regions(region_chunks, center_chunk=None)`、`assemble_region(rx, rz, region_chunks)`、`extract_region_point_cloud(rx, rz, region_chunks)`
   - `get_dynamic_entity_atlases()`：`{chunk_id: RGBA bytes}` 动态实体图集映射（无单数访问器）
   - `start_with_cache(url="ws://127.0.0.1:21924", auto_reconnect=True, max_reconnect_attempts=5, server_uuid="", epoch=0, sequence=0, min_pos=(0,0,0), size=(0,0,0), state_hash=0, dimension="minecraft:overworld", auth_token=None)`：携带缓存握手参数直连，服务端命中即返回 `0x00 VERIFIED_SKIP_REBUILD`，实现 0ms 零网格重建秒级直连。
   - `load_from_point_cloud(point_cloud: VoxelPointCloud)`：从 Blender 原生持久化的伴生点云恢复底层 `VoxelStorage` 拓扑，使 0ms 快速路径可无缝衔接后续增量变更。

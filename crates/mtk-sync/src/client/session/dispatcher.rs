@@ -284,16 +284,33 @@ pub fn check_debounced_remesh(
         state.dirty_since = None;
         state.last_mesh_time = Some(now);
 
+        let rc = state.region_chunks.load(Ordering::Relaxed);
         let mut w = lock_world_write(world);
-        let _ = w.rebuild_dirty_in_place();
-        if let Some(wm) = w.get_world_mesh().cloned() {
-            let gen = generation_atomic.fetch_add(1, Ordering::SeqCst) + 1;
-            let profile = w.last_profile.clone();
-            let _ = event_sender.send(SyncEvent::WorldMeshReady {
-                mesh: wm,
-                generation: gen,
-                profile,
-            });
+        if rc >= 1 {
+            if let Ok(regions) = w.rebuild_dirty_regions(rc) {
+                if !regions.is_empty() {
+                    let gen = generation_atomic.fetch_add(1, Ordering::SeqCst) + 1;
+                    let profile = w.last_profile.clone();
+                    let _ = event_sender.send(SyncEvent::RegionMeshesReady {
+                        region_chunks: rc,
+                        regions,
+                        is_full_sync: false,
+                        generation: gen,
+                        profile,
+                    });
+                }
+            }
+        } else {
+            let _ = w.rebuild_dirty_in_place();
+            if let Some(wm) = w.get_world_mesh().cloned() {
+                let gen = generation_atomic.fetch_add(1, Ordering::SeqCst) + 1;
+                let profile = w.last_profile.clone();
+                let _ = event_sender.send(SyncEvent::WorldMeshReady {
+                    mesh: wm,
+                    generation: gen,
+                    profile,
+                });
+            }
         }
     }
 }

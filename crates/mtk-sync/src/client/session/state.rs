@@ -1,4 +1,6 @@
 use std::collections::HashMap;
+use std::sync::atomic::AtomicI32;
+use std::sync::Arc;
 use std::time::Instant;
 
 use glam::IVec3;
@@ -49,6 +51,8 @@ pub struct SessionState {
     /// few retries we stop auto-resyncing and wait for an explicit refresh / new
     /// selection instead of spinning forever.
     pub validation_failures: u32,
+    /// Active macro-chunk region granularity (`0` = unified single mesh, `>= 1` = R x R chunks).
+    pub(crate) region_chunks: Arc<AtomicI32>,
 }
 
 impl SessionState {
@@ -73,12 +77,15 @@ impl SessionState {
             last_progress_at: Instant::now(),
             resync_last_sent: None,
             validation_failures: 0,
+            region_chunks: Arc::new(AtomicI32::new(0)),
         }
     }
 
     /// Completely resets per-connection state (called for every new `start()`).
     pub(crate) fn reset_for_new_connection(&mut self) {
+        let region_chunks = Arc::clone(&self.region_chunks);
         *self = Self::new();
+        self.region_chunks = region_chunks;
     }
 
     /// Drops any partially assembled baseline and waits for a fresh BASELINE_BEGIN.
