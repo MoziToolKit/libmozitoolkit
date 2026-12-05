@@ -765,7 +765,7 @@ impl VoxelWorld {
         batch_coords: &[(i32, i32)],
         region_sections: &HashMap<(i32, i32), Vec<IVec3>>,
         include_point_cloud: bool,
-        mut evictor: Option<&mut RegionChunkEvictor>,
+        evictor: Option<&mut RegionChunkEvictor>,
     ) -> Result<Vec<RegionStreamItem>, VoxelError> {
         let mut batch_sec_coords: Vec<IVec3> = Vec::new();
         for r_coord in batch_coords {
@@ -801,7 +801,7 @@ impl VoxelWorld {
             vec![None; batch_coords.len()]
         };
 
-        if let Some(ev) = evictor.as_deref_mut() {
+        if let Some(ev) = evictor {
             for &(rx_c, rz_c) in batch_coords {
                 ev.release_region(rx_c, rz_c, &mut self.storage);
             }
@@ -1162,7 +1162,7 @@ mod tests {
                 );
             }
         }
-        assert!(storage.sections.len() > 0 && storage.sections.len() < 16);
+        assert!(!storage.sections.is_empty() && storage.sections.len() < 16);
 
         // Release final region -> storage must be completely empty
         let last = coords[15];

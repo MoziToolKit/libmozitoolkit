@@ -54,11 +54,13 @@ fn assert_save_stream_parity(region_chunks: i32) {
             .expect("atlas_mapping in cache bundle"),
     );
 
-    let mut cfg = MesherConfig::default();
-    cfg.atlas_address_map = Some(atlas_map);
-    cfg.origin_centered = true;
-    cfg.enable_ao = true;
-    cfg.mesh_fluids = true;
+    let cfg = MesherConfig {
+        atlas_address_map: Some(atlas_map),
+        origin_centered: true,
+        enable_ao: true,
+        mesh_fluids: true,
+        ..Default::default()
+    };
 
     let min_coord = IVec3::new(-32, 32, -32);
     let max_coord = IVec3::new(31, 95, 31); // 4x4 chunks (-2..=1, -2..=1)
