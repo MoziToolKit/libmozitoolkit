@@ -121,7 +121,7 @@ pub fn encode_baseline_chunk<'py>(
     let hash = if chunk_xxhash64 != 0 {
         chunk_xxhash64
     } else {
-        xxhash_rust::xxh64::xxh64(payload, 0)
+        mtk_sync::compute_bytes_xxh64(payload, 0)
     };
     let pkt = Packet::BaselineChunk {
         epoch,
@@ -187,14 +187,7 @@ pub fn encode_delta_op<'py>(
         })
         .collect();
     let count = delta_entries.len() as u16;
-    let mut hasher = xxhash_rust::xxh64::Xxh64::new(0);
-    for entry in &delta_entries {
-        hasher.update(&entry.rel_pos.x.to_le_bytes());
-        hasher.update(&entry.rel_pos.y.to_le_bytes());
-        hasher.update(&entry.rel_pos.z.to_le_bytes());
-        hasher.update(&entry.state_id.to_le_bytes());
-    }
-    let batch_xxhash64 = hasher.digest();
+    let batch_xxhash64 = mtk_sync::compute_delta_batch_hash(&delta_entries);
 
     let pkt = Packet::DeltaOp {
         epoch,

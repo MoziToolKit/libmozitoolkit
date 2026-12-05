@@ -11,7 +11,7 @@ use crate::mesh::MeshData;
 
 pub use clip::slice_face_by_pixel_grid;
 pub use grid::{calculate_face_target_grid, calculate_pixel_grid_cut_factors};
-pub use mesh_split::adaptive_pixel_split_mesh;
+pub use mesh_split::{adaptive_pixel_split_mesh, adaptive_pixel_split_mesh_profiled};
 
 /// Accumulates output quads (indices, loop UVs, material, tint) before emission.
 #[derive(Default)]

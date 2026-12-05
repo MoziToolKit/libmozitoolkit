@@ -869,7 +869,6 @@ dependencies = [
  "mtk-save",
  "mtk-sync",
  "serde_json",
- "xxhash-rust",
 ]
 
 [[package]]
@@ -945,7 +944,6 @@ dependencies = [
  "rayon",
  "rustc-hash",
  "serde_json",
- "xxhash-rust",
 ]
 
 [[package]]

@@ -43,10 +43,8 @@ pub fn scale_mesh_uvs_inplace<'py>(
     face_loop_totals: &Bound<'py, PyAny>,
     scale_factor: f32,
 ) -> PyResult<usize> {
-    use crate::mesh::topology::get_cow_slice_u32;
-
-    let starts_slice = get_cow_slice_u32(face_loop_starts)?;
-    let totals_slice = get_cow_slice_u32(face_loop_totals)?;
+    let starts_slice = crate::buffer::borrow_u32(face_loop_starts)?;
+    let totals_slice = crate::buffer::borrow_u32(face_loop_totals)?;
 
     let buf = PyBuffer::<f32>::get(uvs)?;
     if buf.readonly() {

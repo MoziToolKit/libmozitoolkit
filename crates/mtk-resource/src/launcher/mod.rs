@@ -218,3 +218,106 @@ pub fn scan_all_instances(
     });
     unique
 }
+
+/// Builds the platform-specific candidate root directories for supported Minecraft launchers.
+///
+/// Hosts supply `home` (`$HOME` / `%USERPROFILE%`) and `appdata` (`%APPDATA%` on Windows)
+/// explicitly so core crates never touch process-global environment variables.
+pub fn default_launcher_search_roots(
+    home: Option<&Path>,
+    appdata: Option<&Path>,
+) -> HashMap<String, Vec<PathBuf>> {
+    let mut roots: HashMap<String, Vec<PathBuf>> = HashMap::new();
+    let home = home.unwrap_or_else(|| Path::new(""));
+
+    #[cfg(target_os = "macos")]
+    {
+        let _ = appdata;
+        let app_support = home.join("Library").join("Application Support");
+        roots.insert(
+            LAUNCHER_OFFICIAL.to_string(),
+            vec![app_support.join("minecraft"), home.join(".minecraft")],
+        );
+        roots.insert(
+            LAUNCHER_PRISM.to_string(),
+            vec![app_support.join("PrismLauncher")],
+        );
+        roots.insert(
+            LAUNCHER_MULTIMC.to_string(),
+            vec![app_support.join("MultiMC")],
+        );
+        roots.insert(
+            LAUNCHER_MODRINTH.to_string(),
+            vec![app_support.join("com.modrinth.theseus")],
+        );
+        roots.insert(
+            LAUNCHER_CURSEFORGE.to_string(),
+            vec![home
+                .join("Documents")
+                .join("curseforge")
+                .join("minecraft")
+                .join("Instances")],
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let appdata_dir = appdata
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| home.join("AppData").join("Roaming"));
+        roots.insert(
+            LAUNCHER_OFFICIAL.to_string(),
+            vec![appdata_dir.join(".minecraft")],
+        );
+        roots.insert(
+            LAUNCHER_PRISM.to_string(),
+            vec![appdata_dir.join("PrismLauncher")],
+        );
+        roots.insert(
+            LAUNCHER_MULTIMC.to_string(),
+            vec![appdata_dir.join("MultiMC")],
+        );
+        roots.insert(
+            LAUNCHER_MODRINTH.to_string(),
+            vec![appdata_dir.join("com.modrinth.theseus")],
+        );
+        roots.insert(
+            LAUNCHER_CURSEFORGE.to_string(),
+            vec![home.join("curseforge").join("minecraft").join("Instances")],
+        );
+    }
+
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    {
+        let _ = appdata;
+        roots.insert(LAUNCHER_OFFICIAL.to_string(), vec![home.join(".minecraft")]);
+        roots.insert(
+            LAUNCHER_PRISM.to_string(),
+            vec![
+                home.join(".local").join("share").join("PrismLauncher"),
+                home.join(".var")
+                    .join("app")
+                    .join("org.prismlauncher.PrismLauncher")
+                    .join("data")
+                    .join("PrismLauncher"),
+            ],
+        );
+        roots.insert(
+            LAUNCHER_MULTIMC.to_string(),
+            vec![home.join(".local").join("share").join("multimc")],
+        );
+        roots.insert(
+            LAUNCHER_MODRINTH.to_string(),
+            vec![home
+                .join(".local")
+                .join("share")
+                .join("com.modrinth.theseus")],
+        );
+        roots.insert(
+            LAUNCHER_CURSEFORGE.to_string(),
+            vec![home.join("curseforge").join("minecraft").join("Instances")],
+        );
+    }
+
+    roots
+}

@@ -70,6 +70,40 @@ impl ModelBaker {
         self.resolved_cache.clear();
     }
 
+    /// Bakes a BlockState directly from a [`mtk_resource::ResourcePackStack`] into local-space mesh and texture keys.
+    pub fn bake_blockstate_from_pack(
+        &mut self,
+        stack: &mtk_resource::ResourcePackStack,
+        state_str: &str,
+        clip_hidden: bool,
+    ) -> Result<(mtk_core::MeshData, Vec<String>), ModelError> {
+        let bs = BlockState::parse(state_str)?;
+        let bs_path = format!("assets/{}/blockstates/{}.json", bs.namespace, bs.name);
+        let bs_def = stack
+            .open_asset_raw(&bs_path)
+            .map_err(|e| ModelError::AssetRead(e.to_string()))?
+            .and_then(|bytes| BlockStateDefinition::from_json_slice(&bytes).ok());
+
+        let read_failure: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
+        let baked = self.bake_blockstate(state_str, bs_def.as_ref(), |model_id| {
+            match stack.open_model_raw(model_id) {
+                Ok(Some(bytes)) => BlockModelJson::from_json_slice(&bytes).ok(),
+                Ok(None) => None,
+                Err(err) => {
+                    read_failure
+                        .borrow_mut()
+                        .get_or_insert_with(|| err.to_string());
+                    None
+                }
+            }
+        })?;
+        if let Some(err) = read_failure.into_inner() {
+            return Err(ModelError::AssetRead(err));
+        }
+
+        Ok(baked.to_mesh_with_textures(clip_hidden))
+    }
+
     /// Bakes a BlockState into a `BakedModel` using supplied JSON definitions and model loaders.
     ///
     /// - `state_str`: E.g. `"minecraft:oak_stairs[facing=east,half=bottom,shape=straight]"`

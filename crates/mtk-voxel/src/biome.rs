@@ -264,6 +264,73 @@ where
     sums.finish()
 }
 
+/// Computes coordinate-aware biome tint attributes (`(packed_tint_data, tint_colors)`)
+/// across a batch of mesh faces using a `VoxelStorage` container.
+#[allow(clippy::too_many_arguments)]
+pub fn compute_mesh_biome_attributes_from_storage(
+    storage: &crate::storage::VoxelStorage,
+    face_texture_keys: &[String],
+    block_xs: &[i32],
+    block_ys: &[i32],
+    block_zs: &[i32],
+    resolver: &mtk_material::BiomeResolver,
+    smooth: bool,
+    colormaps: Option<&mtk_material::VanillaColormaps>,
+) -> (Vec<[f32; 4]>, Vec<[f32; 4]>) {
+    let face_count = face_texture_keys.len();
+    let default_cms = mtk_material::get_default_colormaps();
+    let effective_cms = colormaps.unwrap_or(&default_cms);
+
+    let mut packed = Vec::with_capacity(face_count);
+    let mut cols = Vec::with_capacity(face_count);
+
+    for i in 0..face_count {
+        let key = &face_texture_keys[i];
+        let bx = block_xs.get(i).copied().unwrap_or(0);
+        let by = block_ys.get(i).copied().unwrap_or(0);
+        let bz = block_zs.get(i).copied().unwrap_or(0);
+
+        let col = if smooth {
+            get_smoothed_column_biome(|x, y, z| storage.get_biome(x, y, z), bx, by, bz)
+        } else {
+            let b_name = storage.get_biome(bx, by, bz);
+            get_point_column_biome(b_name, bx, bz)
+        };
+
+        let block_state = storage.get_block(bx, by, bz);
+        let block_opt = if block_state.is_empty() || block_state == "minecraft:air" {
+            None
+        } else {
+            Some(block_state)
+        };
+        let tint_info = resolver.get_tint_info(key, block_opt, None);
+        let tt = tint_info.tint_type;
+        let default_tint_color = tint_info.hardcoded_color.unwrap_or([1.0, 1.0, 1.0, 1.0]);
+        let (c, has_custom) = crate::mesher::sample_column_tint_color(
+            &col,
+            tt,
+            Some(effective_cms),
+            default_tint_color,
+        );
+
+        let tint_type_val = if tint_info.is_hardcoded || has_custom {
+            mtk_material::TINT_TYPE_HARDCODED as f32
+        } else {
+            tt as f32
+        };
+
+        packed.push([
+            tint_info.base_tint_weight,
+            tint_info.overlay_tint_weight,
+            tint_info.tint_weight,
+            tint_type_val,
+        ]);
+        cols.push(c);
+    }
+
+    (packed, cols)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

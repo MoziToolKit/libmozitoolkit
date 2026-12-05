@@ -8,6 +8,7 @@ use pyo3::types::PyMemoryView;
 
 use mtk_voxel::VoxelPointCloud;
 
+use crate::buffer::{borrow_f32, borrow_i32};
 use crate::voxel::PyVoxelStorage;
 
 /// Python wrapper for `VoxelPointCloud` flat 3D voxel point cloud container.
@@ -18,58 +19,6 @@ pub struct PyVoxelPointCloud {
     /// Live zero-copy buffer views over `inner`. Mutators refuse to run while non-zero: the views
     /// hold raw pointers into these vectors, so reallocating them would dangle the view.
     pub(crate) views: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-}
-
-enum BorrowedF32Buffer {
-    Py(pyo3::buffer::PyBuffer<f32>),
-    Owned(Vec<f32>),
-}
-
-impl BorrowedF32Buffer {
-    fn extract(py_obj: &Bound<'_, PyAny>) -> PyResult<Self> {
-        if let Ok(buf) = pyo3::buffer::PyBuffer::<f32>::get(py_obj) {
-            if buf.is_c_contiguous() {
-                return Ok(Self::Py(buf));
-            }
-        }
-        let vec = py_obj.extract::<Vec<f32>>()?;
-        Ok(Self::Owned(vec))
-    }
-
-    fn as_slice(&self) -> &[f32] {
-        match self {
-            Self::Py(buf) => unsafe {
-                std::slice::from_raw_parts(buf.buf_ptr() as *const f32, buf.item_count())
-            },
-            Self::Owned(vec) => vec.as_slice(),
-        }
-    }
-}
-
-enum BorrowedI32Buffer {
-    Py(pyo3::buffer::PyBuffer<i32>),
-    Owned(Vec<i32>),
-}
-
-impl BorrowedI32Buffer {
-    fn extract(py_obj: &Bound<'_, PyAny>) -> PyResult<Self> {
-        if let Ok(buf) = pyo3::buffer::PyBuffer::<i32>::get(py_obj) {
-            if buf.is_c_contiguous() {
-                return Ok(Self::Py(buf));
-            }
-        }
-        let vec = py_obj.extract::<Vec<i32>>()?;
-        Ok(Self::Owned(vec))
-    }
-
-    fn as_slice(&self) -> &[i32] {
-        match self {
-            Self::Py(buf) => unsafe {
-                std::slice::from_raw_parts(buf.buf_ptr() as *const i32, buf.item_count())
-            },
-            Self::Owned(vec) => vec.as_slice(),
-        }
-    }
 }
 
 #[pymethods]
@@ -173,21 +122,14 @@ impl PyVoxelPointCloud {
         entity_indices: Option<&Bound<'_, PyAny>>,
         entity_palette: Option<Vec<String>>,
     ) -> PyResult<Self> {
-        let pos_buf = BorrowedF32Buffer::extract(positions)?;
-        let bx_buf = BorrowedI32Buffer::extract(block_x)?;
-        let by_buf = BorrowedI32Buffer::extract(block_y)?;
-        let bz_buf = BorrowedI32Buffer::extract(block_z)?;
-        let st_buf = BorrowedI32Buffer::extract(state_indices)?;
+        let pos_buf = borrow_f32(positions)?;
+        let bx_buf = borrow_i32(block_x)?;
+        let by_buf = borrow_i32(block_y)?;
+        let bz_buf = borrow_i32(block_z)?;
+        let st_buf = borrow_i32(state_indices)?;
 
-        let bm_buf = match biome_indices {
-            Some(obj) => Some(BorrowedI32Buffer::extract(obj)?),
-            None => None,
-        };
-
-        let ent_buf = match entity_indices {
-            Some(obj) => Some(BorrowedI32Buffer::extract(obj)?),
-            None => None,
-        };
+        let bm_buf = biome_indices.map(borrow_i32).transpose()?;
+        let ent_buf = entity_indices.map(borrow_i32).transpose()?;
 
         let pos_slice = pos_buf.as_slice();
         let bx_slice = bx_buf.as_slice();

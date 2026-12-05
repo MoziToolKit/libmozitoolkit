@@ -14,7 +14,10 @@ mod storage;
 mod types;
 mod world;
 
-pub use biome::{get_point_column_biome, get_smoothed_column_biome, SmoothedBiomeColumn};
+pub use biome::{
+    compute_mesh_biome_attributes_from_storage, get_point_column_biome, get_smoothed_column_biome,
+    SmoothedBiomeColumn,
+};
 pub use fluid::{
     batch_repair_fluid_uv, get_fluid_side_uvs, get_fluid_side_uvs_vec2, get_fluid_top_uvs,
     get_fluid_top_uvs_vec2, repair_mesh_fluid_uv_inplace, repair_quad_fluid_uv, FluidType,

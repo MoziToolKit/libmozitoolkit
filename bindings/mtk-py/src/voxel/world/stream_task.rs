@@ -35,27 +35,12 @@ impl PyRegionStreamTask {
     )> {
         let item = py.detach(|| self.inner.try_next())?;
         let py_mesh = item.mesh.map(|mesh| {
-            let uses_dyn = self.dynamic_entity_atlases.as_ref().is_some_and(|atlases| {
-                mesh.face_materials
-                    .iter()
-                    .any(|slot| atlases.contains_key(slot))
-            });
-            crate::mesh::PyMeshData {
-                inner: mesh,
-                profile: None,
-                dynamic_entity_atlases: if uses_dyn {
-                    self.dynamic_entity_atlases.clone()
-                } else {
-                    None
-                },
-                dynamic_entity_slots: if uses_dyn {
-                    self.dynamic_entity_slots.clone()
-                } else {
-                    None
-                },
-                materials_are_slots: false,
-                views: Default::default(),
-            }
+            crate::mesh::PyMeshData::from_world_mesh(
+                mesh,
+                None,
+                self.dynamic_entity_atlases.as_ref(),
+                self.dynamic_entity_slots.as_ref(),
+            )
         });
         let py_cloud = item
             .point_cloud
@@ -111,54 +96,17 @@ impl PyRegionStreamTask {
         )>,
         bool,
     ) {
-        let (raw_items, timed_out) = py.detach(|| {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
-            let mut collected = Vec::new();
-            let mut did_timeout = false;
-            while !self.inner.is_finished() {
-                if std::time::Instant::now() >= deadline {
-                    did_timeout = true;
-                    self.inner.cancel();
-                    break;
-                }
-                if let Some(item) = self.inner.try_next() {
-                    collected.push(item);
-                } else {
-                    std::thread::sleep(std::time::Duration::from_millis(1));
-                }
-            }
-            if !did_timeout {
-                while let Some(item) = self.inner.try_next() {
-                    collected.push(item);
-                }
-            }
-            (collected, did_timeout)
-        });
+        let (raw_items, timed_out) = py.detach(|| self.inner.drain_all(timeout_ms));
 
         let mut out = Vec::with_capacity(raw_items.len());
         for item in raw_items {
             let py_mesh = item.mesh.map(|mesh| {
-                let uses_dyn = self.dynamic_entity_atlases.as_ref().is_some_and(|atlases| {
-                    mesh.face_materials
-                        .iter()
-                        .any(|slot| atlases.contains_key(slot))
-                });
-                crate::mesh::PyMeshData {
-                    inner: mesh,
-                    profile: None,
-                    dynamic_entity_atlases: if uses_dyn {
-                        self.dynamic_entity_atlases.clone()
-                    } else {
-                        None
-                    },
-                    dynamic_entity_slots: if uses_dyn {
-                        self.dynamic_entity_slots.clone()
-                    } else {
-                        None
-                    },
-                    materials_are_slots: false,
-                    views: Default::default(),
-                }
+                crate::mesh::PyMeshData::from_world_mesh(
+                    mesh,
+                    None,
+                    self.dynamic_entity_atlases.as_ref(),
+                    self.dynamic_entity_slots.as_ref(),
+                )
             });
             let py_cloud = item
                 .point_cloud

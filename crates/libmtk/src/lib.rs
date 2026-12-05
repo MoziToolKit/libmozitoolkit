@@ -16,6 +16,9 @@ use thiserror::Error;
 
 mod package;
 mod prebake;
+mod render;
+#[cfg(feature = "save")]
+mod save;
 mod scene;
 
 pub use package::{chunks, PackageContents};
@@ -24,13 +27,18 @@ pub use package::{
     ASSET_CACHE_FORMAT_VERSION as CACHE_FORMAT_VERSION, SCENE_PACKAGE_FORMAT_VERSION,
 };
 pub use prebake::{
-    evaluate_cache_status, fingerprint_str_to_bytes16, newest_cache_package, prebake_all_models,
-    precompile_all_assets, precompile_all_assets_with_progress, resolve_active_cache_package,
-    AssetCacheReader, PrecompileConfig, PrecompileResult, ASSET_CACHE_FORMAT_VERSION,
+    cache_dir_stats, clear_cache_dir, evaluate_cache_status, evaluate_stack_readiness,
+    fingerprint_str_to_bytes16, newest_cache_package, prebake_all_models, precompile_all_assets,
+    precompile_all_assets_with_progress, resolve_active_cache_package, AssetCacheReader,
+    CacheDirStats, PrecompileConfig, PrecompileResult, StackReadiness, ASSET_CACHE_FORMAT_VERSION,
 };
+pub use render::{build_render_scene, RenderBatch, RenderScene};
+#[cfg(feature = "save")]
+pub use save::{load_and_mesh_save, SaveMeshRequest, SaveMeshResult};
 pub use scene::{
-    export_scene_package, CtmMode, SceneAtlasSource, SceneBundle, SceneExportRequest,
-    SceneExportResult, SceneExporterConfig, ScenePackageReader, ValidationReport,
+    export_scene_package, export_scene_package_from_cache, load_and_mesh_scene_package, CtmMode,
+    LoadedScene, SceneAtlasSource, SceneBundle, SceneCacheExportOptions, SceneExportRequest,
+    SceneExportResult, SceneExporterConfig, SceneLoadOptions, ScenePackageReader, ValidationReport,
 };
 
 /// Unified error type for all `libmtk` application-layer operations.
@@ -81,4 +89,7 @@ pub enum MtkError {
 
     #[error("Thread pool error: {0}")]
     ThreadPool(String),
+
+    #[error("{0}")]
+    Validation(String),
 }

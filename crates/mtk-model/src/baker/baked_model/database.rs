@@ -497,6 +497,90 @@ impl BakedModelDatabase {
     pub fn keys(&self) -> impl Iterator<Item = &String> {
         self.models.keys()
     }
+
+    /// Bakes a tiled showcase gallery of item models into one combined mesh.
+    pub fn build_items_gallery(
+        &self,
+        columns: usize,
+        spacing: f32,
+        vertical: bool,
+        filter_mode: &str,
+        weld: bool,
+    ) -> (mtk_core::MeshData, Vec<String>, usize) {
+        let mut item_keys: Vec<String> = self
+            .models
+            .keys()
+            .filter(|k| k.starts_with("minecraft:item/") || k.contains(":item/"))
+            .cloned()
+            .collect();
+        item_keys.sort();
+
+        let cols = columns.max(1);
+        let mut gallery_mesh = mtk_core::MeshData::new();
+        gallery_mesh.uv_layout = mtk_core::UvLayout::PerLoop;
+        let mut all_textures: Vec<String> = Vec::new();
+        let mut total_items = 0usize;
+
+        let mode = filter_mode.to_lowercase();
+
+        for key in item_keys {
+            let Some(baked) = self.get(&key) else {
+                continue;
+            };
+            let (mut item_mesh, textures) = baked.to_mesh_with_textures(false);
+            if item_mesh.is_empty() {
+                continue;
+            }
+
+            let has_item_tex = textures
+                .iter()
+                .any(|t| t.contains(":item/") || t.starts_with("item/"));
+            let has_block_tex = textures
+                .iter()
+                .any(|t| t.contains(":block/") || t.starts_with("block/"));
+
+            let should_skip = (mode == "items_only" && (!has_item_tex || has_block_tex))
+                || (mode == "blocks_only" && (!has_block_tex || has_item_tex));
+            if should_skip {
+                continue;
+            }
+
+            if weld {
+                item_mesh.weld_vertices(1e-4, mtk_core::WeldMode::Manifold);
+            }
+
+            let col = total_items % cols;
+            let row = total_items / cols;
+            let offset_x = (col as f32) * spacing;
+            let offset_y = -(row as f32) * spacing;
+
+            for p in &mut item_mesh.positions {
+                *p = if vertical {
+                    [p[0] + offset_x, p[2], p[1] + offset_y]
+                } else {
+                    [p[0] + offset_x, p[1] + offset_y, p[2]]
+                };
+            }
+
+            if vertical {
+                for n in &mut item_mesh.normals {
+                    *n = [n[0], n[2], n[1]];
+                }
+            }
+
+            gallery_mesh.append_mesh(&item_mesh);
+
+            for t in textures {
+                if !all_textures.contains(&t) {
+                    all_textures.push(t);
+                }
+            }
+
+            total_items += 1;
+        }
+
+        (gallery_mesh, all_textures, total_items)
+    }
 }
 
 fn format_canonical_blockstate(base_id: &str, props: &BTreeMap<String, String>) -> String {

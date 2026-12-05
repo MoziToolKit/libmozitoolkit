@@ -1,8 +1,6 @@
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 
-use super::parse_uuid_hex;
-
 /// Discovers running local Minecraft `LiveSyncServer` IPC instances.
 #[pyfunction]
 pub fn discover_local_sync_instances<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
@@ -55,7 +53,7 @@ impl PyLiveSyncServer {
         if let Some(ref s) = server_uuid {
             let trimmed = s.trim();
             if !trimmed.is_empty() {
-                uuid_bytes = parse_uuid_hex(trimmed);
+                uuid_bytes = mtk_sync::parse_uuid_bytes(trimmed);
             }
         }
         let config = mtk_sync::ServerConfig {

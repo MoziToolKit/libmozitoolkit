@@ -289,36 +289,18 @@ pub fn create_owned_f32_memoryview<'py>(
     vec: Vec<f32>,
 ) -> PyResult<Bound<'py, PyMemoryView>> {
     let item_count = vec.len();
-    let itemsize = std::mem::size_of::<f32>();
-    let total_bytes = item_count * itemsize;
-    let ptr = if item_count == 0 {
-        DUMMY_ALIGNED.as_ptr() as usize
-    } else {
-        vec.as_ptr() as usize
-    };
-    let owner = Bound::new(
+    create_owned_typed_memoryview(
         py,
-        PyBufferOwner {
-            live_views: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-            ptr,
-            total_bytes,
-            itemsize,
-            format: b"f\0",
-            shape: [item_count as ffi::Py_ssize_t],
-            strides: [itemsize as ffi::Py_ssize_t],
-            byte_shape: [total_bytes as ffi::Py_ssize_t],
-            byte_strides: [1],
-            readonly: true,
-            _storage: BufferStorage::F32 { _data: vec },
+        if item_count == 0 {
+            DUMMY_ALIGNED.as_ptr() as usize
+        } else {
+            vec.as_ptr() as usize
         },
-    )?;
-    unsafe {
-        let py_mv_ptr = ffi::PyMemoryView_FromObject(owner.as_ptr());
-        if py_mv_ptr.is_null() {
-            return Err(PyErr::fetch(py));
-        }
-        Ok(Bound::from_owned_ptr(py, py_mv_ptr).cast_into::<PyMemoryView>()?)
-    }
+        item_count,
+        std::mem::size_of::<f32>(),
+        b"f\0",
+        BufferStorage::F32 { _data: vec },
+    )
 }
 
 /// Creates a memoryview directly over an owned `Vec<u32>` without reallocating or unsafe alignment casting.
@@ -327,13 +309,49 @@ pub fn create_owned_u32_memoryview<'py>(
     vec: Vec<u32>,
 ) -> PyResult<Bound<'py, PyMemoryView>> {
     let item_count = vec.len();
-    let itemsize = std::mem::size_of::<u32>();
+    create_owned_typed_memoryview(
+        py,
+        if item_count == 0 {
+            DUMMY_ALIGNED.as_ptr() as usize
+        } else {
+            vec.as_ptr() as usize
+        },
+        item_count,
+        std::mem::size_of::<u32>(),
+        b"I\0",
+        BufferStorage::U32 { _data: vec },
+    )
+}
+
+/// Creates a memoryview directly over an owned `Vec<i32>` without reallocating or unsafe alignment casting.
+pub fn create_owned_i32_memoryview<'py>(
+    py: Python<'py>,
+    vec: Vec<i32>,
+) -> PyResult<Bound<'py, PyMemoryView>> {
+    let item_count = vec.len();
+    create_owned_typed_memoryview(
+        py,
+        if item_count == 0 {
+            DUMMY_ALIGNED.as_ptr() as usize
+        } else {
+            vec.as_ptr() as usize
+        },
+        item_count,
+        std::mem::size_of::<i32>(),
+        b"i\0",
+        BufferStorage::I32 { _data: vec },
+    )
+}
+
+fn create_owned_typed_memoryview<'py>(
+    py: Python<'py>,
+    ptr: usize,
+    item_count: usize,
+    itemsize: usize,
+    format: &'static [u8],
+    storage: BufferStorage,
+) -> PyResult<Bound<'py, PyMemoryView>> {
     let total_bytes = item_count * itemsize;
-    let ptr = if item_count == 0 {
-        DUMMY_ALIGNED.as_ptr() as usize
-    } else {
-        vec.as_ptr() as usize
-    };
     let owner = Bound::new(
         py,
         PyBufferOwner {
@@ -341,13 +359,13 @@ pub fn create_owned_u32_memoryview<'py>(
             ptr,
             total_bytes,
             itemsize,
-            format: b"I\0",
+            format,
             shape: [item_count as ffi::Py_ssize_t],
             strides: [itemsize as ffi::Py_ssize_t],
             byte_shape: [total_bytes as ffi::Py_ssize_t],
             byte_strides: [1],
             readonly: true,
-            _storage: BufferStorage::U32 { _data: vec },
+            _storage: storage,
         },
     )?;
     unsafe {
@@ -359,40 +377,165 @@ pub fn create_owned_u32_memoryview<'py>(
     }
 }
 
-/// Creates a memoryview directly over an owned `Vec<i32>` without reallocating or unsafe alignment casting.
-pub fn create_owned_i32_memoryview<'py>(
-    py: Python<'py>,
-    vec: Vec<i32>,
-) -> PyResult<Bound<'py, PyMemoryView>> {
-    let item_count = vec.len();
-    let itemsize = std::mem::size_of::<i32>();
-    let total_bytes = item_count * itemsize;
-    let ptr = if item_count == 0 {
-        DUMMY_ALIGNED.as_ptr() as usize
-    } else {
-        vec.as_ptr() as usize
-    };
-    let owner = Bound::new(
-        py,
-        PyBufferOwner {
-            live_views: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-            ptr,
-            total_bytes,
-            itemsize,
-            format: b"i\0",
-            shape: [item_count as ffi::Py_ssize_t],
-            strides: [itemsize as ffi::Py_ssize_t],
-            byte_shape: [total_bytes as ffi::Py_ssize_t],
-            byte_strides: [1],
-            readonly: true,
-            _storage: BufferStorage::I32 { _data: vec },
-        },
-    )?;
-    unsafe {
-        let py_mv_ptr = ffi::PyMemoryView_FromObject(owner.as_ptr());
-        if py_mv_ptr.is_null() {
-            return Err(PyErr::fetch(py));
+/// Borrowed C-contiguous slice backed either by a Python buffer or an extracted `Vec<T>`.
+///
+/// ## Safety invariant
+/// Borrowed `PyBuffer` variants point directly into Python-owned C-contiguous memory and must not
+/// outlive the GIL-bound `Bound<'_, PyAny>` from which they were extracted.
+pub enum BorrowedSlice<T> {
+    PyF32(pyo3::buffer::PyBuffer<f32>),
+    PyU32(pyo3::buffer::PyBuffer<u32>),
+    PyI32(pyo3::buffer::PyBuffer<i32>),
+    PyU8(pyo3::buffer::PyBuffer<u8>),
+    PyI8(pyo3::buffer::PyBuffer<i8>),
+    Owned(Vec<T>),
+}
+
+impl<T> BorrowedSlice<T> {
+    pub fn as_slice(&self) -> &[T] {
+        match self {
+            Self::PyF32(b) => unsafe {
+                std::slice::from_raw_parts(b.buf_ptr() as *const T, b.item_count())
+            },
+            Self::PyU32(b) => unsafe {
+                std::slice::from_raw_parts(b.buf_ptr() as *const T, b.item_count())
+            },
+            Self::PyI32(b) => unsafe {
+                std::slice::from_raw_parts(b.buf_ptr() as *const T, b.item_count())
+            },
+            Self::PyU8(b) => {
+                let len = b.len_bytes() / std::mem::size_of::<T>();
+                unsafe { std::slice::from_raw_parts(b.buf_ptr() as *const T, len) }
+            }
+            Self::PyI8(b) => unsafe {
+                std::slice::from_raw_parts(b.buf_ptr() as *const T, b.item_count())
+            },
+            Self::Owned(v) => v.as_slice(),
         }
-        Ok(Bound::from_owned_ptr(py, py_mv_ptr).cast_into::<PyMemoryView>()?)
     }
+}
+
+impl<T> std::ops::Deref for BorrowedSlice<T> {
+    type Target = [T];
+    fn deref(&self) -> &[T] {
+        self.as_slice()
+    }
+}
+
+fn try_aligned_u8_f32_buf(obj: &Bound<'_, PyAny>) -> Option<pyo3::buffer::PyBuffer<u8>> {
+    let buf = pyo3::buffer::PyBuffer::<u8>::get(obj).ok()?;
+    let ptr = buf.buf_ptr() as usize;
+    let len_bytes = buf.len_bytes();
+    if buf.is_c_contiguous()
+        && ptr % std::mem::align_of::<f32>() == 0
+        && len_bytes % std::mem::size_of::<f32>() == 0
+    {
+        Some(buf)
+    } else {
+        None
+    }
+}
+
+pub fn borrow_f32(obj: &Bound<'_, PyAny>) -> PyResult<BorrowedSlice<f32>> {
+    if let Ok(buf) = pyo3::buffer::PyBuffer::<f32>::get(obj) {
+        if buf.is_c_contiguous() {
+            return Ok(BorrowedSlice::PyF32(buf));
+        }
+    }
+    Ok(BorrowedSlice::Owned(obj.extract::<Vec<f32>>()?))
+}
+
+pub fn borrow_f32_or_aligned_bytes(obj: &Bound<'_, PyAny>) -> PyResult<BorrowedSlice<f32>> {
+    if let Ok(buf) = pyo3::buffer::PyBuffer::<f32>::get(obj) {
+        if buf.is_c_contiguous() {
+            return Ok(BorrowedSlice::PyF32(buf));
+        }
+    }
+    if let Some(buf) = try_aligned_u8_f32_buf(obj) {
+        return Ok(BorrowedSlice::PyU8(buf));
+    }
+    Ok(BorrowedSlice::Owned(obj.extract::<Vec<f32>>()?))
+}
+
+pub fn borrow_u32(obj: &Bound<'_, PyAny>) -> PyResult<BorrowedSlice<u32>> {
+    if let Ok(buf) = pyo3::buffer::PyBuffer::<u32>::get(obj) {
+        if buf.is_c_contiguous() {
+            return Ok(BorrowedSlice::PyU32(buf));
+        }
+    }
+    if let Ok(buf) = pyo3::buffer::PyBuffer::<i32>::get(obj) {
+        if buf.is_c_contiguous() {
+            return Ok(BorrowedSlice::PyI32(buf));
+        }
+    }
+    Ok(BorrowedSlice::Owned(obj.extract::<Vec<u32>>()?))
+}
+
+pub fn borrow_i32(obj: &Bound<'_, PyAny>) -> PyResult<BorrowedSlice<i32>> {
+    if let Ok(buf) = pyo3::buffer::PyBuffer::<i32>::get(obj) {
+        if buf.is_c_contiguous() {
+            return Ok(BorrowedSlice::PyI32(buf));
+        }
+    }
+    if let Ok(buf) = pyo3::buffer::PyBuffer::<u32>::get(obj) {
+        if buf.is_c_contiguous() {
+            return Ok(BorrowedSlice::PyU32(buf));
+        }
+    }
+    Ok(BorrowedSlice::Owned(obj.extract::<Vec<i32>>()?))
+}
+
+pub fn borrow_u8(obj: &Bound<'_, PyAny>) -> PyResult<BorrowedSlice<u8>> {
+    if let Ok(buf) = pyo3::buffer::PyBuffer::<u8>::get(obj) {
+        if buf.is_c_contiguous() {
+            return Ok(BorrowedSlice::PyU8(buf));
+        }
+    }
+    if let Ok(buf) = pyo3::buffer::PyBuffer::<i8>::get(obj) {
+        if buf.is_c_contiguous() {
+            return Ok(BorrowedSlice::PyI8(buf));
+        }
+    }
+    Ok(BorrowedSlice::Owned(obj.extract::<Vec<u8>>()?))
+}
+
+/// Calls `f` with a mutable `&mut [f32]` view over a writable `f32` or aligned `u8` Python buffer.
+/// Returns `Ok(None)` if `obj` is not a writable C-contiguous buffer.
+pub fn try_with_mut_f32_buffer<R>(
+    obj: &Bound<'_, PyAny>,
+    reject_readonly: bool,
+    f: impl FnOnce(&mut [f32]) -> PyResult<R>,
+) -> PyResult<Option<R>> {
+    if let Ok(buf) = pyo3::buffer::PyBuffer::<f32>::get(obj) {
+        if buf.readonly() {
+            if reject_readonly {
+                return Err(pyo3::exceptions::PyBufferError::new_err(
+                    "buffer must be writable",
+                ));
+            }
+        } else if buf.is_c_contiguous() {
+            let slice = unsafe {
+                std::slice::from_raw_parts_mut(buf.buf_ptr() as *mut f32, buf.item_count())
+            };
+            return Ok(Some(f(slice)?));
+        }
+    }
+    if let Some(buf) = try_aligned_u8_f32_buf(obj) {
+        if buf.readonly() {
+            if reject_readonly {
+                return Err(pyo3::exceptions::PyBufferError::new_err(
+                    "buffer must be writable",
+                ));
+            }
+        } else {
+            let slice = unsafe {
+                std::slice::from_raw_parts_mut(
+                    buf.buf_ptr() as *mut f32,
+                    buf.len_bytes() / std::mem::size_of::<f32>(),
+                )
+            };
+            return Ok(Some(f(slice)?));
+        }
+    }
+    Ok(None)
 }

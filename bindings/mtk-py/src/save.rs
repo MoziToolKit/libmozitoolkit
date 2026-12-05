@@ -9,7 +9,6 @@ use pyo3::types::PyDict;
 use std::path::Path;
 
 use mtk_save::{LevelData, SaveLoader};
-use mtk_voxel::{VoxelStorage, VoxelWorld};
 
 use crate::mesh::PyMeshData;
 use crate::model::PyBakedModelDatabase;
@@ -154,151 +153,54 @@ pub fn load_and_mesh_minecraft_save(
     cache_package_path: Option<String>,
     force: Option<bool>,
 ) -> PyResult<(PyMeshData, PyLevelData, PyVoxelStorage)> {
-    let mut profiler = mtk_core::ExecutionProfiler::start();
-
-    let path = Path::new(world_dir);
-    let (level_data, dimensions) = profiler.measure("read_level_metadata", "io", |_| {
-        let ld = SaveLoader::read_level_data(path)
-            .map_err(|e| pyo3::exceptions::PyIOError::new_err(e.to_string()))?;
-        let dims = SaveLoader::discover_dimensions(path);
-        Ok::<_, PyErr>((ld, dims))
-    })?;
-
-    let min_coord = IVec3::new(min_block.0, min_block.1, min_block.2);
-    let max_coord = IVec3::new(max_block.0, max_block.1, max_block.2);
-
     let progress_cb = callback.as_ref().map(PyProgressCallback::new);
     let on_progress = progress_cb
         .as_ref()
         .map(PyProgressCallback::as_core_callback);
     let progress_ref: Option<mtk_core::ProgressCallback<'_>> = on_progress.as_deref();
 
-    let cache_reader = cache_package_path
-        .as_deref()
-        .and_then(|pkg_path| libmtk::AssetCacheReader::open(pkg_path).ok());
-    let target_data_version = cache_reader
-        .as_ref()
-        .and_then(|r| r.manifest().ok())
-        .and_then(|m| m.base_world_version)
-        .map(|v| v as i32);
+    let mut req = libmtk::SaveMeshRequest {
+        world_dir: Path::new(world_dir),
+        dimension,
+        min_coord: IVec3::new(min_block.0, min_block.1, min_block.2),
+        max_coord: IVec3::new(max_block.0, max_block.1, max_block.2),
+        config: config.map(|c| c.inner.clone()),
+        culler: Some(crate::shared_face_culler()),
+        model_db: model_db.map(|db| db.inner.clone()),
+        num_threads: num_threads.or_else(|| config.and_then(|c| c.num_threads)),
+        skin_cache_dir: skin_cache_dir.map(std::path::PathBuf::from),
+        cache_package_path: cache_package_path.as_deref().map(Path::new),
+        force: force.unwrap_or(false),
+        progress: None,
+        block_entity_textures: Some(crate::voxel::world::build_block_entity_textures(config)),
+    };
 
-    let mut storage = VoxelStorage::new();
-    // Must detach: the loader decodes regions on rayon workers, and any progress callback
-    // re-attaches to Python. Holding the GIL here deadlocks the process the moment the first
-    // progress tick fires from a worker (observed as "import save freezes Blender").
-    let _loaded_sections = profiler.measure("load_region_chunks", "io", |_| {
-        run_detached(py, || {
-            SaveLoader::load_box_into_storage_with_progress(
-                path,
-                dimension,
-                min_coord,
-                max_coord,
-                &mut storage,
-                target_data_version,
-                progress_ref,
-            )
-            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))
-        })
+    // Must detach: the loader decodes regions and meshes sections on rayon workers, and any
+    // progress callback re-attaches to Python. Holding the GIL here would deadlock.
+    let res = run_detached(py, || {
+        req.progress = progress_ref;
+        libmtk::load_and_mesh_save(req)
+    })
+    .map_err(|e| match e {
+        libmtk::MtkError::Io(err) => pyo3::exceptions::PyIOError::new_err(err.to_string()),
+        libmtk::MtkError::Validation(msg) => pyo3::exceptions::PyValueError::new_err(msg),
+        other => pyo3::exceptions::PyRuntimeError::new_err(other.to_string()),
     })?;
-
-    // Asset cache input gate: valid model database and atlas mapping are strictly required
-    if model_db.is_none() {
-        return Err(pyo3::exceptions::PyValueError::new_err(
-            "Active asset cache (model_db) is strictly required to mesh Minecraft save geometry",
-        ));
-    }
-    if config.is_none()
-        || config
-            .and_then(|c| c.inner.atlas_address_map.as_ref())
-            .is_none()
-    {
-        return Err(pyo3::exceptions::PyValueError::new_err(
-            "Active asset cache (atlas) is strictly required to mesh Minecraft save geometry",
-        ));
-    }
-
-    let force_proceed = force.unwrap_or(false);
-    if !force_proceed {
-        let unknown = storage.scan_unknown_blocks(
-            model_db.map(|m| m.inner.as_ref()),
-            config.and_then(|c| c.inner.atlas_address_map.as_deref()),
-            None,
-        );
-        if !unknown.is_empty() {
-            return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                "Found {} unknown block(s) without models or textures: {}. To proceed with fallback cubes, set force=True.",
-                unknown.len(),
-                unknown.join(", ")
-            )));
-        }
-    }
-
-    let cfg = config.map(|c| c.inner.clone());
-    let cul = Some(crate::shared_face_culler());
-    let mdb = model_db.map(|db| db.inner.clone());
-    let threads = num_threads.or_else(|| config.and_then(|c| c.num_threads));
-    // Move `storage` directly into `VoxelWorld` (avoiding a full `VoxelStorage::clone()`);
-    // we move `world.storage` back out after meshing completes.
-    let mut world = VoxelWorld::from_storage(storage, cfg, cul, mdb);
-    world.num_threads = threads;
-    crate::voxel::world::attach_block_entity_textures(&mut world, config);
-    if let Some(ref dir) = skin_cache_dir {
-        world.set_skin_cache_dir(Some(std::path::PathBuf::from(dir)));
-    }
-    if let Some(ref reader) = cache_reader {
-        if let Ok(baker) = reader.load_banner_baker() {
-            world.set_banner_baker(baker);
-        }
-        if world.config.painting_variants.is_none() {
-            if let Ok(Some(variants)) = reader.load_painting_variants() {
-                world.config.painting_variants = Some(std::sync::Arc::new(variants));
-            }
-        }
-    }
-
-    let (mesh, _world_profile, dynamic_entity_atlases, dynamic_entity_slots, _active_config) =
-        profiler.measure("mesh_voxel_world", "mesh", |p| {
-            let res = run_detached(py, || {
-                world.ensure_dynamic_entities_resolved_sync_with_progress(progress_ref);
-                world.rebuild_all_with_progress(progress_ref)?;
-                let m = world.take_world_mesh().unwrap_or_default();
-                let prof = world.last_profile.clone();
-                let (dyn_atlases, dyn_slots) = world.dynamic_entity_atlases_if_used();
-                Ok::<_, mtk_voxel::VoxelError>((
-                    m,
-                    prof,
-                    dyn_atlases,
-                    dyn_slots,
-                    world.config.clone(),
-                ))
-            })
-            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
-
-            if let Some(wp) = res.1.clone() {
-                p.attach_sub_profile(wp, Some("mesh"));
-            }
-
-            Ok::<_, PyErr>(res)
-        })?;
-
-    let storage = world.storage;
-    let final_profile = profiler.finish();
 
     Ok((
         PyMeshData {
-            inner: mesh,
-            profile: Some(final_profile),
-            dynamic_entity_atlases,
-            dynamic_entity_slots,
+            inner: res.mesh,
+            profile: Some(res.profile),
+            dynamic_entity_atlases: res.dynamic_entity_atlases,
+            dynamic_entity_slots: res.dynamic_entity_slots,
             materials_are_slots: false,
-
             views: Default::default(),
         },
         PyLevelData {
-            inner: level_data,
-            dimensions,
+            inner: res.level_data,
+            dimensions: res.dimensions,
         },
-        PyVoxelStorage { inner: storage },
+        PyVoxelStorage { inner: res.storage },
     ))
 }
 

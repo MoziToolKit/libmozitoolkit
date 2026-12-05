@@ -132,7 +132,7 @@ pub enum MtkError {
 ---
 
 ### 2.6 资产预编译缓存格式规范 (`ASSET_CACHE_FORMAT_VERSION`)
-由 `libmtk::prebake` 产出的资产预编译缓存容器结构受全局版本号严格约束（当前：`ASSET_CACHE_FORMAT_VERSION = 19`，场景包：`SCENE_PACKAGE_FORMAT_VERSION = 11`，同步协议：`PROTOCOL_VERSION = 7`，Python 握手 API：`API_VERSION = 5`）：
+由 `libmtk::prebake` 产出的资产预编译缓存容器结构受全局版本号严格约束（当前：`ASSET_CACHE_FORMAT_VERSION = 20`，场景包：`SCENE_PACKAGE_FORMAT_VERSION = 11`，同步协议：`PROTOCOL_VERSION = 7`，Python 握手 API：`API_VERSION = 8`）：
 ```
 cache_output_dir/
 ├── cache_manifest.json     # 全局清单、时间戳、CRC 校验与版本号
@@ -205,7 +205,7 @@ cache_output_dir/
 
 ### 2.11 场景交换编解码器与 Mini-Atlas 导出契约 (`libmtk::scene`)
 为支持跨机器、跨 DCC 宿主的无依赖便携场景分发，`libmtk::scene` 提供了端到端无损场景交换算子：
-- **`export_scene_package(output_path, point_cloud, asset_cache, max_atlas_size, mip_level) -> SceneMetadata`**：
+- **`export_scene_package(output_path, point_cloud, asset_cache, max_atlas_size=2048, mip_level=0, dynamic_entity_atlases=None, dynamic_entity_slots=None, ctm_solver=None, enable_ctm=None) -> SceneMetadata`**：
   - 提取 `VoxelPointCloud` 活跃方块状态与实体；
   - 自动剪枝并收集场景实际依赖的方块模型库 (`BakedModelDatabase`)；
   - 内存裁剪对应贴图并调用 `mtk_texture::Stitcher` 自动装箱为自包含 Scene Mini-Atlas；

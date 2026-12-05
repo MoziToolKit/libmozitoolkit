@@ -44,7 +44,9 @@ use pyo3::prelude::*;
 ///     `normalize_dimension`/`resolve_world_directory`/`load_yefira_selection`,
 ///     `scan_minecraft_instances`/`scan_custom_instance_dir`/`probe_packs_batch`,
 ///     `evaluate_stack_readiness`/`cache_dir_stats`/`clear_cache_dir`, and `RegionStreamTask.drain_all`.
-pub const API_VERSION: u32 = 7;
+/// v8: replaced `export_scene_package(..., options=None, **kwargs)` with explicit typed parameters
+///     after sinking scene/save/gallery/biome/cache/launcher orchestration into core crates.
+pub const API_VERSION: u32 = 8;
 
 pub(crate) use ctm::PyCtmSolver;
 pub(crate) use material::{

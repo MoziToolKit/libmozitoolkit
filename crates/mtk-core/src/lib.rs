@@ -93,8 +93,8 @@ where
 
 // 9. Adaptive Pixel Subdivision & Splitting
 pub use subdivide::{
-    adaptive_pixel_split_mesh, calculate_face_target_grid, calculate_pixel_grid_cut_factors,
-    slice_face_by_pixel_grid,
+    adaptive_pixel_split_mesh, adaptive_pixel_split_mesh_profiled, calculate_face_target_grid,
+    calculate_pixel_grid_cut_factors, slice_face_by_pixel_grid,
 };
 
 // 10. UV Geometry & Analysis

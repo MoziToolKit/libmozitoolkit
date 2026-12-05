@@ -21,9 +21,10 @@ pub use constants::{
 pub use error::ProtocolError;
 pub use hasher::SparseBlockEntry;
 pub use hasher::{
-    compute_sparse_state_hash, compute_sparse_state_hash_for_point_cloud,
+    compute_bytes_xxh64, compute_sparse_state_hash, compute_sparse_state_hash_for_point_cloud,
     compute_sparse_state_hash_for_storage, compute_sparse_state_hash_from_raw,
     direction_to_facing_byte, facing_byte_to_direction, format_uuid, parse_canonical_uuid,
+    parse_uuid_bytes,
 };
 pub use packet::{DeltaChangeEntry, Packet};
 pub use quart::{voxel_index_to_relative_coords, QuartGrid};

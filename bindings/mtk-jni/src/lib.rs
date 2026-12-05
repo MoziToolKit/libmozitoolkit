@@ -28,8 +28,5 @@ pub extern "system" fn Java_com_mozi1924_yefira_encoder_NativeSync_nativeXxHash6
         Ok(b) => b,
         Err(_) => return 0,
     };
-    use xxhash_rust::xxh64::Xxh64;
-    let mut hasher = Xxh64::new(seed as u64);
-    hasher.update(&bytes);
-    hasher.digest() as jlong
+    mtk_sync::compute_bytes_xxh64(&bytes, seed as u64) as jlong
 }

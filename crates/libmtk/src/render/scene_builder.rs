@@ -8,7 +8,7 @@ use mtk_core::{AttributeData, MeshData, UvLayout, WeldMode};
 use mtk_texture::AtlasAddressMap;
 
 use super::batch_builder::BatchBuilder;
-use super::WasmRenderScene;
+use super::RenderScene;
 
 #[inline]
 fn quad_tri_corner_map(quad: &[u32; 4], tris: &[u32; 6]) -> [usize; 6] {
@@ -168,17 +168,14 @@ impl<'a> FaceAttrRefs<'a> {
     }
 }
 
-pub(crate) fn build_render_scene(
+/// Converts a `MeshData` buffer into per-atlas-chunk `PerVertex` render batches.
+pub fn build_render_scene(
     mesh: &MeshData,
     atlas_mapping: Option<&AtlasAddressMap>,
     weld_mode: WeldMode,
-) -> WasmRenderScene {
+) -> RenderScene {
     if mesh.is_empty() || mesh.indices.is_empty() {
-        return WasmRenderScene {
-            batches: Vec::new(),
-            total_vertices: 0,
-            total_triangles: 0,
-        };
+        return RenderScene::default();
     }
 
     let weld_per_vertex = weld_mode == WeldMode::PerVertex;
@@ -255,10 +252,10 @@ pub(crate) fn build_render_scene(
         let batch = builder.finish(chunk_id, meta);
         total_vertices += batch.vertex_count();
         total_triangles += batch.triangle_count();
-        batches.push(Some(batch));
+        batches.push(batch);
     }
 
-    WasmRenderScene {
+    RenderScene {
         batches,
         total_vertices,
         total_triangles,

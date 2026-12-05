@@ -1,15 +1,10 @@
-//! Three.js / WebGPU render-ready mesh batching from `MeshData`.
+//! Three.js / WebGPU render-ready mesh batching bridge for WebAssembly.
 //!
-//! Converts `MeshData` (which uses Blender-compatible `PerLoop` UVs/colors and
-//! corner AO attributes) into per-atlas-chunk `PerVertex` indexed geometry batches
-//! ready for zero-copy `THREE.BufferAttribute` construction.
+//! Thin `#[wasm_bindgen]` wrapper over `libmtk::build_render_scene`, exposing
+//! zero-copy linear memory pointers for Three.js `BufferAttribute` construction.
 
-mod batch_builder;
-mod scene_builder;
-
-pub(crate) use scene_builder::build_render_scene;
-
-use libmtk::PackageManifest;
+use libmtk::{PackageManifest, RenderBatch};
+use mtk_core::{MeshData, WeldMode};
 use mtk_texture::{AtlasAddressMap, AtlasChunkMeta};
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
@@ -35,146 +30,147 @@ pub(crate) fn serialize_metadata_json(
     serde_json::to_string(&payload).map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
+pub(crate) fn build_render_scene(
+    mesh: &MeshData,
+    atlas_mapping: Option<&AtlasAddressMap>,
+    weld_mode: WeldMode,
+) -> WasmRenderScene {
+    let scene = libmtk::build_render_scene(mesh, atlas_mapping, weld_mode);
+    WasmRenderScene {
+        batches: scene
+            .batches
+            .into_iter()
+            .map(|inner| Some(WasmRenderBatch { inner }))
+            .collect(),
+        total_vertices: scene.total_vertices,
+        total_triangles: scene.total_triangles,
+    }
+}
+
 /// Single atlas-chunk mesh batch with aligned `PerVertex` buffers for Three.js / WebGPU.
 #[wasm_bindgen]
 pub struct WasmRenderBatch {
-    chunk_id: i32,
-    is_animated: bool,
-    albedo_chunk_id: Option<String>,
-    overlay_chunk_id: Option<String>,
-    normal_chunk_id: Option<String>,
-    orm_chunk_id: Option<String>,
-    aux_chunk_id: Option<String>,
-    positions: Vec<f32>,
-    normals: Vec<f32>,
-    uvs: Vec<f32>,
-    /// Linear `[tint_r, tint_g, tint_b, ao]` per vertex.
-    colors: Vec<f32>,
-    /// `[base_tint_factor, overlay_tint_factor]` per vertex.
-    tint_weights: Vec<f32>,
-    indices: Vec<u32>,
-    anim_timings: Vec<f32>,
-    anim_frame_sizes: Vec<f32>,
+    inner: RenderBatch,
 }
 
 #[wasm_bindgen]
 impl WasmRenderBatch {
     #[wasm_bindgen(getter)]
     pub fn chunk_id(&self) -> i32 {
-        self.chunk_id
+        self.inner.chunk_id
     }
 
     #[wasm_bindgen(getter)]
     pub fn is_animated(&self) -> bool {
-        self.is_animated
+        self.inner.is_animated
     }
 
     #[wasm_bindgen(getter)]
     pub fn has_animation(&self) -> bool {
-        !self.anim_timings.is_empty()
+        self.inner.has_animation()
     }
 
     #[wasm_bindgen(getter)]
     pub fn vertex_count(&self) -> usize {
-        self.positions.len() / 3
+        self.inner.vertex_count()
     }
 
     #[wasm_bindgen(getter)]
     pub fn triangle_count(&self) -> usize {
-        self.indices.len() / 3
+        self.inner.triangle_count()
     }
 
     #[wasm_bindgen(getter)]
     pub fn albedo_chunk_id(&self) -> Option<String> {
-        self.albedo_chunk_id.clone()
+        self.inner.albedo_chunk_id.clone()
     }
 
     #[wasm_bindgen(getter)]
     pub fn overlay_chunk_id(&self) -> Option<String> {
-        self.overlay_chunk_id.clone()
+        self.inner.overlay_chunk_id.clone()
     }
 
     #[wasm_bindgen(getter)]
     pub fn normal_chunk_id(&self) -> Option<String> {
-        self.normal_chunk_id.clone()
+        self.inner.normal_chunk_id.clone()
     }
 
     #[wasm_bindgen(getter)]
     pub fn orm_chunk_id(&self) -> Option<String> {
-        self.orm_chunk_id.clone()
+        self.inner.orm_chunk_id.clone()
     }
 
     #[wasm_bindgen(getter)]
     pub fn aux_chunk_id(&self) -> Option<String> {
-        self.aux_chunk_id.clone()
+        self.inner.aux_chunk_id.clone()
     }
 
     pub fn positions_ptr(&self) -> *const f32 {
-        self.positions.as_ptr()
+        self.inner.positions.as_ptr()
     }
 
     pub fn positions_len(&self) -> usize {
-        self.positions.len()
+        self.inner.positions.len()
     }
 
     pub fn normals_ptr(&self) -> *const f32 {
-        self.normals.as_ptr()
+        self.inner.normals.as_ptr()
     }
 
     pub fn normals_len(&self) -> usize {
-        self.normals.len()
+        self.inner.normals.len()
     }
 
     pub fn uvs_ptr(&self) -> *const f32 {
-        self.uvs.as_ptr()
+        self.inner.uvs.as_ptr()
     }
 
     pub fn uvs_len(&self) -> usize {
-        self.uvs.len()
+        self.inner.uvs.len()
     }
 
     /// Linear `[tint_r, tint_g, tint_b, ao]` attributes, 4 floats per vertex.
     pub fn colors_ptr(&self) -> *const f32 {
-        self.colors.as_ptr()
+        self.inner.colors.as_ptr()
     }
 
     pub fn colors_len(&self) -> usize {
-        self.colors.len()
+        self.inner.colors.len()
     }
 
     /// `[base_tint_factor, overlay_tint_factor]` weights, 2 floats per vertex.
     pub fn tint_weights_ptr(&self) -> *const f32 {
-        self.tint_weights.as_ptr()
+        self.inner.tint_weights.as_ptr()
     }
 
     pub fn tint_weights_len(&self) -> usize {
-        self.tint_weights.len()
+        self.inner.tint_weights.len()
     }
 
     pub fn indices_ptr(&self) -> *const u32 {
-        self.indices.as_ptr()
+        self.inner.indices.as_ptr()
     }
 
     pub fn indices_len(&self) -> usize {
-        self.indices.len()
+        self.inner.indices.len()
     }
 
     /// Optional per-vertex `[total_frames, frametime, interpolate]` (3 floats per vertex).
     pub fn anim_timings_ptr(&self) -> *const f32 {
-        self.anim_timings.as_ptr()
+        self.inner.anim_timings.as_ptr()
     }
 
     pub fn anim_timings_len(&self) -> usize {
-        self.anim_timings.len()
+        self.inner.anim_timings.len()
     }
 
     /// Optional per-vertex `[frame_width, frame_height, 0]` (3 floats per vertex).
     pub fn anim_frame_sizes_ptr(&self) -> *const f32 {
-        self.anim_frame_sizes.as_ptr()
+        self.inner.anim_frame_sizes.as_ptr()
     }
 
     pub fn anim_frame_sizes_len(&self) -> usize {
-        self.anim_frame_sizes.len()
+        self.inner.anim_frame_sizes.len()
     }
 }
 

@@ -2,88 +2,12 @@
 
 use std::sync::Arc;
 
-use pyo3::buffer::PyBuffer;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyMemoryView};
 
 use super::PyBiomeResolver;
-use crate::buffer::create_owned_f32_memoryview;
+use crate::buffer::{borrow_f32, borrow_u32, borrow_u8, create_owned_f32_memoryview};
 use crate::voxel::PyVoxelStorage;
-
-enum BorrowedU8Buffer {
-    Py(PyBuffer<u8>),
-    Owned(Vec<u8>),
-}
-
-impl BorrowedU8Buffer {
-    fn extract(obj: &Bound<'_, PyAny>) -> PyResult<Self> {
-        if let Ok(buf) = PyBuffer::<u8>::get(obj) {
-            if buf.is_c_contiguous() {
-                return Ok(Self::Py(buf));
-            }
-        }
-        Ok(Self::Owned(obj.extract::<Vec<u8>>()?))
-    }
-
-    fn as_slice(&self) -> &[u8] {
-        match self {
-            Self::Py(buf) => unsafe {
-                std::slice::from_raw_parts(buf.buf_ptr() as *const u8, buf.item_count())
-            },
-            Self::Owned(vec) => vec.as_slice(),
-        }
-    }
-}
-
-enum BorrowedF32Buffer {
-    Py(PyBuffer<f32>),
-    Owned(Vec<f32>),
-}
-
-impl BorrowedF32Buffer {
-    fn extract(obj: &Bound<'_, PyAny>) -> PyResult<Self> {
-        if let Ok(buf) = PyBuffer::<f32>::get(obj) {
-            if buf.is_c_contiguous() {
-                return Ok(Self::Py(buf));
-            }
-        }
-        Ok(Self::Owned(obj.extract::<Vec<f32>>()?))
-    }
-
-    fn as_slice(&self) -> &[f32] {
-        match self {
-            Self::Py(buf) => unsafe {
-                std::slice::from_raw_parts(buf.buf_ptr() as *const f32, buf.item_count())
-            },
-            Self::Owned(vec) => vec.as_slice(),
-        }
-    }
-}
-
-enum BorrowedU32Buffer {
-    Py(PyBuffer<u32>),
-    Owned(Vec<u32>),
-}
-
-impl BorrowedU32Buffer {
-    fn extract(obj: &Bound<'_, PyAny>) -> PyResult<Self> {
-        if let Ok(buf) = PyBuffer::<u32>::get(obj) {
-            if buf.is_c_contiguous() {
-                return Ok(Self::Py(buf));
-            }
-        }
-        Ok(Self::Owned(obj.extract::<Vec<u32>>()?))
-    }
-
-    fn as_slice(&self) -> &[u32] {
-        match self {
-            Self::Py(buf) => unsafe {
-                std::slice::from_raw_parts(buf.buf_ptr() as *const u32, buf.item_count())
-            },
-            Self::Owned(vec) => vec.as_slice(),
-        }
-    }
-}
 
 /// Retrieve canonical metadata and colors for a single biome.
 #[pyfunction]
@@ -241,7 +165,7 @@ pub fn compute_biome_tint_attributes_paletted<'py>(
     colormaps: Option<&PyVanillaColormaps>,
     face_biomes: Option<Vec<String>>,
 ) -> PyResult<(Bound<'py, PyMemoryView>, Bound<'py, PyMemoryView>)> {
-    let indices = BorrowedU32Buffer::extract(face_indices)?;
+    let indices = borrow_u32(face_indices)?;
     let default_resolver = mtk_material::BiomeResolver::new();
     let res_ref = resolver.map(|r| &r.inner).unwrap_or(&default_resolver);
     let cms_ref = colormaps.map(|c| c.inner.as_ref());
@@ -329,9 +253,9 @@ pub fn reapply_uniform_biome_tint<'py>(
     has_custom_foliage: bool,
     has_custom_dry_foliage: bool,
 ) -> PyResult<(Bound<'py, PyMemoryView>, Bound<'py, PyMemoryView>)> {
-    let base = BorrowedU8Buffer::extract(base_tint_types)?;
-    let packed = BorrowedF32Buffer::extract(packed_tint_data)?;
-    let existing = BorrowedF32Buffer::extract(existing_tint_colors)?;
+    let base = borrow_u8(base_tint_types)?;
+    let packed = borrow_f32(packed_tint_data)?;
+    let existing = borrow_f32(existing_tint_colors)?;
 
     let face_count = base.as_slice().len();
     let packed_slice = packed.as_slice();
@@ -395,68 +319,21 @@ pub fn compute_mesh_biome_attributes_from_storage(
     smooth: bool,
     colormaps: Option<&PyVanillaColormaps>,
 ) -> PyResult<Py<PyAny>> {
-    let face_count = face_texture_keys.len();
     let default_resolver = mtk_material::BiomeResolver::new();
     let res_ref = resolver.map(|r| &r.inner).unwrap_or(&default_resolver);
-    let default_cms = mtk_material::get_default_colormaps();
-    let effective_cms = colormaps.map(|c| c.inner.as_ref()).unwrap_or(&default_cms);
+    let cms_ref = colormaps.map(|c| c.inner.as_ref());
 
     let (packed_tint_data, tint_colors) = py.detach(|| {
-        let mut packed = Vec::with_capacity(face_count);
-        let mut cols = Vec::with_capacity(face_count);
-
-        for i in 0..face_count {
-            let key = &face_texture_keys[i];
-            let bx = block_xs.get(i).copied().unwrap_or(0);
-            let by = block_ys.get(i).copied().unwrap_or(0);
-            let bz = block_zs.get(i).copied().unwrap_or(0);
-
-            let col = if smooth {
-                mtk_voxel::get_smoothed_column_biome(
-                    |x, y, z| storage.inner.get_biome(x, y, z),
-                    bx,
-                    by,
-                    bz,
-                )
-            } else {
-                let b_name = storage.inner.get_biome(bx, by, bz);
-                mtk_voxel::get_point_column_biome(b_name, bx, bz)
-            };
-
-            let block_state = storage.inner.get_block(bx, by, bz);
-            let block_opt = if block_state.is_empty() || block_state == "minecraft:air" {
-                None
-            } else {
-                Some(block_state)
-            };
-            let tint_info = res_ref.get_tint_info(key, block_opt, None);
-            let tt = tint_info.tint_type;
-            // One implementation of the tint table, shared with the mesher: it applies
-            // `grass_color_modifier` (dark_forest transform / swamp noise) too.
-            let default_tint_color = tint_info.hardcoded_color.unwrap_or([1.0, 1.0, 1.0, 1.0]);
-            let (c, has_custom) = mtk_voxel::sample_column_tint_color(
-                &col,
-                tt,
-                Some(effective_cms),
-                default_tint_color,
-            );
-
-            let tint_type_val = if tint_info.is_hardcoded || has_custom {
-                mtk_material::TINT_TYPE_HARDCODED as f32
-            } else {
-                tt as f32
-            };
-
-            packed.push([
-                tint_info.base_tint_weight,
-                tint_info.overlay_tint_weight,
-                tint_info.tint_weight,
-                tint_type_val,
-            ]);
-            cols.push(c);
-        }
-
-        (packed, cols)
+        mtk_voxel::compute_mesh_biome_attributes_from_storage(
+            &storage.inner,
+            &face_texture_keys,
+            &block_xs,
+            &block_ys,
+            &block_zs,
+            res_ref,
+            smooth,
+            cms_ref,
+        )
     });
 
     let dict = PyDict::new(py);

@@ -279,6 +279,27 @@ pub fn format_uuid(most: u64, least: u64) -> String {
     )
 }
 
+/// Computes a 64-bit xxHash64 over arbitrary bytes with the given seed.
+pub fn compute_bytes_xxh64(bytes: &[u8], seed: u64) -> u64 {
+    xxhash_rust::xxh64::xxh64(bytes, seed)
+}
+
+/// Parses a 32-hex / hyphenated / `0x`-prefixed UUID into 16 big-endian bytes, returning zeroes on invalid input.
+pub fn parse_uuid_bytes(raw: &str) -> [u8; 16] {
+    let trimmed = raw
+        .trim()
+        .strip_prefix("0x")
+        .or_else(|| raw.trim().strip_prefix("0X"))
+        .unwrap_or_else(|| raw.trim());
+    let Ok((hi, lo)) = parse_canonical_uuid(trimmed) else {
+        return [0u8; 16];
+    };
+    let mut out = [0u8; 16];
+    out[..8].copy_from_slice(&hi.to_be_bytes());
+    out[8..].copy_from_slice(&lo.to_be_bytes());
+    out
+}
+
 /// Maps optional Direction to canonical RFC v3.2 facing byte:
 /// 0:Down, 1:Up, 2:North, 3:South, 4:West, 5:East, 255:None.
 pub fn direction_to_facing_byte(dir: Option<mtk_core::Direction>) -> u8 {

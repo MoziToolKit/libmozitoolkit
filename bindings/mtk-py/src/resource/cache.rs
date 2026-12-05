@@ -2,8 +2,6 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use std::path::Path;
 
-use mtk_resource::ResourcePackStack;
-
 /// Reader and inspector for precompiled `.mtkcache` packages.
 ///
 /// Lazily memoizes decoded models, atlas, biome resolver, colormaps, and CTM solver
@@ -266,23 +264,16 @@ pub fn evaluate_stack_readiness<'py>(
     cache_dir: &str,
 ) -> PyResult<Bound<'py, PyDict>> {
     let cdir = std::path::PathBuf::from(cache_dir);
-    let (has_vanilla, fingerprint, status, package_path) = py.detach(|| {
-        let has_vanilla = pack_paths
-            .iter()
-            .any(|p| mtk_resource::path_provides_vanilla_client(Path::new(p)));
+    let readiness = py.detach(|| {
         let path_refs: Vec<&str> = pack_paths.iter().map(|s| s.as_str()).collect();
-        let fp = ResourcePackStack::compute_fingerprint_from_paths(path_refs);
-        let status = libmtk::evaluate_cache_status(&cdir, pack_paths.len(), has_vanilla, &fp);
-        let pkg = libmtk::resolve_active_cache_package(&cdir, Some(&fp))
-            .map(|p| p.to_string_lossy().into_owned());
-        (has_vanilla, fp, status, pkg)
+        libmtk::evaluate_stack_readiness(&path_refs, &cdir)
     });
     let d = PyDict::new(py);
-    d.set_item("status", status)?;
-    d.set_item("has_vanilla", has_vanilla)?;
-    d.set_item("pack_count", pack_paths.len())?;
-    d.set_item("fingerprint", fingerprint)?;
-    d.set_item("package_path", package_path)?;
+    d.set_item("status", readiness.status)?;
+    d.set_item("has_vanilla", readiness.has_vanilla)?;
+    d.set_item("pack_count", readiness.pack_count)?;
+    d.set_item("fingerprint", readiness.fingerprint)?;
+    d.set_item("package_path", readiness.package_path)?;
     Ok(d)
 }
 
@@ -290,37 +281,11 @@ pub fn evaluate_stack_readiness<'py>(
 #[pyfunction]
 pub fn cache_dir_stats<'py>(py: Python<'py>, cache_dir: &str) -> PyResult<Bound<'py, PyDict>> {
     let root = std::path::PathBuf::from(cache_dir);
-    let (total_bytes, file_count, package_count) = py.detach(|| {
-        let mut total_bytes: u64 = 0;
-        let mut file_count: usize = 0;
-        let mut package_count: usize = 0;
-        let mut stack = vec![root];
-        while let Some(dir) = stack.pop() {
-            if let Ok(rd) = std::fs::read_dir(&dir) {
-                for entry in rd.flatten() {
-                    let path = entry.path();
-                    if path.is_dir() {
-                        stack.push(path);
-                    } else if let Ok(meta) = entry.metadata() {
-                        total_bytes = total_bytes.saturating_add(meta.len());
-                        file_count += 1;
-                        if path
-                            .extension()
-                            .map(|e| e.to_string_lossy().eq_ignore_ascii_case("mtkcache"))
-                            .unwrap_or(false)
-                        {
-                            package_count += 1;
-                        }
-                    }
-                }
-            }
-        }
-        (total_bytes, file_count, package_count)
-    });
+    let stats = py.detach(|| libmtk::cache_dir_stats(&root));
     let d = PyDict::new(py);
-    d.set_item("total_bytes", total_bytes)?;
-    d.set_item("file_count", file_count)?;
-    d.set_item("package_count", package_count)?;
+    d.set_item("total_bytes", stats.total_bytes)?;
+    d.set_item("file_count", stats.file_count)?;
+    d.set_item("package_count", stats.package_count)?;
     Ok(d)
 }
 
@@ -328,25 +293,5 @@ pub fn cache_dir_stats<'py>(py: Python<'py>, cache_dir: &str) -> PyResult<Bound<
 #[pyfunction]
 pub fn clear_cache_dir(py: Python<'_>, cache_dir: &str) -> PyResult<usize> {
     let root = std::path::PathBuf::from(cache_dir);
-    let removed = py.detach(|| -> usize {
-        if !root.is_dir() {
-            return 0;
-        }
-        let mut count = 0usize;
-        if let Ok(rd) = std::fs::read_dir(&root) {
-            for entry in rd.flatten() {
-                let p = entry.path();
-                let ok = if p.is_dir() {
-                    std::fs::remove_dir_all(&p).is_ok()
-                } else {
-                    std::fs::remove_file(&p).is_ok()
-                };
-                if ok {
-                    count += 1;
-                }
-            }
-        }
-        count
-    });
-    Ok(removed)
+    Ok(py.detach(|| libmtk::clear_cache_dir(&root)))
 }

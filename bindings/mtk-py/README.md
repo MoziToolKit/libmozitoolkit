@@ -152,7 +152,7 @@ Python 模块名：`libmtk_py`
 - **`SceneMetadata`**：场景包元数据对象。
   - 属性：`format_version`, `bounds`, `voxel_count`, `unique_states_count`, `unique_biomes_count`, `unique_entities_count`, `atlas_resolution`, `has_animated_atlas`, `generator`, `created_at_epoch_secs`；
   - `to_dict() -> dict`：快速转化为 Python 字典（包含嵌套的 `capabilities` 字典）。
-- **`export_scene_package(path, point_cloud, cache, options=None, **kwargs) -> SceneMetadata`**：
+- **`export_scene_package(output_path, point_cloud, asset_cache, max_atlas_size=2048, mip_level=0, dynamic_entity_atlases=None, dynamic_entity_slots=None, ctm_solver=None, enable_ctm=None) -> SceneMetadata`**：
   端到端场景交换导出算子：支持传入结构化 `options` 字典或关键字参数（`max_atlas_size`, `mip_level`, `dynamic_entity_atlases`, `ctm_solver`, `enable_ctm`, `dynamic_entity_slots`）。自动扫描伴生体素点云、执行模型树剪枝、从激活缓存裁剪贴图、自适应缝合动态实体皮肤与旗帜纹理、剪枝并嵌入 CTM 规则与子贴图、自包含打包 Biome 色盘与 Resolver、拼接微型多通道图集、并行重映射模型 UV 并压缩打包为 `.mtkscene`。
 - **稀疏体素数据结构 (`mtk_voxel`)**：
   - `SparseVoxelPayload` / `SparseVoxelColumns`：正交离散调色板（`state_palette`, `biome_palette`, `entity_palette`）与紧凑 SoA 列存布局，实现与伴生体素点云的 1:1 零拷贝互转。

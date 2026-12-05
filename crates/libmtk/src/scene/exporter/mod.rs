@@ -214,3 +214,59 @@ pub fn export_scene_package<S: SceneAtlasSource>(
 
     Ok(result)
 }
+
+/// Options for exporting a `.mtkscene` package directly from an [`AssetCacheReader`].
+#[derive(Debug, Clone, Default)]
+pub struct SceneCacheExportOptions<'a> {
+    pub max_atlas_size: u32,
+    pub mip_level: u32,
+    pub dynamic_entity_atlases: Option<&'a HashMap<u16, Vec<u8>>>,
+    pub dynamic_entity_slots: Option<&'a HashMap<String, (u16, u16)>>,
+    pub ctm_rules: Option<&'a [mtk_resource::CtmRule]>,
+    pub enable_ctm: Option<bool>,
+}
+
+/// End-to-end export from a live `VoxelPointCloud` and an open `AssetCacheReader`.
+pub fn export_scene_package_from_cache(
+    output_path: impl AsRef<Path>,
+    point_cloud: &mtk_voxel::VoxelPointCloud,
+    asset_cache: &mut crate::AssetCacheReader,
+    opts: SceneCacheExportOptions<'_>,
+) -> Result<SceneExportResult, MtkError> {
+    let resolved_ctm_mode = if let Some(rules) = opts.ctm_rules {
+        if opts.enable_ctm == Some(false) {
+            return Err(MtkError::Validation(
+                "Conflicting CTM arguments: explicit ctm_solver was provided, but enable_ctm is False"
+                    .to_string(),
+            ));
+        }
+        CtmMode::Explicit(rules)
+    } else {
+        match opts.enable_ctm {
+            Some(true) => CtmMode::Auto,
+            Some(false) | None => CtmMode::Disabled,
+        }
+    };
+
+    let sparse_voxels = SparseVoxelPayload::from_point_cloud(point_cloud)?;
+    let models = asset_cache.load_models()?;
+    let atlas_map = asset_cache.load_atlas_mapping()?;
+    let config = SceneExporterConfig {
+        max_atlas_size: opts.max_atlas_size,
+        mip_level: opts.mip_level,
+    };
+
+    export_scene_package(
+        output_path,
+        SceneExportRequest {
+            voxels: &sparse_voxels,
+            source_models: &models,
+            source_atlas_map: &atlas_map,
+            atlas_source: asset_cache,
+            config: &config,
+            dynamic_entity_atlases: opts.dynamic_entity_atlases,
+            dynamic_entity_slots: opts.dynamic_entity_slots,
+            ctm_mode: resolved_ctm_mode,
+        },
+    )
+}

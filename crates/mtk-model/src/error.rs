@@ -39,4 +39,7 @@ pub enum ModelError {
 
     #[error("Item mesh baking error: {0}")]
     ItemBakeError(String),
+
+    #[error("Asset read error: {0}")]
+    AssetRead(String),
 }

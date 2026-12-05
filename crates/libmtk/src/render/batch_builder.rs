@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 
-use libmtk::chunks;
 use mtk_core::quantize_normal;
 use mtk_texture::{dynamic_chunk_texture_id, AtlasChunkMeta, DEFAULT_DYNAMIC_ENTITIES_CHUNK_ID};
 
-use super::WasmRenderBatch;
+use super::RenderBatch;
+use crate::chunks;
 
 #[inline]
 fn norm_f32_bits(v: f32) -> u32 {
@@ -179,7 +179,7 @@ impl BatchBuilder {
         }
     }
 
-    pub(super) fn finish(self, chunk_id: i32, meta: Option<&AtlasChunkMeta>) -> WasmRenderBatch {
+    pub(super) fn finish(self, chunk_id: i32, meta: Option<&AtlasChunkMeta>) -> RenderBatch {
         let (
             albedo_chunk_id,
             overlay_chunk_id,
@@ -190,7 +190,7 @@ impl BatchBuilder {
         ) = resolve_chunk_textures(chunk_id, meta);
 
         let keep_anim = self.has_animated_faces;
-        WasmRenderBatch {
+        RenderBatch {
             chunk_id,
             is_animated: meta_animated || keep_anim,
             albedo_chunk_id,

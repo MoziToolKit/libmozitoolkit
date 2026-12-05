@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::mesh::PyMeshData;
 use crate::resource::PyResourcePackStack;
-use mtk_model::{BakedModelDatabase, BlockModelJson, BlockState, BlockStateDefinition, ModelBaker};
+use mtk_model::{BakedModelDatabase, ModelBaker};
 use pyo3::prelude::*;
 
 /// Prebaked Model Database container.
@@ -137,84 +137,17 @@ impl PyBakedModelDatabase {
     #[pyo3(signature = (columns=36, spacing=1.5, vertical=false, filter_mode="items_only", weld=true))]
     pub fn build_items_gallery(
         &self,
+        py: Python<'_>,
         columns: usize,
         spacing: f32,
         vertical: bool,
         filter_mode: &str,
         weld: bool,
     ) -> (crate::mesh::PyMeshData, Vec<String>, usize) {
-        let mut item_keys: Vec<String> = self
-            .inner
-            .models
-            .keys()
-            .filter(|k| k.starts_with("minecraft:item/") || k.contains(":item/"))
-            .cloned()
-            .collect();
-        item_keys.sort();
-
-        let cols = columns.max(1);
-        let mut gallery_mesh = mtk_core::MeshData::new();
-        gallery_mesh.uv_layout = mtk_core::UvLayout::PerLoop;
-        let mut all_textures: Vec<String> = Vec::new();
-        let mut total_items = 0usize;
-
-        let mode = filter_mode.to_lowercase();
-
-        for key in item_keys {
-            if let Some(baked) = self.inner.get(&key) {
-                let (mut item_mesh, textures) = baked.to_mesh_with_textures(false);
-                if item_mesh.is_empty() {
-                    continue;
-                }
-
-                let has_item_tex = textures
-                    .iter()
-                    .any(|t| t.contains(":item/") || t.starts_with("item/"));
-                let has_block_tex = textures
-                    .iter()
-                    .any(|t| t.contains(":block/") || t.starts_with("block/"));
-
-                let should_skip = (mode == "items_only" && (!has_item_tex || has_block_tex))
-                    || (mode == "blocks_only" && (!has_block_tex || has_item_tex));
-                if should_skip {
-                    continue;
-                }
-
-                if weld {
-                    item_mesh.weld_vertices(1e-4, mtk_core::WeldMode::Manifold);
-                }
-
-                let col = total_items % cols;
-                let row = total_items / cols;
-                let offset_x = (col as f32) * spacing;
-                let offset_y = -(row as f32) * spacing;
-
-                for p in &mut item_mesh.positions {
-                    *p = if vertical {
-                        [p[0] + offset_x, p[2], p[1] + offset_y]
-                    } else {
-                        [p[0] + offset_x, p[1] + offset_y, p[2]]
-                    };
-                }
-
-                if vertical {
-                    for n in &mut item_mesh.normals {
-                        *n = [n[0], n[2], n[1]];
-                    }
-                }
-
-                gallery_mesh.append_mesh(&item_mesh);
-
-                for t in textures {
-                    if !all_textures.contains(&t) {
-                        all_textures.push(t);
-                    }
-                }
-
-                total_items += 1;
-            }
-        }
-
+        let (gallery_mesh, all_textures, total_items) = py.detach(|| {
+            self.inner
+                .build_items_gallery(columns, spacing, vertical, filter_mode, weld)
+        });
         (
             crate::mesh::PyMeshData::from_mesh(gallery_mesh),
             all_textures,
@@ -278,47 +211,17 @@ impl PyModelBaker {
         state_str: &str,
         clip_hidden: bool,
     ) -> PyResult<(PyMeshData, Vec<String>)> {
-        let bs = BlockState::parse(state_str)
-            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
-
         let (mesh, textures) = py
-            .detach(|| -> Result<(mtk_core::MeshData, Vec<String>), String> {
-                let bs_def = {
-                    let bs_path = format!("assets/{}/blockstates/{}.json", bs.namespace, bs.name);
-                    stack
-                        .inner
-                        .open_asset_raw(&bs_path)
-                        .map_err(|e| e.to_string())?
-                        .and_then(|bytes| BlockStateDefinition::from_json_slice(&bytes).ok())
-                };
-
-                // The parent-lookup callback cannot return an error, so the first read failure is
-                // parked and surfaced instead of silently baking without that model.
-                let read_failure: std::cell::RefCell<Option<String>> =
-                    std::cell::RefCell::new(None);
-                let baked = self
-                    .inner
-                    .bake_blockstate(state_str, bs_def.as_ref(), |model_id| {
-                        match stack.inner.open_model_raw(model_id) {
-                            Ok(Some(bytes)) => BlockModelJson::from_json_slice(&bytes).ok(),
-                            Ok(None) => None,
-                            Err(err) => {
-                                read_failure
-                                    .borrow_mut()
-                                    .get_or_insert_with(|| err.to_string());
-                                None
-                            }
-                        }
-                    })
-                    .map_err(|e| e.to_string())?;
-                if let Some(err) = read_failure.into_inner() {
-                    return Err(err);
-                }
-
-                let (mesh, textures) = baked.to_mesh_with_textures(clip_hidden);
-                Ok((mesh, textures))
+            .detach(|| {
+                self.inner
+                    .bake_blockstate_from_pack(&stack.inner, state_str, clip_hidden)
             })
-            .map_err(pyo3::exceptions::PyRuntimeError::new_err)?;
+            .map_err(|e| match e {
+                mtk_model::ModelError::InvalidBlockStateSyntax(_) => {
+                    pyo3::exceptions::PyValueError::new_err(e.to_string())
+                }
+                other => pyo3::exceptions::PyRuntimeError::new_err(other.to_string()),
+            })?;
 
         Ok((PyMeshData::from_mesh(mesh), textures))
     }

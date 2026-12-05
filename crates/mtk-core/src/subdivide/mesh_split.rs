@@ -478,3 +478,35 @@ pub fn adaptive_pixel_split_mesh(
 
     out
 }
+
+/// Performs adaptive pixel grid subdivision on quad faces and captures an execution profile.
+pub fn adaptive_pixel_split_mesh_profiled(
+    mesh: &MeshData,
+    face_resolutions: &[Option<(u32, u32)>],
+    default_resolution: (u32, u32),
+    pixels_per_face: f32,
+    max_subdivisions: u32,
+    weld_dist: f32,
+) -> (MeshData, crate::profile::ExecutionProfile) {
+    let mut profiler = crate::profile::ExecutionProfiler::start();
+    let face_count = mesh.indices.len() / 6;
+    let mut split = profiler.measure_with_count("split_faces", "subdivide", face_count, |_| {
+        adaptive_pixel_split_mesh(
+            mesh,
+            face_resolutions,
+            default_resolution,
+            pixels_per_face,
+            max_subdivisions,
+            0.0,
+        )
+    });
+
+    if weld_dist > 0.0 {
+        profiler.measure_with_count("weld_vertices", "subdivide", split.positions.len(), |_| {
+            split.uv_layout = UvLayout::PerLoop;
+            split.weld_vertices(weld_dist, crate::geometry::WeldMode::Manifold);
+        });
+    }
+
+    (split, profiler.finish())
+}

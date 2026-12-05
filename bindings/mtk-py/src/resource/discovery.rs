@@ -91,108 +91,14 @@ pub fn probe_pack<'py>(py: Python<'py>, path: &str) -> PyResult<Bound<'py, PyDic
     pack_probe_to_pydict(py, probe)
 }
 
-/// Returns candidate root directories for supported launchers on the current OS.
+/// Reads only host environment root variables (`HOME`/`USERPROFILE`, `APPDATA`) and delegates
+/// platform launcher layout resolution to `mtk_resource::default_launcher_search_roots`.
 fn default_launcher_search_roots() -> std::collections::HashMap<String, Vec<std::path::PathBuf>> {
-    use std::path::PathBuf;
-    let mut roots: std::collections::HashMap<String, Vec<PathBuf>> =
-        std::collections::HashMap::new();
-
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-        .unwrap_or_default();
-
-    #[cfg(target_os = "macos")]
-    {
-        let app_support = home.join("Library").join("Application Support");
-        roots.insert(
-            mtk_resource::LAUNCHER_OFFICIAL.to_string(),
-            vec![app_support.join("minecraft"), home.join(".minecraft")],
-        );
-        roots.insert(
-            mtk_resource::LAUNCHER_PRISM.to_string(),
-            vec![app_support.join("PrismLauncher")],
-        );
-        roots.insert(
-            mtk_resource::LAUNCHER_MULTIMC.to_string(),
-            vec![app_support.join("MultiMC")],
-        );
-        roots.insert(
-            mtk_resource::LAUNCHER_MODRINTH.to_string(),
-            vec![app_support.join("com.modrinth.theseus")],
-        );
-        roots.insert(
-            mtk_resource::LAUNCHER_CURSEFORGE.to_string(),
-            vec![home
-                .join("Documents")
-                .join("curseforge")
-                .join("minecraft")
-                .join("Instances")],
-        );
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        let appdata = std::env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join("AppData").join("Roaming"));
-        roots.insert(
-            mtk_resource::LAUNCHER_OFFICIAL.to_string(),
-            vec![appdata.join(".minecraft")],
-        );
-        roots.insert(
-            mtk_resource::LAUNCHER_PRISM.to_string(),
-            vec![appdata.join("PrismLauncher")],
-        );
-        roots.insert(
-            mtk_resource::LAUNCHER_MULTIMC.to_string(),
-            vec![appdata.join("MultiMC")],
-        );
-        roots.insert(
-            mtk_resource::LAUNCHER_MODRINTH.to_string(),
-            vec![appdata.join("com.modrinth.theseus")],
-        );
-        roots.insert(
-            mtk_resource::LAUNCHER_CURSEFORGE.to_string(),
-            vec![home.join("curseforge").join("minecraft").join("Instances")],
-        );
-    }
-
-    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-    {
-        roots.insert(
-            mtk_resource::LAUNCHER_OFFICIAL.to_string(),
-            vec![home.join(".minecraft")],
-        );
-        roots.insert(
-            mtk_resource::LAUNCHER_PRISM.to_string(),
-            vec![
-                home.join(".local").join("share").join("PrismLauncher"),
-                home.join(".var")
-                    .join("app")
-                    .join("org.prismlauncher.PrismLauncher")
-                    .join("data")
-                    .join("PrismLauncher"),
-            ],
-        );
-        roots.insert(
-            mtk_resource::LAUNCHER_MULTIMC.to_string(),
-            vec![home.join(".local").join("share").join("multimc")],
-        );
-        roots.insert(
-            mtk_resource::LAUNCHER_MODRINTH.to_string(),
-            vec![home
-                .join(".local")
-                .join("share")
-                .join("com.modrinth.theseus")],
-        );
-        roots.insert(
-            mtk_resource::LAUNCHER_CURSEFORGE.to_string(),
-            vec![home.join("curseforge").join("minecraft").join("Instances")],
-        );
-    }
-
-    roots
+        .map(std::path::PathBuf::from);
+    let appdata = std::env::var_os("APPDATA").map(std::path::PathBuf::from);
+    mtk_resource::default_launcher_search_roots(home.as_deref(), appdata.as_deref())
 }
 
 /// Probe a batch of resource packs / mod JARs in parallel via Rayon.

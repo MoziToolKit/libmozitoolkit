@@ -130,3 +130,94 @@ pub fn evaluate_cache_status(
         "MISSING"
     }
 }
+
+/// Complete stack readiness evaluation result for host UI and asset cache validation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackReadiness {
+    pub status: &'static str,
+    pub has_vanilla: bool,
+    pub pack_count: usize,
+    pub fingerprint: String,
+    pub package_path: Option<String>,
+}
+
+/// Evaluates resource pack stack readiness, fingerprint, and active `.mtkcache` path in one call.
+pub fn evaluate_stack_readiness(
+    pack_paths: &[&str],
+    cache_dir: impl AsRef<Path>,
+) -> StackReadiness {
+    let dir = cache_dir.as_ref();
+    let has_vanilla = pack_paths
+        .iter()
+        .any(|p| mtk_resource::path_provides_vanilla_client(Path::new(p)));
+    let fingerprint =
+        mtk_resource::ResourcePackStack::compute_fingerprint_from_paths(pack_paths.to_vec());
+    let status = evaluate_cache_status(dir, pack_paths.len(), has_vanilla, &fingerprint);
+    let package_path = resolve_active_cache_package(dir, Some(&fingerprint))
+        .map(|p| p.to_string_lossy().into_owned());
+    StackReadiness {
+        status,
+        has_vanilla,
+        pack_count: pack_paths.len(),
+        fingerprint,
+        package_path,
+    }
+}
+
+/// Disk usage statistics for a `.mtkcache` directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CacheDirStats {
+    pub total_bytes: u64,
+    pub file_count: usize,
+    pub package_count: usize,
+}
+
+/// Computes total bytes, file count, and `.mtkcache` package count recursively inside `cache_dir`.
+pub fn cache_dir_stats(cache_dir: impl AsRef<Path>) -> CacheDirStats {
+    let mut stats = CacheDirStats::default();
+    let mut stack = vec![cache_dir.as_ref().to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            for entry in rd.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if let Ok(meta) = entry.metadata() {
+                    stats.total_bytes = stats.total_bytes.saturating_add(meta.len());
+                    stats.file_count += 1;
+                    if path
+                        .extension()
+                        .map(|e| e.to_string_lossy().eq_ignore_ascii_case("mtkcache"))
+                        .unwrap_or(false)
+                    {
+                        stats.package_count += 1;
+                    }
+                }
+            }
+        }
+    }
+    stats
+}
+
+/// Clears all files and subdirectories directly inside `cache_dir`, returning removed entry count.
+pub fn clear_cache_dir(cache_dir: impl AsRef<Path>) -> usize {
+    let root = cache_dir.as_ref();
+    if !root.is_dir() {
+        return 0;
+    }
+    let mut count = 0usize;
+    if let Ok(rd) = std::fs::read_dir(root) {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            let ok = if p.is_dir() {
+                std::fs::remove_dir_all(&p).is_ok()
+            } else {
+                std::fs::remove_file(&p).is_ok()
+            };
+            if ok {
+                count += 1;
+            }
+        }
+    }
+    count
+}

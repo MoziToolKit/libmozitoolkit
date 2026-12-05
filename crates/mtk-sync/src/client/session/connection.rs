@@ -198,4 +198,86 @@ impl LiveSyncSession {
         }
         self.cmd_sender = None;
     }
+
+    /// Parses a cached state hash from hex (`"0x..."`) or decimal string, returning `0` on invalid input.
+    pub fn parse_state_hash_str(raw: &str) -> u64 {
+        let trimmed = raw.trim();
+        if let Some(hex) = trimmed
+            .strip_prefix("0x")
+            .or_else(|| trimmed.strip_prefix("0X"))
+        {
+            u64::from_str_radix(hex, 16).unwrap_or(0)
+        } else {
+            trimmed.parse::<u64>().unwrap_or(0)
+        }
+    }
+
+    /// Verifies cached metadata against `point_cloud` and starts either 0ms fast-reconnect or full baseline.
+    ///
+    /// Returns `Ok(true)` if 0ms fast-reconnect was verified and used, `Ok(false)` for full baseline.
+    #[allow(clippy::too_many_arguments)]
+    pub fn connect_auto(
+        &mut self,
+        url: &str,
+        auto_reconnect: bool,
+        max_reconnect_attempts: usize,
+        auth_token: Option<&str>,
+        cached_uuid: Option<&str>,
+        cached_epoch: u64,
+        cached_sequence: u64,
+        cached_state_hash: u64,
+        cached_dimension: &str,
+        cached_bounds: Option<[i32; 6]>,
+        point_cloud: Option<&mtk_voxel::VoxelPointCloud>,
+    ) -> Result<bool, String> {
+        let mut can_fast = false;
+        let mut min_pos = glam::IVec3::ZERO;
+        let mut size = glam::IVec3::ZERO;
+        let dim = if cached_dimension.trim().is_empty() {
+            "minecraft:overworld"
+        } else {
+            cached_dimension
+        };
+
+        if let (Some(uuid_str), Some(bounds), Some(pc)) = (cached_uuid, cached_bounds, point_cloud)
+        {
+            if !uuid_str.is_empty()
+                && cached_state_hash != 0
+                && bounds[3] > 0
+                && bounds[4] > 0
+                && bounds[5] > 0
+            {
+                min_pos = glam::IVec3::new(bounds[0], bounds[1], bounds[2]);
+                size = glam::IVec3::new(bounds[3], bounds[4], bounds[5]);
+                let computed = compute_sparse_state_hash_for_point_cloud(pc, min_pos, size, dim);
+                if computed == cached_state_hash {
+                    can_fast = true;
+                }
+            }
+        }
+
+        self.set_auth_token(auth_token.unwrap_or(""));
+        if can_fast {
+            if let Some(pc) = point_cloud {
+                self.load_from_point_cloud(pc);
+            }
+            let uuid_bytes = parse_uuid_bytes(cached_uuid.unwrap_or(""));
+            self.start_with_cache(
+                url,
+                auto_reconnect,
+                max_reconnect_attempts,
+                uuid_bytes,
+                cached_epoch,
+                cached_sequence,
+                min_pos,
+                size,
+                cached_state_hash,
+                dim.to_string(),
+            )?;
+            Ok(true)
+        } else {
+            self.start(url, auto_reconnect, max_reconnect_attempts)?;
+            Ok(false)
+        }
+    }
 }

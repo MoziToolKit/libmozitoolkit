@@ -19,16 +19,22 @@ pub struct PyVoxelWorld {
 ///
 /// The provider owns the network access, disk cache and banner baking; `mtk-voxel` only sees the
 /// resulting sprites. Python callers never construct it.
-pub(crate) fn attach_block_entity_textures(
-    world: &mut mtk_voxel::VoxelWorld,
+pub(crate) fn build_block_entity_textures(
     config: Option<&PyMesherConfig>,
-) {
+) -> Box<dyn mtk_voxel::BlockEntityTextureProvider> {
     let mut textures = mtk_block_entity_textures::BlockEntityTextures::default();
     textures.set_allow_network(config.map(|cfg| cfg.allow_network).unwrap_or(true));
     if let Some(baker) = config.and_then(|cfg| cfg.banner_baker.as_ref()) {
         textures.set_banner_baker((**baker).clone());
     }
-    world.set_block_entity_textures(Some(Box::new(textures)));
+    Box::new(textures)
+}
+
+pub(crate) fn attach_block_entity_textures(
+    world: &mut mtk_voxel::VoxelWorld,
+    config: Option<&PyMesherConfig>,
+) {
+    world.set_block_entity_textures(Some(build_block_entity_textures(config)));
 }
 
 impl PyVoxelWorld {
@@ -38,24 +44,12 @@ impl PyVoxelWorld {
         profile: Option<mtk_core::ExecutionProfile>,
     ) -> crate::mesh::PyMeshData {
         let (dyn_atlases, dyn_slots) = self.inner.dynamic_entity_atlases_if_used();
-        let uses_dynamic = dyn_atlases.as_ref().is_some_and(|atlases| {
-            mesh.face_materials
-                .iter()
-                .any(|slot| atlases.contains_key(slot))
-        });
-        let (dynamic_entity_atlases, dynamic_entity_slots) = if uses_dynamic {
-            (dyn_atlases, dyn_slots)
-        } else {
-            (None, None)
-        };
-        crate::mesh::PyMeshData {
-            inner: mesh,
+        crate::mesh::PyMeshData::from_world_mesh(
+            mesh,
             profile,
-            dynamic_entity_atlases,
-            dynamic_entity_slots,
-            materials_are_slots: false,
-            views: Default::default(),
-        }
+            dyn_atlases.as_ref(),
+            dyn_slots.as_ref(),
+        )
     }
 }
 
@@ -353,16 +347,12 @@ impl PyVoxelWorld {
         let dict = pyo3::types::PyDict::new(py);
         let (dyn_atlases, dyn_slots) = self.inner.dynamic_entity_atlases_if_used();
         for (coord, mesh) in rebuilt {
-            let uses_dynamic = dyn_atlases.as_ref().is_some_and(|atlases| {
-                mesh.face_materials
-                    .iter()
-                    .any(|slot| atlases.contains_key(slot))
-            });
-            let mut py_mesh = crate::mesh::PyMeshData::from_mesh(mesh);
-            if uses_dynamic {
-                py_mesh.dynamic_entity_atlases = dyn_atlases.clone();
-                py_mesh.dynamic_entity_slots = dyn_slots.clone();
-            }
+            let py_mesh = crate::mesh::PyMeshData::from_world_mesh(
+                mesh,
+                None,
+                dyn_atlases.as_ref(),
+                dyn_slots.as_ref(),
+            );
             dict.set_item((coord.x, coord.y, coord.z), py_mesh)?;
         }
         Ok(dict)

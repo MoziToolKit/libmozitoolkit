@@ -80,33 +80,15 @@ pub fn adaptive_pixel_split_mesh(
 ) -> PyMeshData {
     let empty_vec = Vec::new();
     let res_slice = face_resolutions.as_deref().unwrap_or(&empty_vec);
-    let mut profiler = mtk_core::ExecutionProfiler::start();
-    let output_mesh = py.detach(|| {
-        let face_count = mesh.inner.indices.len() / 6;
-        let mut split = profiler.measure_with_count("split_faces", "subdivide", face_count, |_| {
-            mtk_core::adaptive_pixel_split_mesh(
-                &mesh.inner,
-                res_slice,
-                default_resolution,
-                pixels_per_face,
-                max_subdivisions,
-                0.0,
-            )
-        });
-
-        if weld_dist > 0.0 {
-            profiler.measure_with_count(
-                "weld_vertices",
-                "subdivide",
-                split.positions.len(),
-                |_| {
-                    split.uv_layout = mtk_core::UvLayout::PerLoop;
-                    split.weld_vertices(weld_dist, mtk_core::WeldMode::Manifold);
-                },
-            );
-        }
-
-        split
+    let (output_mesh, profile) = py.detach(|| {
+        mtk_core::adaptive_pixel_split_mesh_profiled(
+            &mesh.inner,
+            res_slice,
+            default_resolution,
+            pixels_per_face,
+            max_subdivisions,
+            weld_dist,
+        )
     });
-    PyMeshData::from_mesh(output_mesh).with_profile(profiler.finish())
+    PyMeshData::from_mesh(output_mesh).with_profile(profile)
 }

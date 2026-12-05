@@ -102,6 +102,29 @@ impl PyMeshData {
         self.profile = Some(profile);
         self
     }
+
+    /// Wraps a world/region `MeshData`, attaching dynamic entity atlases & slots only when referenced.
+    pub fn from_world_mesh(
+        inner: MeshData,
+        profile: Option<mtk_core::ExecutionProfile>,
+        atlases: Option<&std::collections::HashMap<u16, Vec<u8>>>,
+        slots: Option<&std::collections::HashMap<String, (u16, u16)>>,
+    ) -> Self {
+        let uses_dynamic = atlases.is_some_and(|map| {
+            inner
+                .face_materials
+                .iter()
+                .any(|slot| map.contains_key(slot))
+        });
+        Self {
+            inner,
+            profile,
+            dynamic_entity_atlases: if uses_dynamic { atlases.cloned() } else { None },
+            dynamic_entity_slots: if uses_dynamic { slots.cloned() } else { None },
+            materials_are_slots: false,
+            views: Default::default(),
+        }
+    }
 }
 
 #[pymethods]
@@ -213,16 +236,16 @@ impl PyMeshData {
         face_materials: Option<&Bound<'py, PyAny>>,
         face_offsets: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Self> {
-        let pos_slice = topology::get_cow_slice_f32(positions)?;
+        let pos_slice = crate::buffer::borrow_f32(positions)?;
         if pos_slice.len() % 3 != 0 {
             return Err(pyo3::exceptions::PyValueError::new_err(
                 "positions buffer length must be a multiple of 3",
             ));
         }
 
-        let loop_verts_slice = topology::get_cow_slice_u32(loop_vertices)?;
+        let loop_verts_slice = crate::buffer::borrow_u32(loop_vertices)?;
 
-        let loop_uvs_slice = topology::get_cow_slice_f32(loop_uvs)?;
+        let loop_uvs_slice = crate::buffer::borrow_f32(loop_uvs)?;
         if loop_uvs_slice.len() % 2 != 0 {
             return Err(pyo3::exceptions::PyValueError::new_err(
                 "loop_uvs buffer length must be a multiple of 2",
@@ -230,7 +253,7 @@ impl PyMeshData {
         }
 
         let normals_cow = if let Some(n) = normals {
-            let s = topology::get_cow_slice_f32(n)?;
+            let s = crate::buffer::borrow_f32(n)?;
             if s.len() % 3 != 0 {
                 return Err(pyo3::exceptions::PyValueError::new_err(
                     "normals buffer length must be a multiple of 3",
@@ -241,15 +264,11 @@ impl PyMeshData {
             None
         };
 
-        let mats_cow = if let Some(m) = face_materials {
-            Some(topology::get_cow_slice_u32(m)?)
-        } else {
-            None
-        };
+        let mats_cow = face_materials.map(crate::buffer::borrow_u32).transpose()?;
         let mats_vec = mats_cow.map(|m| m.to_vec()).unwrap_or_default();
 
         let flat = if let Some(offsets_obj) = face_offsets {
-            let offsets_slice = topology::get_cow_slice_i32(offsets_obj)?;
+            let offsets_slice = crate::buffer::borrow_i32(offsets_obj)?;
             FlatPolygonMesh::from_face_offsets(
                 &pos_slice,
                 loop_verts_slice.to_vec(),
@@ -269,8 +288,8 @@ impl PyMeshData {
                     "either face_offsets or (face_loop_starts, face_loop_totals) must be provided",
                 )
             })?;
-            let starts_slice = topology::get_cow_slice_u32(starts_obj)?;
-            let totals_slice = topology::get_cow_slice_u32(totals_obj)?;
+            let starts_slice = crate::buffer::borrow_u32(starts_obj)?;
+            let totals_slice = crate::buffer::borrow_u32(totals_obj)?;
             FlatPolygonMesh::from_flat_buffers(
                 &pos_slice,
                 loop_verts_slice.to_vec(),

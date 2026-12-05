@@ -103,6 +103,31 @@ impl RegionStreamTask {
     pub fn error(&self) -> Option<String> {
         self.error.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
+
+    /// Synchronously drains all remaining regions up to `timeout_ms`, returning `(items, timed_out)`.
+    pub fn drain_all(&self, timeout_ms: u64) -> (Vec<RegionStreamItem>, bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
+        let mut collected = Vec::new();
+        let mut did_timeout = false;
+        while !self.is_finished() {
+            if std::time::Instant::now() >= deadline {
+                did_timeout = true;
+                self.cancel();
+                break;
+            }
+            if let Some(item) = self.try_next() {
+                collected.push(item);
+            } else {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+        if !did_timeout {
+            while let Some(item) = self.try_next() {
+                collected.push(item);
+            }
+        }
+        (collected, did_timeout)
+    }
 }
 
 impl Drop for RegionStreamTask {

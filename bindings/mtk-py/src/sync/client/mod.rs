@@ -10,8 +10,6 @@ use crate::mesh::PyMeshData;
 use crate::model::PyBakedModelDatabase;
 use crate::voxel::{PyMesherConfig, PyVoxelStorage};
 
-use super::parse_uuid_hex;
-
 /// Python wrapper for `LiveSyncSession` real-time WebSocket synchronization engine (RFC v3.1).
 #[pyclass(name = "LiveSyncSession")]
 pub struct PyLiveSyncSession {
@@ -116,14 +114,7 @@ impl PyLiveSyncSession {
             } else {
                 (None, None)
             };
-            PyMeshData {
-                inner: mesh,
-                profile: None,
-                dynamic_entity_atlases: dyn_atlases,
-                dynamic_entity_slots: dyn_slots,
-                materials_are_slots: false,
-                views: Default::default(),
-            }
+            PyMeshData::from_world_mesh(mesh, None, dyn_atlases.as_ref(), dyn_slots.as_ref())
         }))
     }
 
@@ -348,7 +339,7 @@ impl PyLiveSyncSession {
         dimension: &str,
         auth_token: Option<&str>,
     ) -> PyResult<()> {
-        let uuid_bytes = parse_uuid_hex(server_uuid);
+        let uuid_bytes = mtk_sync::parse_uuid_bytes(server_uuid);
         self.inner.set_auth_token(auth_token.unwrap_or(""));
         self.inner
             .start_with_cache(
@@ -407,79 +398,29 @@ impl PyLiveSyncSession {
                 if let Ok(v) = obj.extract::<u64>() {
                     v
                 } else if let Ok(s) = obj.extract::<String>() {
-                    let trimmed = s.trim();
-                    if let Some(hex) = trimmed
-                        .strip_prefix("0x")
-                        .or_else(|| trimmed.strip_prefix("0X"))
-                    {
-                        u64::from_str_radix(hex, 16).unwrap_or(0)
-                    } else {
-                        trimmed.parse::<u64>().unwrap_or(0)
-                    }
+                    LiveSyncSession::parse_state_hash_str(&s)
                 } else {
                     0
                 }
             }
         };
 
-        let mut can_fast = false;
-        let mut min_pos = glam::IVec3::ZERO;
-        let mut size = glam::IVec3::ZERO;
-        let dim = if cached_dimension.trim().is_empty() {
-            "minecraft:overworld"
-        } else {
-            cached_dimension
-        };
-
-        if let (Some(uuid_str), Some(bounds), Some(pc)) = (cached_uuid, cached_bounds, point_cloud)
-        {
-            if !uuid_str.is_empty()
-                && parsed_hash != 0
-                && bounds[3] > 0
-                && bounds[4] > 0
-                && bounds[5] > 0
-            {
-                min_pos = glam::IVec3::new(bounds[0], bounds[1], bounds[2]);
-                size = glam::IVec3::new(bounds[3], bounds[4], bounds[5]);
-                let computed = py.detach(|| {
-                    pc.compute_sparse_state_hash(
-                        (min_pos.x, min_pos.y, min_pos.z),
-                        (size.x, size.y, size.z),
-                        dim,
-                    )
-                });
-                if computed == parsed_hash {
-                    can_fast = true;
-                }
-            }
-        }
-
-        self.inner.set_auth_token(auth_token.unwrap_or(""));
-        if can_fast {
-            if let Some(pc) = point_cloud {
-                self.inner.load_from_point_cloud(&pc.inner);
-            }
-            let uuid_bytes = parse_uuid_hex(cached_uuid.unwrap_or(""));
-            self.inner
-                .start_with_cache(
-                    url,
-                    auto_reconnect,
-                    max_reconnect_attempts,
-                    uuid_bytes,
-                    cached_epoch,
-                    cached_sequence,
-                    min_pos,
-                    size,
-                    parsed_hash,
-                    dim.to_string(),
-                )
-                .map_err(pyo3::exceptions::PyRuntimeError::new_err)?;
-            Ok(true)
-        } else {
-            self.inner
-                .start(url, auto_reconnect, max_reconnect_attempts)
-                .map_err(pyo3::exceptions::PyRuntimeError::new_err)?;
-            Ok(false)
-        }
+        let pc_ref = point_cloud.map(|pc| &pc.inner);
+        py.detach(|| {
+            self.inner.connect_auto(
+                url,
+                auto_reconnect,
+                max_reconnect_attempts,
+                auth_token,
+                cached_uuid,
+                cached_epoch,
+                cached_sequence,
+                parsed_hash,
+                cached_dimension,
+                cached_bounds,
+                pc_ref,
+            )
+        })
+        .map_err(pyo3::exceptions::PyRuntimeError::new_err)
     }
 }

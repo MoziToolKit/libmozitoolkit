@@ -94,23 +94,12 @@ pub(super) fn sync_events_to_pylist<'py>(
                 for (coord, mesh_opt) in regions {
                     match mesh_opt {
                         Some(mesh) => {
-                            let uses_dyn = mesh.has_dynamic_entity_chunks();
-                            let py_mesh = PyMeshData {
-                                inner: mesh,
-                                profile: profile_opt.take(),
-                                dynamic_entity_atlases: if uses_dyn {
-                                    shared_atlases.clone()
-                                } else {
-                                    None
-                                },
-                                dynamic_entity_slots: if uses_dyn {
-                                    shared_slots.clone()
-                                } else {
-                                    None
-                                },
-                                materials_are_slots: false,
-                                views: Default::default(),
-                            };
+                            let py_mesh = PyMeshData::from_world_mesh(
+                                mesh,
+                                profile_opt.take(),
+                                shared_atlases.as_ref(),
+                                shared_slots.as_ref(),
+                            );
                             regions_dict.set_item(coord, py_mesh)?;
                         }
                         None => {

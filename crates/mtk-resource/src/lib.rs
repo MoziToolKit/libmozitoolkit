@@ -26,9 +26,9 @@ pub use identifier::{
     FilterPattern, IdentifierPattern, ResourceFilterSection, ResourceLocation, TextureKeyVariants,
 };
 pub use launcher::{
-    scan_all_instances, scan_custom_directory, DiscoveredInstance, DiscoveredMod,
-    DiscoveredResourcePack, LAUNCHER_CURSEFORGE, LAUNCHER_MODRINTH, LAUNCHER_MULTIMC,
-    LAUNCHER_OFFICIAL, LAUNCHER_PRISM,
+    default_launcher_search_roots, scan_all_instances, scan_custom_directory, DiscoveredInstance,
+    DiscoveredMod, DiscoveredResourcePack, LAUNCHER_CURSEFORGE, LAUNCHER_MODRINTH,
+    LAUNCHER_MULTIMC, LAUNCHER_OFFICIAL, LAUNCHER_PRISM,
 };
 pub use meta::{AnimationFrame, AnimationMetadata};
 #[cfg(feature = "zip")]
