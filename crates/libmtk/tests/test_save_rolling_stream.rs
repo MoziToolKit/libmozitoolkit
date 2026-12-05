@@ -17,9 +17,8 @@ fn find_ci_cache_package() -> Option<PathBuf> {
     if let Ok(dir) = std::env::var("MTK_TEST_CACHE") {
         candidate_dirs.push(PathBuf::from(dir));
     }
-    candidate_dirs.push(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../MoziToolKit/.ci-cache"),
-    );
+    candidate_dirs
+        .push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../MoziToolKit/.ci-cache"));
 
     for dir in candidate_dirs {
         if let Ok(entries) = std::fs::read_dir(&dir) {
@@ -48,7 +47,12 @@ fn assert_save_stream_parity(region_chunks: i32) {
 
     let bundle = AssetBundle::open(&cache_pkg).expect("open .mtkcache bundle");
     let model_db = bundle.models.clone().expect("models in cache bundle");
-    let atlas_map = std::sync::Arc::new(bundle.atlas_mapping.clone().expect("atlas_mapping in cache bundle"));
+    let atlas_map = std::sync::Arc::new(
+        bundle
+            .atlas_mapping
+            .clone()
+            .expect("atlas_mapping in cache bundle"),
+    );
 
     let mut cfg = MesherConfig::default();
     cfg.atlas_address_map = Some(atlas_map);
@@ -60,10 +64,7 @@ fn assert_save_stream_parity(region_chunks: i32) {
     let max_coord = IVec3::new(31, 95, 31); // 4x4 chunks (-2..=1, -2..=1)
 
     // Reference: monolithic full-world VoxelStorage -> VoxelWorld::rebuild_sections_only -> assemble_region
-    let target_data_version = bundle
-        .manifest()
-        .base_world_version
-        .map(|v| v as i32);
+    let target_data_version = bundle.manifest().base_world_version.map(|v| v as i32);
     let mut ref_storage = VoxelStorage::new();
     SaveLoader::load_box_into_storage_with_progress(
         &world_dir,
@@ -82,11 +83,17 @@ fn assert_save_stream_parity(region_chunks: i32) {
         Some(mtk_cull::FaceCuller::default()),
         Some(model_db.clone()),
     );
-    ref_world.rebuild_sections_only(None).expect("reference rebuild_sections_only");
-    let ref_coords = ref_world.active_regions(region_chunks, Some((0, 0))).expect("active_regions");
+    ref_world
+        .rebuild_sections_only(None)
+        .expect("reference rebuild_sections_only");
+    let ref_coords = ref_world
+        .active_regions(region_chunks, Some((0, 0)))
+        .expect("active_regions");
     let mut ref_regions = HashMap::new();
     for (rx, rz) in ref_coords {
-        let mesh = ref_world.assemble_region(rx, rz, region_chunks).expect("assemble_region");
+        let mesh = ref_world
+            .assemble_region(rx, rz, region_chunks)
+            .expect("assemble_region");
         let cloud = ref_world
             .extract_region_point_cloud(rx, rz, region_chunks)
             .expect("extract_region_point_cloud");
@@ -157,7 +164,10 @@ fn assert_save_stream_parity(region_chunks: i32) {
                     rm.indices.len(),
                     "index count mismatch at region {coord:?}"
                 );
-                assert_eq!(lm.positions, rm.positions, "positions mismatch at {coord:?}");
+                assert_eq!(
+                    lm.positions, rm.positions,
+                    "positions mismatch at {coord:?}"
+                );
                 assert_eq!(lm.normals, rm.normals, "normals mismatch at {coord:?}");
                 assert_eq!(lm.uvs, rm.uvs, "uvs mismatch at {coord:?}");
                 assert_eq!(lm.colors, rm.colors, "colors mismatch at {coord:?}");
@@ -168,7 +178,11 @@ fn assert_save_stream_parity(region_chunks: i32) {
         }
 
         let rc_len = roll_cloud.as_ref().map_or(0, |c| c.len());
-        assert_eq!(rc_len, ref_cloud.len(), "point cloud count mismatch at {coord:?}");
+        assert_eq!(
+            rc_len,
+            ref_cloud.len(),
+            "point cloud count mismatch at {coord:?}"
+        );
     }
 }
 

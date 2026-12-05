@@ -796,7 +796,9 @@ fn test_rolling_region_baseline_omits_section_cache_and_supports_delta_rebuild()
     let map: std::collections::HashMap<(i32, i32), Option<mtk_core::MeshData>> =
         updated.into_iter().collect();
     assert_eq!(
-        map.get(&(0, 0)).and_then(|m| m.as_ref()).map(|m| m.face_count()),
+        map.get(&(0, 0))
+            .and_then(|m| m.as_ref())
+            .map(|m| m.face_count()),
         Some(6),
         "region (0,0) must regain its 6th face after neighbor block deletion"
     );

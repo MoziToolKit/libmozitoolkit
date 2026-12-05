@@ -12,7 +12,9 @@ use glam::IVec3;
 use mtk_core::MeshData;
 
 use crate::mesher::{DeltaMesher, SectionMesher};
-use crate::storage::{block_index, PaddedVoxelArray, SectionBiomes, SectionStorage, VoxelPointCloud};
+use crate::storage::{
+    block_index, PaddedVoxelArray, SectionBiomes, SectionStorage, VoxelPointCloud,
+};
 use crate::types::VoxelError;
 
 use super::assembly::assemble_section_meshes;
@@ -138,7 +140,9 @@ impl VoxelWorld {
             .storage
             .sections
             .iter()
-            .filter(|(&coord, sec)| !sec.is_empty() && region_coord_for_section(coord, rc) == (rx, rz))
+            .filter(|(&coord, sec)| {
+                !sec.is_empty() && region_coord_for_section(coord, rc) == (rx, rz)
+            })
             .map(|(&coord, _)| coord)
             .collect();
         if region_secs.is_empty() {

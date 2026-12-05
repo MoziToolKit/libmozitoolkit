@@ -85,11 +85,7 @@ impl BaselineAssembler {
             return Err(ResyncReason::ChunkCorrupted);
         }
         let p_len = self.block_palette.len();
-        for (idx, &p_idx_raw) in raw_voxel_indices
-            .iter()
-            .enumerate()
-            .take(self.total_voxels)
-        {
+        for (idx, &p_idx_raw) in raw_voxel_indices.iter().enumerate().take(self.total_voxels) {
             let p_idx = p_idx_raw as usize;
             if p_idx >= p_len {
                 continue;
@@ -116,11 +112,7 @@ impl BaselineAssembler {
         Ok(())
     }
 
-    fn populate_storage_biomes(
-        &self,
-        storage: &mut VoxelStorage,
-        raw_quart_biome_indices: &[u16],
-    ) {
+    fn populate_storage_biomes(&self, storage: &mut VoxelStorage, raw_quart_biome_indices: &[u16]) {
         let quart_grid = QuartGrid::from_bounds(self.min_pos, self.size);
         let mut section_biomes_map: HashMap<IVec3, SectionBiomes> = HashMap::new();
         let bp_len = self.biome_palette.len();

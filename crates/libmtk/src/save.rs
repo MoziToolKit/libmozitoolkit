@@ -249,7 +249,8 @@ pub fn start_save_region_stream(
     let mut storage = VoxelStorage::new();
     storage.set_bounds(min_x, min_y, min_z, size_x, size_y, size_z);
 
-    let mut world = VoxelWorld::from_storage(storage, req.config, req.culler, Some(model_db.clone()));
+    let mut world =
+        VoxelWorld::from_storage(storage, req.config, req.culler, Some(model_db.clone()));
     configure_save_world(
         &mut world,
         req.num_threads,
@@ -344,11 +345,7 @@ pub fn start_save_region_stream(
                     // while `evictor` removes these entries as soon as the chunk leaves the window.
                     let mut highest_biome_sec: HashMap<(i32, i32), (i32, usize)> = HashMap::new();
                     for (idx, (coord, sec)) in window.sections.iter().enumerate() {
-                        if sec
-                            .biomes
-                            .as_ref()
-                            .is_some_and(|b| !b.palette.is_empty())
-                        {
+                        if sec.biomes.as_ref().is_some_and(|b| !b.palette.is_empty()) {
                             let c_key = (coord.x, coord.z);
                             match highest_biome_sec.get(&c_key) {
                                 Some(&(best_y, _)) if best_y >= coord.y => {}
@@ -385,7 +382,9 @@ pub fn start_save_region_stream(
                     let mut added_coords = Vec::with_capacity(window.sections.len());
                     for (coord, section) in window.sections {
                         let non_empty = !section.is_empty();
-                        world.storage.set_section(coord.x, coord.y, coord.z, section);
+                        world
+                            .storage
+                            .set_section(coord.x, coord.y, coord.z, section);
                         added_coords.push(coord);
                         if non_empty {
                             non_empty_by_chunk

@@ -31,7 +31,7 @@ pub use storage::{
 };
 pub use types::{CoordinateSystem, MesherConfig, UnknownBlockStrategy, VoxelError, WeldMode};
 pub use world::{
-    evict_chunk_from_storage, BlockEntityTextureProvider, PendingSkinRequest,
-    RegionChunkEvictor, RegionCloudEditReport, RegionStreamControl, RegionStreamItem,
-    RegionStreamTask, SkinResolvedCallback, TexturePrepareOutcome, TextureResolveMode, VoxelWorld,
+    evict_chunk_from_storage, BlockEntityTextureProvider, PendingSkinRequest, RegionChunkEvictor,
+    RegionCloudEditReport, RegionStreamControl, RegionStreamItem, RegionStreamTask,
+    SkinResolvedCallback, TexturePrepareOutcome, TextureResolveMode, VoxelWorld,
 };

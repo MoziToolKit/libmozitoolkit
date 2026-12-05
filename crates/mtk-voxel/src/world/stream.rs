@@ -438,7 +438,13 @@ fn mesh_and_assemble_batch(
     config: &MesherConfig,
     num_threads: Option<usize>,
     include_point_cloud: bool,
-) -> Result<(Vec<((i32, i32), Option<MeshData>, Option<VoxelPointCloud>)>, usize), VoxelError> {
+) -> Result<
+    (
+        Vec<((i32, i32), Option<MeshData>, Option<VoxelPointCloud>)>,
+        usize,
+    ),
+    VoxelError,
+> {
     let mut batch_sec_coords: Vec<IVec3> = Vec::new();
     for coord in batch_coords {
         if let Some(secs) = region_sections.get(coord) {
@@ -550,9 +556,8 @@ impl VoxelWorld {
         let coords = order_region_coords(region_sections.keys().copied(), rc, center_chunk);
         let batches = plan_rolling_region_batches(&coords, &region_sections);
 
-        let throttler =
-            ProgressThrottler::new("meshing_sections", total_sections, progress)
-                .with_prefix("Meshing chunk");
+        let throttler = ProgressThrottler::new("meshing_sections", total_sections, progress)
+            .with_prefix("Meshing chunk");
 
         let db_opt = self.model_db.as_deref();
         let culler = &self.culler;
@@ -560,11 +565,8 @@ impl VoxelWorld {
         let num_threads = self.num_threads;
 
         for batch in batches {
-            let (batch_items, processed) = profiler.measure_with_count(
-                "rolling_batch_mesh",
-                "mesh",
-                batch.len(),
-                |_| {
+            let (batch_items, processed) =
+                profiler.measure_with_count("rolling_batch_mesh", "mesh", batch.len(), |_| {
                     mesh_and_assemble_batch(
                         &self.storage,
                         &batch,
@@ -575,8 +577,7 @@ impl VoxelWorld {
                         num_threads,
                         false,
                     )
-                },
-            )?;
+                })?;
 
             let mut emit_vec = Vec::with_capacity(batch_items.len());
             for (r_coord, mesh_opt, _) in batch_items {
@@ -640,34 +641,45 @@ impl VoxelWorld {
             let config = self.config.clone();
             let storage_opt = include_point_cloud.then(|| self.storage.clone());
 
-            return RegionStreamTask::spawn(total, buffer_capacity, "mtk-region-stream", move |ctrl| {
-                for (rx_coord, rz_coord) in coords {
-                    if ctrl.is_cancelled() {
-                        break;
+            return RegionStreamTask::spawn(
+                total,
+                buffer_capacity,
+                "mtk-region-stream",
+                move |ctrl| {
+                    for (rx_coord, rz_coord) in coords {
+                        if ctrl.is_cancelled() {
+                            break;
+                        }
+                        let mesh =
+                            cached_by_region
+                                .get(&(rx_coord, rz_coord))
+                                .and_then(|entries| {
+                                    let refs: Vec<&MeshData> =
+                                        entries.iter().map(|(_, m)| m.as_ref()).collect();
+                                    assemble_section_meshes(&refs, &config)
+                                });
+                        let point_cloud = storage_opt.as_ref().map(|storage| {
+                            let secs = region_sections
+                                .get(&(rx_coord, rz_coord))
+                                .map(Vec::as_slice)
+                                .unwrap_or(&[]);
+                            VoxelPointCloud::extract_sections_from_storage(storage, &config, secs)
+                        });
+                        let has_dyn = mesh
+                            .as_ref()
+                            .is_some_and(MeshData::has_dynamic_entity_chunks);
+                        if !ctrl.send(RegionStreamItem {
+                            coord: (rx_coord, rz_coord),
+                            mesh,
+                            point_cloud,
+                            dynamic_entity_atlases: has_dyn.then(|| dyn_atlases.clone()).flatten(),
+                            dynamic_entity_slots: has_dyn.then(|| dyn_slots.clone()).flatten(),
+                        }) {
+                            break;
+                        }
                     }
-                    let mesh = cached_by_region.get(&(rx_coord, rz_coord)).and_then(|entries| {
-                        let refs: Vec<&MeshData> = entries.iter().map(|(_, m)| m.as_ref()).collect();
-                        assemble_section_meshes(&refs, &config)
-                    });
-                    let point_cloud = storage_opt.as_ref().map(|storage| {
-                        let secs = region_sections
-                            .get(&(rx_coord, rz_coord))
-                            .map(Vec::as_slice)
-                            .unwrap_or(&[]);
-                        VoxelPointCloud::extract_sections_from_storage(storage, &config, secs)
-                    });
-                    let has_dyn = mesh.as_ref().is_some_and(MeshData::has_dynamic_entity_chunks);
-                    if !ctrl.send(RegionStreamItem {
-                        coord: (rx_coord, rz_coord),
-                        mesh,
-                        point_cloud,
-                        dynamic_entity_atlases: has_dyn.then(|| dyn_atlases.clone()).flatten(),
-                        dynamic_entity_slots: has_dyn.then(|| dyn_slots.clone()).flatten(),
-                    }) {
-                        break;
-                    }
-                }
-            });
+                },
+            );
         }
 
         // Rolling windowed meshing path (section_mesh_cache was not prebuilt).
@@ -823,11 +835,13 @@ impl VoxelWorld {
         let mut any_dynamic = false;
         for (idx, &(rx_coord, rz_coord)) in batch_coords.iter().enumerate() {
             let mesh = region_sections.get(&(rx_coord, rz_coord)).and_then(|secs| {
-                let refs: Vec<&MeshData> =
-                    secs.iter().filter_map(|c| sec_meshes.get(c)).collect();
+                let refs: Vec<&MeshData> = secs.iter().filter_map(|c| sec_meshes.get(c)).collect();
                 assemble_section_meshes(&refs, &self.config)
             });
-            if mesh.as_ref().is_some_and(MeshData::has_dynamic_entity_chunks) {
+            if mesh
+                .as_ref()
+                .is_some_and(MeshData::has_dynamic_entity_chunks)
+            {
                 any_dynamic = true;
             }
             raw_items.push(((rx_coord, rz_coord), mesh, point_clouds[idx].clone()));
@@ -844,7 +858,9 @@ impl VoxelWorld {
         Ok(raw_items
             .into_iter()
             .map(|(coord, mesh, point_cloud)| {
-                let has_dyn = mesh.as_ref().is_some_and(MeshData::has_dynamic_entity_chunks);
+                let has_dyn = mesh
+                    .as_ref()
+                    .is_some_and(MeshData::has_dynamic_entity_chunks);
                 RegionStreamItem {
                     coord,
                     mesh,
@@ -925,9 +941,7 @@ fn spawn_rolling_worker(
                     .iter()
                     .map(|r_coord| {
                         region_sections.get(r_coord).map(|secs| {
-                            VoxelPointCloud::extract_sections_from_storage(
-                                &storage, &config, secs,
-                            )
+                            VoxelPointCloud::extract_sections_from_storage(&storage, &config, secs)
                         })
                     })
                     .collect()
@@ -982,7 +996,9 @@ fn spawn_rolling_worker(
                         secs.iter().filter_map(|c| sec_meshes.get(c)).collect();
                     assemble_section_meshes(&refs, &config)
                 });
-                let has_dyn = mesh.as_ref().is_some_and(MeshData::has_dynamic_entity_chunks);
+                let has_dyn = mesh
+                    .as_ref()
+                    .is_some_and(MeshData::has_dynamic_entity_chunks);
                 if !ctrl.send(RegionStreamItem {
                     coord: (rx_coord, rz_coord),
                     mesh,
@@ -1080,7 +1096,8 @@ mod tests {
         };
 
         // 1. Reference path: pre-cache all sections then stream
-        let mut ref_world = VoxelWorld::from_storage(storage.clone(), Some(cfg.clone()), None, None);
+        let mut ref_world =
+            VoxelWorld::from_storage(storage.clone(), Some(cfg.clone()), None, None);
         ref_world.rebuild_sections_only(None).unwrap();
         let ref_task = ref_world.start_region_stream(1, None, true, 4).unwrap();
         let (ref_items, timed_out) = ref_task.drain_all(10_000);
@@ -1100,7 +1117,11 @@ mod tests {
             assert_eq!(r.coord, l.coord);
             let rm = r.mesh.as_ref().unwrap();
             let lm = l.mesh.as_ref().unwrap();
-            assert_eq!(rm.positions, lm.positions, "positions mismatch at {:?}", r.coord);
+            assert_eq!(
+                rm.positions, lm.positions,
+                "positions mismatch at {:?}",
+                r.coord
+            );
             assert_eq!(rm.normals, lm.normals, "normals mismatch at {:?}", r.coord);
             assert_eq!(rm.indices, lm.indices, "indices mismatch at {:?}", r.coord);
             assert_eq!(rm.uvs, lm.uvs, "uvs mismatch at {:?}", r.coord);
