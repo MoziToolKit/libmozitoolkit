@@ -2,14 +2,54 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 use glam::IVec3;
-use libmtk::{start_save_region_stream, AssetBundle, SaveMeshRequest};
+use libmtk::{
+    precompile_all_assets, start_save_region_stream, AssetBundle, PrecompileConfig, SaveMeshRequest,
+};
+use mtk_resource::{DirectoryPack, ResourcePackStack, ZipPack};
 use mtk_save::SaveLoader;
 use mtk_testkit::save_world;
 use mtk_voxel::{MesherConfig, VoxelStorage, VoxelWorld};
 
+fn precompile_test_cache_from_assets() -> Option<PathBuf> {
+    let mut stack = ResourcePackStack::new();
+    let mut has_base = false;
+    if let Some(jar) = mtk_testkit::fabric_jar() {
+        if let Ok(pack) = ZipPack::from_file("VanillaJar", &jar) {
+            stack.push_pack(Box::new(pack));
+            has_base = true;
+        }
+    } else if let Some(dir) = mtk_testkit::real_assets_root() {
+        stack.push_pack(Box::new(DirectoryPack::new("Vanilla", &dir)));
+        has_base = true;
+    }
+    if !has_base {
+        return None;
+    }
+    if let Some(rp) = mtk_testkit::resource_pack_zip() {
+        if let Ok(pack) = ZipPack::from_file("CompanionPack", &rp) {
+            stack.push_pack(Box::new(pack));
+        }
+    }
+
+    let out_dir =
+        std::env::temp_dir().join(format!("mtk_rolling_stream_cache_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&out_dir);
+    std::fs::create_dir_all(&out_dir).ok()?;
+
+    let cfg = PrecompileConfig {
+        atlas_category: "blocks".to_string(),
+        ..Default::default()
+    };
+    let res = precompile_all_assets(&stack, &out_dir, &cfg).ok()?;
+    Some(PathBuf::from(res.package_path))
+}
+
 fn find_ci_cache_package() -> Option<PathBuf> {
+    static TEST_CACHE_PKG: OnceLock<Option<PathBuf>> = OnceLock::new();
+
     let mut candidate_dirs = Vec::new();
     if let Ok(dir) = std::env::var("MOZI_CACHE_DIR") {
         candidate_dirs.push(PathBuf::from(dir));
@@ -32,7 +72,10 @@ fn find_ci_cache_package() -> Option<PathBuf> {
             }
         }
     }
-    None
+
+    TEST_CACHE_PKG
+        .get_or_init(precompile_test_cache_from_assets)
+        .clone()
 }
 
 fn assert_save_stream_parity(region_chunks: i32) {

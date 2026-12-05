@@ -56,6 +56,7 @@ impl MtkPackageFileWriter {
         let inner = match MtkPackageWriter::new(buffered, profile, fingerprint) {
             Ok(writer) => writer,
             Err(err) => {
+                drop(sync_file);
                 let _ = fs::remove_file(&temp_path);
                 return Err(err);
             }
@@ -146,6 +147,9 @@ impl MtkPackageFileWriter {
 impl Drop for MtkPackageFileWriter {
     fn drop(&mut self) {
         if !self.committed {
+            // Release open OS handles before deleting the temp file (required on Windows).
+            self.inner.take();
+            self.sync_file.take();
             // Best effort: never leave a partially written package behind.
             let _ = fs::remove_file(&self.temp_path);
         }
