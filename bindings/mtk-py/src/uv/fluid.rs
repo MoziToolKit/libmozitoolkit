@@ -170,19 +170,6 @@ pub fn batch_repair_fluid_uv<'py>(
     Ok((count, py_list.into_any()))
 }
 
-#[pyfunction]
-#[pyo3(signature = (is_flowing=true, rotation=0.0))]
-pub fn get_fluid_top_uvs(is_flowing: bool, rotation: f32) -> Vec<(f32, f32)> {
-    let arr = mtk_voxel::get_fluid_top_uvs_vec2(is_flowing, rotation);
-    vec2_to_tuples(&arr)
-}
-
-#[pyfunction]
-pub fn get_fluid_side_uvs(h_left_top: f32, h_right_top: f32) -> Vec<(f32, f32)> {
-    let arr = mtk_voxel::get_fluid_side_uvs_vec2(h_left_top, h_right_top);
-    vec2_to_tuples(&arr)
-}
-
 /// In-place batch repair for inverted fluid UVs directly on indexed mesh geometry.
 ///
 /// Modifies the `uvs` buffer directly in-place if it is a writable numpy ndarray / buffer.

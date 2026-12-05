@@ -40,10 +40,14 @@ use pyo3::prelude::*;
 /// v6: removed external-OBJ material replacement APIs (`MaterialResolver`, `GridAtlasSpec`,
 ///     `build_material_palette`, `clean_material_identifier`, `builtin_biome_suffixes`,
 ///     `precompile_all_assets(..., resolver_overrides_json)`).
-pub const API_VERSION: u32 = 6;
+/// v7: removed `FaceCuller` public class (internally shared in Rust), removed 6 single-face UV
+///     wrappers in favor of batch `scale_mesh_uvs_inplace`, added `load_and_mesh_scene_package`,
+///     `normalize_dimension`/`resolve_world_directory`/`load_yefira_selection`,
+///     `scan_minecraft_instances`/`scan_custom_instance_dir`/`probe_packs_batch`,
+///     `evaluate_stack_readiness`/`cache_dir_stats`/`clear_cache_dir`, and `RegionStreamTask.drain_all`.
+pub const API_VERSION: u32 = 7;
 
 pub(crate) use ctm::PyCtmSolver;
-pub(crate) use cull::PyFaceCuller;
 pub(crate) use material::{
     compute_biome_tint_attributes_paletted, compute_mesh_biome_attributes_from_storage,
     get_all_biomes, get_biome_meta, reapply_uniform_biome_tint, PyBiomeResolver,
@@ -53,9 +57,10 @@ pub(crate) use mesh::PyMeshData;
 pub(crate) use model::PyBakedModelDatabase;
 pub(crate) use point_cloud::PyVoxelPointCloud;
 pub(crate) use resource::{
-    compute_stack_fingerprint_from_paths, evaluate_cache_status, newest_cache_package,
-    path_provides_vanilla_client, precompile_all_assets, probe_pack, resolve_active_cache_package,
-    PyAssetCache, PyResourcePackStack,
+    cache_dir_stats, clear_cache_dir, compute_stack_fingerprint_from_paths, evaluate_cache_status,
+    evaluate_stack_readiness, newest_cache_package, path_provides_vanilla_client,
+    precompile_all_assets, probe_pack, probe_packs_batch, resolve_active_cache_package,
+    scan_custom_instance_dir, scan_minecraft_instances, PyAssetCache, PyResourcePackStack,
 };
 pub(crate) use sync::{discover_local_sync_instances, PyLiveSyncServer, PyLiveSyncSession};
 pub(crate) use texture::PyBakedAtlas;
@@ -87,10 +92,7 @@ fn libmtk_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(subdivide::adaptive_pixel_split_mesh, m)?)?;
     m.add_function(wrap_pyfunction!(mesh::analyze_mesh_hard_edges, m)?)?;
 
-    // 2. Culling
-    m.add_class::<PyFaceCuller>()?;
-
-    // 3. Voxel Storage & Config & World & Point Cloud
+    // 2. Voxel Storage & Config & World & Point Cloud
     m.add_class::<PyVoxelStorage>()?;
     m.add_class::<PyMesherConfig>()?;
     m.add_class::<PyVoxelWorld>()?;
@@ -113,8 +115,14 @@ fn libmtk_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(compute_stack_fingerprint_from_paths, m)?)?;
     m.add_function(wrap_pyfunction!(newest_cache_package, m)?)?;
     m.add_function(wrap_pyfunction!(probe_pack, m)?)?;
+    m.add_function(wrap_pyfunction!(probe_packs_batch, m)?)?;
+    m.add_function(wrap_pyfunction!(scan_minecraft_instances, m)?)?;
+    m.add_function(wrap_pyfunction!(scan_custom_instance_dir, m)?)?;
     m.add_function(wrap_pyfunction!(path_provides_vanilla_client, m)?)?;
     m.add_function(wrap_pyfunction!(evaluate_cache_status, m)?)?;
+    m.add_function(wrap_pyfunction!(evaluate_stack_readiness, m)?)?;
+    m.add_function(wrap_pyfunction!(cache_dir_stats, m)?)?;
+    m.add_function(wrap_pyfunction!(clear_cache_dir, m)?)?;
     m.add_function(wrap_pyfunction!(threading::set_thread_count, m)?)?;
     m.add_function(wrap_pyfunction!(threading::threading_info, m)?)?;
     m.add_function(wrap_pyfunction!(
@@ -145,13 +153,8 @@ fn libmtk_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyBakedModelDatabase>()?;
 
     // 8. UV Geometry Algorithms & Extrude
-    m.add_function(wrap_pyfunction!(uv::calculate_uv_area, m)?)?;
-    m.add_function(wrap_pyfunction!(uv::get_uv_bounds, m)?)?;
-    m.add_function(wrap_pyfunction!(uv::get_uv_center, m)?)?;
-    m.add_function(wrap_pyfunction!(uv::scale_uv, m)?)?;
+    m.add_function(wrap_pyfunction!(uv::scale_mesh_uvs_inplace, m)?)?;
     m.add_function(wrap_pyfunction!(uv::repair_mesh_fluid_uv_inplace, m)?)?;
-    m.add_function(wrap_pyfunction!(uv::get_fluid_top_uvs, m)?)?;
-    m.add_function(wrap_pyfunction!(uv::get_fluid_side_uvs, m)?)?;
     m.add_function(wrap_pyfunction!(uv::generate_random_extrude_heights, m)?)?;
     m.add_function(wrap_pyfunction!(
         extrude::process_flat_mesh_extrude_repair,
@@ -161,12 +164,16 @@ fn libmtk_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // 9. Minecraft Save Loader
     m.add_function(wrap_pyfunction!(save::inspect_minecraft_save, m)?)?;
     m.add_function(wrap_pyfunction!(save::load_and_mesh_minecraft_save, m)?)?;
+    m.add_function(wrap_pyfunction!(save::normalize_dimension, m)?)?;
+    m.add_function(wrap_pyfunction!(save::resolve_world_directory, m)?)?;
+    m.add_function(wrap_pyfunction!(save::load_yefira_selection, m)?)?;
 
     // 10. Visual Entities & Entity Render Plan
 
     // 11. Scene Interchange (.mtkscene)
     m.add_class::<scene::PyScenePackageReader>()?;
     m.add_function(wrap_pyfunction!(scene::export_scene_package, m)?)?;
+    m.add_function(wrap_pyfunction!(scene::load_and_mesh_scene_package, m)?)?;
 
     // 12. Metadata
     m.add_function(wrap_pyfunction!(version, m)?)?;

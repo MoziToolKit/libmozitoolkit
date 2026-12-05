@@ -8,4 +8,4 @@ pub mod metadata;
 pub mod reader;
 
 pub use exporter::export_scene_package;
-pub use reader::PyScenePackageReader;
+pub use reader::{load_and_mesh_scene_package, PyScenePackageReader};

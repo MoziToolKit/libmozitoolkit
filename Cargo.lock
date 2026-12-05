@@ -955,6 +955,7 @@ dependencies = [
  "glam",
  "mtk-core",
  "mtk-testkit",
+ "rayon",
  "regex",
  "serde",
  "serde_json",

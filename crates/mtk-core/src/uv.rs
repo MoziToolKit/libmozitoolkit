@@ -158,6 +158,46 @@ pub fn scale_uv(uvs: &[Vec2], scale_factor: f32) -> Vec<Vec2> {
         .collect()
 }
 
+/// Batch in-place UV scaling around each face's geometric UV center.
+///
+/// `uvs` is a flat interleaved `[u0, v0, u1, v1, ...]` buffer indexed by
+/// `(face_loop_starts[f] .. face_loop_starts[f] + face_loop_totals[f])`.
+/// Returns the number of faces scaled.
+pub fn scale_mesh_uvs_inplace(
+    uvs: &mut [f32],
+    face_loop_starts: &[u32],
+    face_loop_totals: &[u32],
+    scale_factor: f32,
+) -> usize {
+    let face_count = face_loop_starts.len().min(face_loop_totals.len());
+    let total_loops = uvs.len() / 2;
+    let mut scaled_faces = 0usize;
+
+    for f in 0..face_count {
+        let start = face_loop_starts[f] as usize;
+        let count = face_loop_totals[f] as usize;
+        if count == 0 || start.saturating_add(count) > total_loops {
+            continue;
+        }
+        let mut sum_u = 0.0f32;
+        let mut sum_v = 0.0f32;
+        for i in start..(start + count) {
+            sum_u += uvs[i * 2];
+            sum_v += uvs[i * 2 + 1];
+        }
+        let inv_n = 1.0f32 / (count as f32);
+        let cu = sum_u * inv_n;
+        let cv = sum_v * inv_n;
+        for i in start..(start + count) {
+            uvs[i * 2] = cu + (uvs[i * 2] - cu) * scale_factor;
+            uvs[i * 2 + 1] = cv + (uvs[i * 2 + 1] - cv) * scale_factor;
+        }
+        scaled_faces += 1;
+    }
+
+    scaled_faces
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

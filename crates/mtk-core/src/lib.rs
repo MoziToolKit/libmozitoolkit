@@ -74,7 +74,10 @@ pub use subdivide::{
 };
 
 // 10. UV Geometry & Analysis
-pub use uv::{calculate_uv_area, get_uv_bounds, get_uv_center, is_uv_collapsed, scale_uv};
+pub use uv::{
+    calculate_uv_area, get_uv_bounds, get_uv_center, is_uv_collapsed, scale_mesh_uvs_inplace,
+    scale_uv,
+};
 
 // Re-export glam types for convenience
 pub use glam::{IVec3, Vec2, Vec3};

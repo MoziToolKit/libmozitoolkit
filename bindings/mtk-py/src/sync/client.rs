@@ -3,7 +3,6 @@ use pyo3::types::{PyBytes, PyDict, PyList};
 
 use mtk_sync::{normalize_stream_progress, LiveSyncSession, SyncEvent};
 
-use crate::cull::PyFaceCuller;
 use crate::mesh::PyMeshData;
 use crate::model::PyBakedModelDatabase;
 use crate::voxel::{PyMesherConfig, PyVoxelStorage};
@@ -19,14 +18,13 @@ pub struct PyLiveSyncSession {
 #[pymethods]
 impl PyLiveSyncSession {
     #[new]
-    #[pyo3(signature = (config=None, culler=None, model_db=None))]
+    #[pyo3(signature = (config=None, model_db=None))]
     pub fn new(
         config: Option<&PyMesherConfig>,
-        culler: Option<&PyFaceCuller>,
         model_db: Option<&PyBakedModelDatabase>,
     ) -> Self {
         let cfg = config.map(|c| c.inner.clone());
-        let cul = culler.map(|c| c.inner.clone());
+        let cul = Some(crate::cull::shared_face_culler());
         let mdb = model_db.map(|db| db.inner.clone());
         let session = LiveSyncSession::new(cfg, cul, mdb);
         if let Some(cfg) = config {

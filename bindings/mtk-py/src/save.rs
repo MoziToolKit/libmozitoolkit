@@ -11,7 +11,6 @@ use std::path::Path;
 use mtk_save::{LevelData, SaveLoader};
 use mtk_voxel::{VoxelStorage, VoxelWorld};
 
-use crate::cull::PyFaceCuller;
 use crate::mesh::PyMeshData;
 use crate::model::PyBakedModelDatabase;
 use crate::progress::PyProgressCallback;
@@ -134,7 +133,6 @@ pub fn inspect_minecraft_save(world_dir: &str) -> PyResult<PyLevelData> {
     min_block=(-64, -64, -64),
     max_block=(64, 320, 64),
     config=None,
-    culler=None,
     model_db=None,
     num_threads=None,
     callback=None,
@@ -149,7 +147,6 @@ pub fn load_and_mesh_minecraft_save(
     min_block: (i32, i32, i32),
     max_block: (i32, i32, i32),
     config: Option<&PyMesherConfig>,
-    culler: Option<&PyFaceCuller>,
     model_db: Option<&PyBakedModelDatabase>,
     num_threads: Option<usize>,
     callback: Option<Py<PyAny>>,
@@ -237,7 +234,7 @@ pub fn load_and_mesh_minecraft_save(
     }
 
     let cfg = config.map(|c| c.inner.clone());
-    let cul = culler.map(|c| c.inner.clone());
+    let cul = Some(crate::cull::shared_face_culler());
     let mdb = model_db.map(|db| db.inner.clone());
     let threads = num_threads.or_else(|| config.and_then(|c| c.num_threads));
     // Move `storage` directly into `VoxelWorld` (avoiding a full `VoxelStorage::clone()`);
@@ -303,4 +300,44 @@ pub fn load_and_mesh_minecraft_save(
         },
         PyVoxelStorage { inner: storage },
     ))
+}
+
+/// Normalizes a Minecraft dimension identifier to canonical form.
+#[pyfunction]
+#[pyo3(signature = (raw_dim=None))]
+pub fn normalize_dimension(raw_dim: Option<&str>) -> String {
+    mtk_save::normalize_dimension(raw_dim)
+}
+
+/// Resolves the root directory of a Minecraft save from a folder or file path.
+#[pyfunction]
+pub fn resolve_world_directory(path: &str) -> Option<String> {
+    mtk_save::resolve_world_directory(Path::new(path)).map(|p| p.to_string_lossy().into_owned())
+}
+
+/// Loads and normalizes `yefira_selection.json` from a save directory or file path.
+#[pyfunction]
+pub fn load_yefira_selection<'py>(
+    py: Python<'py>,
+    path: &str,
+) -> PyResult<Option<Bound<'py, PyDict>>> {
+    let Some(sel) = mtk_save::load_yefira_selection(Path::new(path)) else {
+        return Ok(None);
+    };
+    let d = PyDict::new(py);
+    d.set_item("pos1", (sel.pos1[0], sel.pos1[1], sel.pos1[2]))?;
+    d.set_item("pos2", (sel.pos2[0], sel.pos2[1], sel.pos2[2]))?;
+    d.set_item(
+        "min_coord",
+        (sel.min_coord[0], sel.min_coord[1], sel.min_coord[2]),
+    )?;
+    d.set_item(
+        "max_coord",
+        (sel.max_coord[0], sel.max_coord[1], sel.max_coord[2]),
+    )?;
+    d.set_item("dimension", sel.dimension)?;
+    d.set_item("raw_dimension", sel.raw_dimension)?;
+    d.set_item("size", (sel.size[0], sel.size[1], sel.size[2]))?;
+    d.set_item("volume", sel.volume)?;
+    Ok(Some(d))
 }

@@ -22,6 +22,7 @@ mod map;
 mod nbt;
 mod plan;
 mod region;
+mod selection;
 mod static_entity;
 mod upgrade;
 
@@ -31,4 +32,8 @@ pub use level::LevelData;
 pub use loader::{RegionBytes, SaveLoader};
 pub use map::FilledMapData;
 pub use plan::{PlannedExternalChunk, PlannedRegionFile, RegionSelectionPlan};
+pub use selection::{
+    load_yefira_selection, normalize_dimension, resolve_world_directory, YefiraSelection,
+    YEFIRA_SELECTION_FILENAME,
+};
 pub use static_entity::decode_static_entity_nbt;

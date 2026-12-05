@@ -10,6 +10,7 @@ mod ctm;
 mod error;
 mod identifier;
 mod identifier_pattern;
+pub mod launcher;
 mod meta;
 mod pack;
 mod probe;

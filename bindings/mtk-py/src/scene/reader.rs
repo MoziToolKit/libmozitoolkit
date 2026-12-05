@@ -163,3 +163,261 @@ impl PyScenePackageReader {
         )
     }
 }
+
+/// Single-entrypoint Data-In / Data-Out `.mtkscene` loader and mesher.
+///
+/// Unpacks the package, validates completeness & unknown blocks, builds a `VoxelWorld`,
+/// and returns a unified dictionary containing `mesh_data` (or `voxel_world` when
+/// `sections_only=True`), `point_cloud`, `storage`, `metadata`, embedded assets, and `reader`.
+#[pyfunction]
+#[pyo3(signature = (
+    path,
+    config=None,
+    fallback_model_db=None,
+    fallback_atlas=None,
+    fallback_biome_resolver=None,
+    fallback_colormaps=None,
+    fallback_ctm_solver=None,
+    allow_host_fallback=false,
+    enable_ctm=true,
+    force=false,
+    sections_only=false,
+    num_threads=None,
+    origin_centered=true,
+    z_up=true
+))]
+#[allow(clippy::too_many_arguments)]
+pub fn load_and_mesh_scene_package<'py>(
+    py: Python<'py>,
+    path: &str,
+    config: Option<&crate::voxel::PyMesherConfig>,
+    fallback_model_db: Option<&PyBakedModelDatabase>,
+    fallback_atlas: Option<&PyBakedAtlas>,
+    fallback_biome_resolver: Option<&crate::material::PyBiomeResolver>,
+    fallback_colormaps: Option<&crate::material::PyVanillaColormaps>,
+    fallback_ctm_solver: Option<&crate::ctm::PyCtmSolver>,
+    allow_host_fallback: bool,
+    enable_ctm: bool,
+    force: bool,
+    sections_only: bool,
+    num_threads: Option<usize>,
+    origin_centered: bool,
+    z_up: bool,
+) -> PyResult<Bound<'py, PyDict>> {
+    let reader = ScenePackageReader::open_file(path)
+        .map_err(|e| pyo3::exceptions::PyIOError::new_err(e.to_string()))?;
+    let bundle = reader
+        .unpack()
+        .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
+
+    let mut degraded = false;
+    let has_pkg_models = bundle.models.is_some();
+    let has_pkg_atlas = bundle.atlas_mapping.is_some();
+    if !has_pkg_models || !has_pkg_atlas {
+        if !allow_host_fallback {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "Scene package '{}' is incomplete: missing required models or atlas chunks. Host fallback is disabled.",
+                path
+            )));
+        }
+        degraded = true;
+    } else if bundle.biome_resolver.is_none() && allow_host_fallback {
+        degraded = true;
+    }
+
+    let mut cfg = config.map(|c| c.inner.clone()).unwrap_or_default();
+    cfg.origin_centered = origin_centered;
+    cfg.coordinate_system = if z_up {
+        CoordinateSystem::ZUpRightHanded
+    } else {
+        CoordinateSystem::Minecraft
+    };
+
+    let cloud = bundle.sparse_voxels.to_point_cloud(Some(&cfg));
+    let storage = cloud.reconstruct_storage();
+
+    let eff_models: Option<std::sync::Arc<mtk_model::BakedModelDatabase>> = bundle
+        .models
+        .map(std::sync::Arc::new)
+        .or_else(|| {
+            if allow_host_fallback {
+                fallback_model_db.map(|db| db.inner.clone())
+            } else {
+                None
+            }
+        });
+
+    let eff_atlas: Option<PyBakedAtlas> = bundle
+        .atlas_mapping
+        .map(|m| PyBakedAtlas {
+            inner: mtk_texture::BakedAtlas {
+                chunks: Vec::new(),
+                address_map: m,
+                skipped_animations: Vec::new(),
+            },
+            banner_baker: None,
+            painting_variants: bundle.painting_variants.map(std::sync::Arc::new),
+        })
+        .or_else(|| {
+            if allow_host_fallback {
+                fallback_atlas.cloned()
+            } else {
+                None
+            }
+        });
+
+    let eff_biome = bundle.biome_resolver.or_else(|| {
+        if allow_host_fallback {
+            fallback_biome_resolver.map(|r| r.inner.clone())
+        } else {
+            None
+        }
+    });
+
+    let eff_colormaps = bundle.colormaps.or_else(|| {
+        if allow_host_fallback {
+            fallback_colormaps.map(|c| c.inner.clone())
+        } else {
+            None
+        }
+    });
+
+    let eff_ctm: Option<std::sync::Arc<mtk_resource::CtmSolver>> = if enable_ctm {
+        bundle
+            .ctm_solver
+            .map(std::sync::Arc::new)
+            .or_else(|| {
+                if allow_host_fallback {
+                    fallback_ctm_solver.map(|s| s.inner.clone())
+                } else {
+                    None
+                }
+            })
+    } else {
+        None
+    };
+
+    if !force {
+        let unknown = storage.scan_unknown_blocks(
+            eff_models.as_deref(),
+            eff_atlas.as_ref().map(|a| &a.inner.address_map),
+            None,
+        );
+        if !unknown.is_empty() {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "Found {} unknown block(s) without models or textures: {}. To proceed with fallback cubes, set force=True.",
+                unknown.len(),
+                unknown.join(", ")
+            )));
+        }
+    }
+
+    if let Some(ref atlas_py) = eff_atlas {
+        cfg.atlas_address_map = Some(std::sync::Arc::new(atlas_py.inner.address_map.clone()));
+        if let Some(ref pv) = atlas_py.painting_variants {
+            cfg.painting_variants = Some(pv.clone());
+        }
+    }
+    if let Some(ref br) = eff_biome {
+        cfg.biome_resolver = Some(std::sync::Arc::new(br.clone()));
+    }
+    if let Some(ref cm) = eff_colormaps {
+        cfg.colormaps = Some(cm.clone());
+    }
+    if let Some(ref ctm) = eff_ctm {
+        cfg.ctm_solver = Some(ctm.clone());
+    }
+
+    let threads = num_threads.or_else(|| config.and_then(|c| c.num_threads));
+    let t_mesh = std::time::Instant::now();
+    let pkg_dyn_slots = bundle.dynamic_entity_slots.clone();
+    let (mesh_opt, world_opt, storage_out) = py
+        .detach(|| -> Result<_, String> {
+            let mut world = mtk_voxel::VoxelWorld::from_storage(
+                storage,
+                Some(cfg),
+                Some(crate::cull::shared_face_culler()),
+                eff_models.clone(),
+            );
+            world.num_threads = threads;
+            if sections_only {
+                world
+                    .rebuild_sections_only(None)
+                    .map_err(|e| e.to_string())?;
+                let storage_clone = world.storage.clone();
+                Ok((None, Some(world), storage_clone))
+            } else {
+                let mesh = world.rebuild_all().map_err(|e| e.to_string())?.clone();
+                let (dyn_atlases, mut dyn_slots) = world.dynamic_entity_atlases_if_used();
+                if dyn_slots.as_ref().map(|m| m.is_empty()).unwrap_or(true) {
+                    if let Some(ref pkg_slots) = pkg_dyn_slots {
+                        if !pkg_slots.is_empty() {
+                            dyn_slots = Some(pkg_slots.clone());
+                        }
+                    }
+                }
+                let profile = world.last_profile.clone();
+                let py_mesh = crate::mesh::PyMeshData {
+                    inner: mesh,
+                    profile,
+                    dynamic_entity_atlases: dyn_atlases,
+                    dynamic_entity_slots: dyn_slots,
+                    materials_are_slots: false,
+                    views: Default::default(),
+                };
+                Ok((Some(py_mesh), None, world.storage))
+            }
+        })
+        .map_err(pyo3::exceptions::PyRuntimeError::new_err)?;
+    let mesher_ms = t_mesh.elapsed().as_secs_f64() * 1000.0;
+
+    let dict = PyDict::new(py);
+    let meta_obj = PySceneMetadata {
+        inner: bundle.metadata,
+    };
+    dict.set_item("metadata", meta_obj.to_dict(py)?)?;
+    dict.set_item("mesh_data", mesh_opt)?;
+    dict.set_item(
+        "voxel_world",
+        world_opt.map(|w| crate::voxel::PyVoxelWorld { inner: w }),
+    )?;
+    dict.set_item(
+        "point_cloud",
+        PyVoxelPointCloud {
+            inner: cloud,
+            views: Default::default(),
+        },
+    )?;
+    dict.set_item(
+        "storage",
+        crate::voxel::PyVoxelStorage { inner: storage_out },
+    )?;
+    dict.set_item(
+        "models",
+        eff_models.map(|db| PyBakedModelDatabase { inner: db }),
+    )?;
+    dict.set_item("atlas", eff_atlas)?;
+    dict.set_item(
+        "biome_resolver",
+        eff_biome.map(|r| crate::material::PyBiomeResolver { inner: r }),
+    )?;
+    dict.set_item(
+        "colormaps",
+        eff_colormaps.map(|c| crate::material::PyVanillaColormaps { inner: c }),
+    )?;
+    dict.set_item(
+        "ctm_solver",
+        eff_ctm.map(|s| crate::ctm::PyCtmSolver { inner: s }),
+    )?;
+    dict.set_item("dynamic_entity_slots", bundle.dynamic_entity_slots)?;
+    dict.set_item(
+        "reader",
+        PyScenePackageReader {
+            inner: reader,
+            package_path: path.to_string(),
+        },
+    )?;
+    dict.set_item("degraded", degraded)?;
+    dict.set_item("mesher_ms", mesher_ms)?;
+    Ok(dict)
+}

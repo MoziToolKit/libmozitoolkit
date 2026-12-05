@@ -101,6 +101,81 @@ impl PyRegionStreamTask {
     pub fn error(&self) -> Option<String> {
         self.inner.error()
     }
+
+    /// Synchronously drains all remaining regions in Rust (releasing the GIL),
+    /// returning `(items, timed_out)`. Eliminates Python 1ms spin-sleep loops.
+    #[pyo3(signature = (timeout_ms=300_000))]
+    pub fn drain_all(
+        &self,
+        py: Python<'_>,
+        timeout_ms: u64,
+    ) -> (
+        Vec<(
+            (i32, i32),
+            Option<crate::mesh::PyMeshData>,
+            Option<crate::point_cloud::PyVoxelPointCloud>,
+        )>,
+        bool,
+    ) {
+        let (raw_items, timed_out) = py.detach(|| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
+            let mut collected = Vec::new();
+            let mut did_timeout = false;
+            while !self.inner.is_finished() {
+                if std::time::Instant::now() >= deadline {
+                    did_timeout = true;
+                    self.inner.cancel();
+                    break;
+                }
+                if let Some(item) = self.inner.try_next() {
+                    collected.push(item);
+                } else {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            }
+            if !did_timeout {
+                while let Some(item) = self.inner.try_next() {
+                    collected.push(item);
+                }
+            }
+            (collected, did_timeout)
+        });
+
+        let mut out = Vec::with_capacity(raw_items.len());
+        for item in raw_items {
+            let py_mesh = item.mesh.map(|mesh| {
+                let uses_dyn = self.dynamic_entity_atlases.as_ref().is_some_and(|atlases| {
+                    mesh.face_materials
+                        .iter()
+                        .any(|slot| atlases.contains_key(slot))
+                });
+                crate::mesh::PyMeshData {
+                    inner: mesh,
+                    profile: None,
+                    dynamic_entity_atlases: if uses_dyn {
+                        self.dynamic_entity_atlases.clone()
+                    } else {
+                        None
+                    },
+                    dynamic_entity_slots: if uses_dyn {
+                        self.dynamic_entity_slots.clone()
+                    } else {
+                        None
+                    },
+                    materials_are_slots: false,
+                    views: Default::default(),
+                }
+            });
+            let py_cloud = item
+                .point_cloud
+                .map(|cloud| crate::point_cloud::PyVoxelPointCloud {
+                    inner: cloud,
+                    views: Default::default(),
+                });
+            out.push((item.coord, py_mesh, py_cloud));
+        }
+        (out, timed_out)
+    }
 }
 
 /// Python wrapper for `VoxelWorld` 3D scene engine.
@@ -156,14 +231,13 @@ impl PyVoxelWorld {
 #[pymethods]
 impl PyVoxelWorld {
     #[new]
-    #[pyo3(signature = (config=None, culler=None, model_db=None))]
+    #[pyo3(signature = (config=None, model_db=None))]
     pub fn new(
         config: Option<&PyMesherConfig>,
-        culler: Option<&crate::cull::PyFaceCuller>,
         model_db: Option<&crate::model::PyBakedModelDatabase>,
     ) -> Self {
         let cfg = config.map(|c| c.inner.clone());
-        let cul = culler.map(|c| c.inner.clone());
+        let cul = Some(crate::cull::shared_face_culler());
         let mdb = model_db.map(|db| db.inner.clone());
         let mut inner = mtk_voxel::VoxelWorld::new(cfg, cul, mdb);
         attach_block_entity_textures(&mut inner, config);
@@ -172,16 +246,15 @@ impl PyVoxelWorld {
 
     /// Creates a `VoxelWorld` taking initial data from an existing `VoxelStorage`.
     #[staticmethod]
-    #[pyo3(signature = (storage, config=None, culler=None, model_db=None, num_threads=None))]
+    #[pyo3(signature = (storage, config=None, model_db=None, num_threads=None))]
     pub fn from_storage(
         storage: &PyVoxelStorage,
         config: Option<&PyMesherConfig>,
-        culler: Option<&crate::cull::PyFaceCuller>,
         model_db: Option<&crate::model::PyBakedModelDatabase>,
         num_threads: Option<usize>,
     ) -> Self {
         let cfg = config.map(|c| c.inner.clone());
-        let cul = culler.map(|c| c.inner.clone());
+        let cul = Some(crate::cull::shared_face_culler());
         let mdb = model_db.map(|db| db.inner.clone());
         let threads = num_threads.or_else(|| config.and_then(|c| c.num_threads));
         let mut inner = mtk_voxel::VoxelWorld::from_storage(storage.inner.clone(), cfg, cul, mdb);
@@ -192,17 +265,16 @@ impl PyVoxelWorld {
 
     /// Loads or generates the canonical Minecraft debug world into a new `VoxelWorld`.
     #[staticmethod]
-    #[pyo3(signature = (config=None, culler=None, model_db=None, num_threads=None, states=None, stack=None))]
+    #[pyo3(signature = (config=None, model_db=None, num_threads=None, states=None, stack=None))]
     pub fn create_debug_world(
         config: Option<&PyMesherConfig>,
-        culler: Option<&crate::cull::PyFaceCuller>,
         model_db: Option<&crate::model::PyBakedModelDatabase>,
         num_threads: Option<usize>,
         states: Option<Vec<String>>,
         stack: Option<&crate::resource::PyResourcePackStack>,
     ) -> PyResult<Self> {
         let cfg = config.map(|c| c.inner.clone());
-        let cul = culler.map(|c| c.inner.clone());
+        let cul = Some(crate::cull::shared_face_culler());
         let mdb = model_db.map(|db| db.inner.clone());
         let threads = num_threads.or_else(|| config.and_then(|c| c.num_threads));
 

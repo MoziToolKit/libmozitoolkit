@@ -81,7 +81,7 @@ fn test_python_voxel_storage_and_world_mesher() {
         assert_eq!(storage.inner.dirty_sections.len(), 8);
 
         let config = PyMesherConfig::default();
-        let mut world = PyVoxelWorld::from_storage(&storage, Some(&config), None, None, None);
+        let mut world = PyVoxelWorld::from_storage(&storage, Some(&config), None, None);
         let mesh = world.rebuild_all(py, None).unwrap();
         assert!(!mesh.is_empty());
         assert_eq!(mesh.vertex_count(), 8); // 8 vertices for welded unit cube
@@ -111,7 +111,7 @@ fn test_python_voxel_storage_and_world_mesher() {
             .expect("valid none weld_mode");
         assert_eq!(unwelded_config.weld_mode(), "none");
         let mut unwelded_world =
-            PyVoxelWorld::from_storage(&storage, Some(&unwelded_config), None, None, None);
+            PyVoxelWorld::from_storage(&storage, Some(&unwelded_config), None, None);
         let unwelded_mesh = unwelded_world.rebuild_all(py, None).unwrap();
         assert_eq!(unwelded_mesh.vertex_count(), 24); // 6 faces * 4 verts for isolated unwelded block
 
@@ -122,11 +122,11 @@ fn test_python_voxel_storage_and_world_mesher() {
         assert_eq!(per_vertex_config.weld_mode(), "per_vertex");
         assert!(per_vertex_config.set_weld_mode("bogus").is_err());
         let mut per_vertex_world =
-            PyVoxelWorld::from_storage(&storage, Some(&per_vertex_config), None, None, None);
+            PyVoxelWorld::from_storage(&storage, Some(&per_vertex_config), None, None);
         let per_vertex_mesh = per_vertex_world.rebuild_all(py, None).unwrap();
         assert_eq!(per_vertex_mesh.vertex_count(), 24); // 8 corners * 3 face normals for isolated cube
 
-        let mut dirty_world = PyVoxelWorld::from_storage(&storage, Some(&config), None, None, None);
+        let mut dirty_world = PyVoxelWorld::from_storage(&storage, Some(&config), None, None);
         let rebuilt = dirty_world.rebuild_dirty(py).unwrap();
         assert_eq!(rebuilt.len(), 1);
     });
@@ -178,7 +178,7 @@ fn test_python_live_sync_session_and_protocol() {
         );
 
         // Test session
-        let session = PyLiveSyncSession::new(None, None, None);
+        let session = PyLiveSyncSession::new(None, None);
         let events = session.poll_events(py, false).unwrap();
         assert_eq!(events.len(), 0);
     });
@@ -186,24 +186,19 @@ fn test_python_live_sync_session_and_protocol() {
 
 #[test]
 fn test_python_api_version() {
-    assert_eq!(api_version(), 6);
+    assert_eq!(api_version(), 7);
 }
 
 #[test]
 fn test_python_uv_functions() {
     let quad = vec![(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
-    assert!((uv::calculate_uv_area(quad.clone()) - 1.0).abs() < 1e-6);
-
-    let bounds = uv::get_uv_bounds(quad.clone());
-    assert_eq!(bounds, (0.0, 0.0, 1.0, 1.0, 1.0, 1.0));
-
-    let center = uv::get_uv_center(quad.clone());
-    assert_eq!(center, (0.5, 0.5));
-
     assert!(!uv::is_uv_collapsed(quad.clone(), None, None, None));
 
-    let scaled = uv::scale_uv(quad, 0.5);
-    assert_eq!(scaled[0], (0.25, 0.25));
+    let mut flat_uvs = vec![0.0f32, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0];
+    let scaled_faces = mtk_core::scale_mesh_uvs_inplace(&mut flat_uvs, &[0], &[4], 0.5);
+    assert_eq!(scaled_faces, 1);
+    assert!((flat_uvs[0] - 0.25).abs() < 1e-6);
+    assert!((flat_uvs[1] - 0.25).abs() < 1e-6);
 
     let verts = vec![
         (0.0, 0.0, 1.0),
@@ -216,14 +211,6 @@ fn test_python_uv_functions() {
     assert!(repaired);
     assert!((out_uvs[2].1 - 0.2).abs() < 1e-5);
     assert!((out_uvs[3].1 - 0.8).abs() < 1e-5);
-
-    let top_uvs = uv::get_fluid_top_uvs(true, 0.0);
-    assert_eq!(top_uvs.len(), 4);
-    assert_eq!(top_uvs[0], (0.25, 0.25));
-
-    let side_uvs = uv::get_fluid_side_uvs(0.8, 0.2);
-    assert_eq!(side_uvs.len(), 4);
-    assert!((side_uvs[0].1 - 0.1).abs() < 1e-6);
 
     // Test batch_repair_fluid_uv with Python list & zero-copy buffer
     Python::initialize();
