@@ -12,6 +12,125 @@ use crate::types::MesherConfig;
 use super::{palette_index, VoxelPointCloud};
 
 impl VoxelPointCloud {
+    /// Merges multiple `VoxelPointCloud` instances (e.g. regional clouds) into one unified
+    /// `VoxelPointCloud` in a single Rust pass, deduplicating state/biome/entity palettes and
+    /// computing the exact union bounding box.
+    pub fn merge(clouds: &[&VoxelPointCloud]) -> Self {
+        let total_pts: usize = clouds.iter().map(|c| c.len()).sum();
+        if total_pts == 0 {
+            return Self::new();
+        }
+
+        let mut merged = Self::with_capacity(total_pts);
+        let mut state_map: HashMap<String, i32> = HashMap::new();
+        let mut biome_map: HashMap<String, i32> = HashMap::new();
+        let mut entity_map: HashMap<String, i32> = HashMap::new();
+
+        let mut min_x = i32::MAX;
+        let mut min_y = i32::MAX;
+        let mut min_z = i32::MAX;
+        let mut max_x = i32::MIN;
+        let mut max_y = i32::MIN;
+        let mut max_z = i32::MIN;
+        let mut has_bounds = false;
+
+        for cloud in clouds {
+            let count = cloud.len();
+            if count == 0 {
+                continue;
+            }
+            if let Some([bx, by, bz, sx, sy, sz]) = cloud.bounds {
+                if sx > 0 && sy > 0 && sz > 0 {
+                    min_x = min_x.min(bx);
+                    min_y = min_y.min(by);
+                    min_z = min_z.min(bz);
+                    max_x = max_x.max(bx + sx - 1);
+                    max_y = max_y.max(by + sy - 1);
+                    max_z = max_z.max(bz + sz - 1);
+                    has_bounds = true;
+                }
+            }
+
+            // Pre-remap palette indices per cloud for O(1) inner loop
+            let state_remap: Vec<i32> = cloud
+                .state_palette
+                .iter()
+                .map(|s| palette_index(&mut merged.state_palette, &mut state_map, s))
+                .collect();
+            let biome_remap: Vec<i32> = cloud
+                .biome_palette
+                .iter()
+                .map(|b| palette_index(&mut merged.biome_palette, &mut biome_map, b))
+                .collect();
+            let entity_remap: Vec<i32> = cloud
+                .entity_palette
+                .iter()
+                .map(|e| palette_index(&mut merged.entity_palette, &mut entity_map, e))
+                .collect();
+
+            merged.positions.extend_from_slice(&cloud.positions);
+            merged.block_x.extend_from_slice(&cloud.block_x);
+            merged.block_y.extend_from_slice(&cloud.block_y);
+            merged.block_z.extend_from_slice(&cloud.block_z);
+
+            if !has_bounds {
+                for i in 0..count {
+                    min_x = min_x.min(cloud.block_x[i]);
+                    min_y = min_y.min(cloud.block_y[i]);
+                    min_z = min_z.min(cloud.block_z[i]);
+                    max_x = max_x.max(cloud.block_x[i]);
+                    max_y = max_y.max(cloud.block_y[i]);
+                    max_z = max_z.max(cloud.block_z[i]);
+                }
+            }
+
+            for &idx in &cloud.state_indices {
+                merged
+                    .state_indices
+                    .push(state_remap.get(idx as usize).copied().unwrap_or(0));
+            }
+            for &idx in &cloud.biome_indices {
+                merged
+                    .biome_indices
+                    .push(biome_remap.get(idx as usize).copied().unwrap_or(0));
+            }
+            if cloud.light_levels.len() == count {
+                merged.light_levels.extend_from_slice(&cloud.light_levels);
+            } else {
+                merged
+                    .light_levels
+                    .resize(merged.light_levels.len() + count, 0);
+            }
+            if cloud.entity_indices.len() == count {
+                for &idx in &cloud.entity_indices {
+                    if idx >= 0 {
+                        merged
+                            .entity_indices
+                            .push(entity_remap.get(idx as usize).copied().unwrap_or(-1));
+                    } else {
+                        merged.entity_indices.push(-1);
+                    }
+                }
+            } else {
+                merged
+                    .entity_indices
+                    .resize(merged.entity_indices.len() + count, -1);
+            }
+        }
+
+        if min_x <= max_x && min_y <= max_y && min_z <= max_z {
+            merged.bounds = Some([
+                min_x,
+                min_y,
+                min_z,
+                max_x - min_x + 1,
+                max_y - min_y + 1,
+                max_z - min_z + 1,
+            ]);
+        }
+        merged
+    }
+
     /// Extracts an unculled `VoxelPointCloud` from `VoxelStorage`.
     ///
     /// Every non-air block in non-empty sections is preserved as an authoritative 3D point.

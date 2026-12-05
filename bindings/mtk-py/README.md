@@ -77,7 +77,7 @@ Python 模块名：`libmtk_py`
 
 ### 2.5 体素存储与网格化 (`voxel` & `mesher`)
 - **`VoxelPointCloud` (`PyVoxelPointCloud`)**：全量无剔除 3D 体素点云容器，支持 Blender 点网格 attributes 往返和零拷贝内存视图。
-  - `to_storage() -> VoxelStorage`, `to_buffers() -> dict`, `from_indexed_arrays(...)`
+  - `to_storage() -> VoxelStorage`, `merge(clouds) -> VoxelPointCloud`（多 Region 点云合并与调色板去重）, `to_buffers() -> dict`, `from_indexed_arrays(...)`
   - `positions_memoryview()`, `block_x_memoryview()`, `block_y_memoryview()`, `block_z_memoryview()`
   - `get_state_palette()`, `get_biome_palette()`, `state_indices_memoryview()`, `biome_indices_memoryview()`：点云只存 palette + 索引，不在前端展开逐点字符串。
   - `compute_sparse_state_hash(min_pos, size, dimension) -> int`：计算权威稀疏状态哈希指纹（xxHash64），用于 0ms 重连前置自洽性校验。

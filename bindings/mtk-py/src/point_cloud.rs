@@ -125,6 +125,17 @@ impl PyVoxelPointCloud {
         Ok(())
     }
 
+    /// Merges multiple `VoxelPointCloud` instances (e.g. regional clouds) into one unified
+    /// `VoxelPointCloud` in Rust, deduplicating palettes and computing union bounds.
+    #[staticmethod]
+    pub fn merge(clouds: Vec<PyRef<'_, PyVoxelPointCloud>>) -> Self {
+        let refs: Vec<&VoxelPointCloud> = clouds.iter().map(|c| &c.inner).collect();
+        Self {
+            inner: VoxelPointCloud::merge(&refs),
+            views: Default::default(),
+        }
+    }
+
     /// Reconstructs a `VoxelStorage` from this point cloud.
     pub fn to_storage(&self) -> PyVoxelStorage {
         PyVoxelStorage {
