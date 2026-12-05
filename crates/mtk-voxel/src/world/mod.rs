@@ -25,12 +25,14 @@ mod block_entity_textures;
 mod debug;
 mod rebuild;
 mod region;
+mod stream;
 mod sync;
 
 pub use block_entity_textures::{
     BlockEntityTextureProvider, PendingSkinRequest, SkinResolvedCallback, TexturePrepareOutcome,
     TextureResolveMode,
 };
+pub use stream::{RegionStreamItem, RegionStreamTask};
 
 /// Unified 3D Voxel World scene managing storage, multi-source ingestion,
 /// Section mesh caching, incremental remeshing, and unified geometry assembly.

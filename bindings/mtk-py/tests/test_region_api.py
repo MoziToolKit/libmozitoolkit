@@ -75,3 +75,30 @@ def test_extract_and_replace_region_point_cloud_with_cross_boundary_edit():
     # Neighbor region preserved its original blocks and gained x=18
     cloud_r1 = world.extract_region_point_cloud(1, 0, 1)
     assert len(cloud_r1) == 3
+
+
+def test_region_stream_task_delivers_center_outward():
+    import time
+
+    world = _make_two_region_world(origin_centered=False)
+    assert world.rebuild_sections_only() == 2
+
+    task = world.start_region_stream(4, center_chunk=(4, 0), include_point_cloud=True, buffer_capacity=2)
+    assert task.total_regions == 2
+
+    received = []
+    deadline = time.monotonic() + 5.0
+    while not task.is_finished() and time.monotonic() < deadline:
+        item = task.try_next()
+        if item is not None:
+            received.append(item)
+        else:
+            time.sleep(0.001)
+
+    assert len(received) == 2
+    assert received[0][0] == (1, 0)
+    assert received[1][0] == (0, 0)
+    assert received[0][1] is not None and received[0][1].face_count == 6
+    assert received[0][2] is not None and len(received[0][2]) == 1
+    assert task.completed_regions == 2
+    assert task.error is None

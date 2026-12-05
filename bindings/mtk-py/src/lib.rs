@@ -59,7 +59,7 @@ pub(crate) use resource::{
 };
 pub(crate) use sync::{discover_local_sync_instances, PyLiveSyncServer, PyLiveSyncSession};
 pub(crate) use texture::PyBakedAtlas;
-pub(crate) use voxel::{PyMesherConfig, PyVoxelStorage, PyVoxelWorld};
+pub(crate) use voxel::{PyMesherConfig, PyRegionStreamTask, PyVoxelStorage, PyVoxelWorld};
 
 /// Returns the native core package semantic version string.
 #[pyfunction]
@@ -94,6 +94,7 @@ fn libmtk_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyVoxelStorage>()?;
     m.add_class::<PyMesherConfig>()?;
     m.add_class::<PyVoxelWorld>()?;
+    m.add_class::<PyRegionStreamTask>()?;
     m.add_class::<PyVoxelPointCloud>()?;
 
     // 4. Live Sync & Protocol
