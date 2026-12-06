@@ -310,8 +310,24 @@ pub fn encode_baseline_from_raw(
     let decoded_block_entities: HashMap<IVec3, String> = raw_block_entities
         .iter()
         .filter_map(|(rel_pos, nbt)| {
-            mtk_save::decode_block_entity_nbt(nbt, i32::MAX)
-                .map(|be| (*rel_pos, be.to_visual_json()))
+            if rel_pos.x < 0
+                || rel_pos.x >= size.x
+                || rel_pos.y < 0
+                || rel_pos.y >= size.y
+                || rel_pos.z < 0
+                || rel_pos.z >= size.z
+            {
+                return None;
+            }
+            let mut be = mtk_save::decode_block_entity_nbt(nbt, i32::MAX)?;
+            let idx = (rel_pos.y as usize * size.z as usize + rel_pos.z as usize) * size.x as usize
+                + rel_pos.x as usize;
+            if let Some(&raw_id) = raw_states.get(idx) {
+                if let Some(state_str) = state_to_name.get(raw_id as usize) {
+                    be.normalize_for_block_state(state_str);
+                }
+            }
+            Some((*rel_pos, be.to_visual_json()))
         })
         .collect();
     let entity_refs: HashMap<IVec3, &str> = decoded_block_entities

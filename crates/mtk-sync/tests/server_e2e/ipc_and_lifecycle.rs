@@ -313,3 +313,128 @@ fn test_decoupled_ws_lifecycle_preserves_ipc_client() {
     ipc_client.stop();
     server.stop();
 }
+
+#[test]
+fn test_corrupt_baseline_stops_after_retry_cap_without_ack_resync_storm() {
+    use mtk_sync::{encode_packet, Packet};
+
+    let config = ServerConfig {
+        bind_address: Some("127.0.0.1:0".to_string()),
+        enable_ipc: false,
+        ipc_name: None,
+        instance_info: None,
+        auth_token: None,
+        allow_loopback_without_token: true,
+        require_token_on_ipc: false,
+        server_uuid: [92u8; 16],
+        max_connections: 2,
+        handshake_timeout: Duration::from_millis(2000),
+        ping_interval: Duration::from_millis(1000),
+    };
+
+    let server = LiveSyncServer::start(config).expect("WS server must start");
+    let addr = server.local_addr().expect("ws addr");
+    let url = format!("ws://{addr}");
+
+    let mut session = LiveSyncSession::new(None, None, None);
+    session.start(&url, false, 1).expect("client start");
+
+    let mut client_id_opt = None;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        for ev in server.poll_events() {
+            if let ServerEvent::BaselineRequested { client_id, .. } = ev {
+                client_id_opt = Some(client_id);
+            }
+        }
+        if client_id_opt.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let client_id = client_id_opt.expect("BaselineRequested");
+
+    let send_bad_baseline = |seq: u64| {
+        let snap_uuid = [seq as u8; 16];
+        let begin = Packet::BaselineBegin {
+            epoch: 1,
+            snapshot_uuid: snap_uuid,
+            snapshot_seq: seq,
+            min_pos: IVec3::ZERO,
+            size: IVec3::new(1, 1, 1),
+            state_hash: 0xDEAD_BEEF_CAFE_BABE,
+            palette_revision: 1,
+            total_chunks: 1,
+            total_encoded_bytes: 1,
+            total_decoded_bytes: 1,
+            compression_mode: 0,
+            palette_bits_per_block: 8,
+            biome_bits_per_quart: 0,
+            dimension: "minecraft:overworld".to_string(),
+            block_palette: vec!["minecraft:air".to_string(), "minecraft:stone".to_string()],
+            biome_palette: vec!["minecraft:plains".to_string()],
+        };
+        let chunk = Packet::BaselineChunk {
+            epoch: 1,
+            snapshot_uuid: snap_uuid,
+            chunk_index: 0,
+            total_chunks: 1,
+            first_voxel_index: 0,
+            voxel_count: 1,
+            payload_len: 1,
+            decoded_target_bytes: 1,
+            chunk_xxhash64: mtk_sync::compute_bytes_xxh64(&[1], 0),
+            payload: vec![1],
+        };
+        let end = Packet::BaselineEnd {
+            epoch: 1,
+            snapshot_uuid: snap_uuid,
+            snapshot_seq: seq,
+            total_chunks_sent: 1,
+            final_state_hash: 0xDEAD_BEEF_CAFE_BABE,
+            status: 0,
+        };
+        for pkt in [begin, chunk, end] {
+            server
+                .send_packet_bytes(client_id, encode_packet(&pkt).unwrap())
+                .unwrap();
+        }
+    };
+
+    // Deliver 3 bad baselines spaced past the 900ms resync rate-limiter; only the first 2
+    // may emit ClientResync, and the 3rd must stop at the validation_failures >= 3 cap
+    // without BaselineAck triggering a 3rd resync.
+    let mut resync_count = 0usize;
+    let mut saw_cap_error = false;
+    for seq in 1..=3u64 {
+        send_bad_baseline(seq);
+        let wait_until = Instant::now() + Duration::from_millis(950);
+        while Instant::now() < wait_until {
+            for ev in server.poll_events() {
+                if matches!(ev, ServerEvent::ClientResync { .. }) {
+                    resync_count += 1;
+                }
+            }
+            for ev in session.poll_events() {
+                if let SyncEvent::Error(msg) = ev {
+                    if msg.contains("Baseline validation failed") {
+                        saw_cap_error = true;
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    assert!(
+        saw_cap_error,
+        "Client must surface validation failure cap error"
+    );
+    assert_eq!(
+        resync_count, 2,
+        "Server must only see 2 ResyncRequest retries (not duplicate/infinite BaselineAck resyncs)"
+    );
+
+    session.stop();
+    server.stop();
+}

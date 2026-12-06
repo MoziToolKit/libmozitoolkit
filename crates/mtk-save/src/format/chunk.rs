@@ -455,32 +455,8 @@ impl ChunkParser {
 
                         if let Some(sec) = sections.iter_mut().find(|s| s.coord.y == sec_y) {
                             let mut entity_data = entity_data;
-                            if let mtk_model::BlockEntityData::Skull {
-                                ref mut kind,
-                                ref profile,
-                                ..
-                            } = entity_data
-                            {
-                                if profile.is_none() {
-                                    let state_str = sec.get_local_state(local_x, local_y, local_z);
-                                    if let Some(resolved_kind) =
-                                        mtk_model::skull::SkullKind::from_block_name(state_str)
-                                    {
-                                        *kind = resolved_kind;
-                                    }
-                                }
-                            } else if let mtk_model::BlockEntityData::Banner {
-                                ref mut base_color,
-                                ..
-                            } = entity_data
-                            {
-                                let state_str = sec.get_local_state(local_x, local_y, local_z);
-                                if let Some(resolved_color) =
-                                    mtk_model::banner::extract_banner_color_from_state(state_str)
-                                {
-                                    *base_color = resolved_color.to_string();
-                                }
-                            }
+                            let state_str = sec.get_local_state(local_x, local_y, local_z);
+                            entity_data.normalize_for_block_state(state_str);
                             sec.block_entities.insert(local_idx, entity_data);
                         }
                     }

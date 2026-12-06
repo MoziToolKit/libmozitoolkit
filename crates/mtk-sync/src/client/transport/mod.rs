@@ -18,7 +18,7 @@ use crossbeam_channel::{Receiver, Sender};
 use tungstenite::protocol::Message;
 use url::Url;
 
-use crate::protocol::decode_packet;
+use crate::protocol::{decode_packet, encode_packet, Packet};
 use crate::transport_ipc::{
     connect_ipc_stream, resolve_ipc_name_from_url, write_ipc_frame_cancellable, IpcFrameReader,
     IpcReadError,
@@ -198,6 +198,20 @@ impl SyncClient {
                             Ok(Message::Binary(bin)) => {
                                 let bytes = bin.len();
                                 match decode_packet(&bin) {
+                                    Ok(Packet::Ping { timestamp }) => {
+                                        if let Ok(pong_bytes) =
+                                            encode_packet(&Packet::Pong { timestamp })
+                                        {
+                                            if let Err(e) =
+                                                socket.send(Message::Binary(pong_bytes.into()))
+                                            {
+                                                let _ = msg_sender.send(ClientMessage::Status(
+                                                    format!("Pong send error: {}", e),
+                                                ));
+                                                break;
+                                            }
+                                        }
+                                    }
                                     Ok(packet) => {
                                         let _ = msg_sender
                                             .send(ClientMessage::PacketReceived { packet, bytes });
@@ -364,6 +378,23 @@ impl SyncClient {
                                     did_work = true;
                                     let bytes = bin.len();
                                     match decode_packet(&bin) {
+                                        Ok(Packet::Ping { timestamp }) => {
+                                            if let Ok(pong_bytes) =
+                                                encode_packet(&Packet::Pong { timestamp })
+                                            {
+                                                if let Err(e) = write_ipc_frame_cancellable(
+                                                    &stream,
+                                                    &pong_bytes,
+                                                    Some(&running),
+                                                ) {
+                                                    let _ = msg_sender.send(ClientMessage::Status(
+                                                        format!("IPC pong send error: {}", e),
+                                                    ));
+                                                    connection_lost = true;
+                                                    break;
+                                                }
+                                            }
+                                        }
                                         Ok(packet) => {
                                             let _ =
                                                 msg_sender.send(ClientMessage::PacketReceived {

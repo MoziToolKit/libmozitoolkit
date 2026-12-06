@@ -254,6 +254,26 @@ impl BlockEntityData {
         }
     }
 
+    /// Normalizes block-state-derived properties (Banner `base_color` and Skull `kind`)
+    /// from the host block's canonical blockstate string.
+    pub fn normalize_for_block_state(&mut self, state_str: &str) {
+        match self {
+            Self::Banner { base_color, .. } => {
+                if let Some(resolved_color) = banner::extract_banner_color_from_state(state_str) {
+                    *base_color = resolved_color.to_string();
+                }
+            }
+            Self::Skull { kind, profile, .. } => {
+                if profile.is_none() {
+                    if let Some(resolved_kind) = SkullKind::from_block_name(state_str) {
+                        *kind = resolved_kind;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Serializes to a clean, canonical Visual NBT JSON string suitable for point clouds,
     /// `.mtkscene` files, and persistent state storage.
     pub fn to_visual_json(&self) -> String {
@@ -393,5 +413,22 @@ mod tests {
         let parsed =
             BlockEntityData::from_visual_json(&json).expect("Must parse transformed_blocks");
         assert_eq!(be, parsed);
+    }
+
+    #[test]
+    fn test_normalize_for_block_state_banner_and_skull() {
+        let mut banner = BlockEntityData::new_banner("white", Vec::<(&str, &str)>::new());
+        banner.normalize_for_block_state("minecraft:light_blue_wall_banner[facing=south]");
+        assert_eq!(
+            banner,
+            BlockEntityData::new_banner("light_blue", Vec::<(&str, &str)>::new())
+        );
+
+        let mut skull = BlockEntityData::new_skull(SkullKind::Skeleton, Some(4), None);
+        skull.normalize_for_block_state("minecraft:creeper_wall_head[facing=north]");
+        assert_eq!(
+            skull,
+            BlockEntityData::new_skull(SkullKind::Creeper, Some(4), None)
+        );
     }
 }

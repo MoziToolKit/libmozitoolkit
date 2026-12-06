@@ -124,7 +124,11 @@ impl BaselineAssembler {
             }
             storage.finalize_biome_metadata();
         } else if bp_len > 1 && !raw_quart_biome_indices.is_empty() {
-            for (q_idx, &b_idx_raw) in raw_quart_biome_indices.iter().enumerate() {
+            for (q_idx, &b_idx_raw) in raw_quart_biome_indices
+                .iter()
+                .take(quart_grid.total_quarts)
+                .enumerate()
+            {
                 let b_idx = b_idx_raw as usize;
                 if b_idx >= bp_len {
                     continue;

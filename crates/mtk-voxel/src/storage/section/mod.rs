@@ -187,24 +187,15 @@ impl SectionStorage {
     }
 
     /// Sets or removes a block entity at a local voxel index (0..4095).
-    /// Automatically normalizes properties (e.g. banner base color from blockstate) if needed.
+    /// Automatically normalizes blockstate-derived properties (banner color, skull kind) if needed.
     #[inline]
     pub fn set_block_entity(&mut self, local_idx: u16, data: Option<mtk_model::BlockEntityData>) {
         if let Some(mut d) = data {
-            if let mtk_model::BlockEntityData::Banner {
-                ref mut base_color, ..
-            } = d
-            {
-                let lx = ((local_idx >> 8) & 15) as usize;
-                let ly = ((local_idx >> 4) & 15) as usize;
-                let lz = (local_idx & 15) as usize;
-                let state_str = self.get_local_state(lx, ly, lz);
-                if let Some(resolved_color) =
-                    mtk_model::banner::extract_banner_color_from_state(state_str)
-                {
-                    *base_color = resolved_color.to_string();
-                }
-            }
+            let lx = ((local_idx >> 8) & 15) as usize;
+            let ly = ((local_idx >> 4) & 15) as usize;
+            let lz = (local_idx & 15) as usize;
+            let state_str = self.get_local_state(lx, ly, lz);
+            d.normalize_for_block_state(state_str);
             self.block_entities.insert(local_idx, d);
         } else {
             self.block_entities.remove(&local_idx);

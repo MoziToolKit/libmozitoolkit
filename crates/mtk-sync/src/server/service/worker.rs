@@ -10,7 +10,7 @@ use tungstenite::protocol::WebSocketConfig;
 use tungstenite::WebSocket;
 
 use crate::protocol::{
-    decode_packet, encode_packet, BaselineAckResult, ErrorCode, Packet, ResyncReason, SyncDecision,
+    decode_packet, encode_packet, BaselineAckResult, ErrorCode, Packet, SyncDecision,
 };
 use crate::server::decision::decide_handshake;
 use crate::transport_ipc::{
@@ -340,8 +340,12 @@ fn run_client_worker(
     while inner.is_transport_running(is_ipc) {
         let mut did_work = false;
 
-        // A. Drain outbound messages to client
-        while let Ok(cmd) = cmd_rx.try_recv() {
+        // A. Drain outbound messages to client (bounded per iteration so large baseline
+        // bursts never starve incoming Ping/Pong/Resync frames or heartbeats).
+        for _ in 0..16 {
+            let Ok(cmd) = cmd_rx.try_recv() else {
+                break;
+            };
             did_work = true;
             match cmd {
                 ServerCommand::SendPacket(bytes) => {
@@ -396,10 +400,12 @@ fn run_client_worker(
                             Packet::Pong { .. } => {}
                             Packet::BaselineAck { result_code, .. } => {
                                 if result_code != BaselineAckResult::SuccessCommitted {
-                                    let _ = inner.event_tx.send(ServerEvent::ClientResync {
-                                        client_id,
-                                        reason: ResyncReason::StateHashMismatch,
-                                    });
+                                    // Do not emit ClientResync here: the client sends explicit
+                                    // ResyncRequest frames within its retry budget, and stops
+                                    // sending them once validation_failures reaches the cap.
+                                    let _ = inner.event_tx.send(ServerEvent::Warning(format!(
+                                        "Client {client_id} reported baseline validation failure ({result_code:?})"
+                                    )));
                                 }
                             }
                             Packet::ResyncRequest { reason, .. } => {

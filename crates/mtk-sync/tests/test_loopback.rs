@@ -316,3 +316,109 @@ fn test_loopback_delta_batch_encode_and_decode() {
         panic!("Decoded packet must be DeltaOp");
     }
 }
+
+fn minimal_block_entity_nbt(id: &str) -> Vec<u8> {
+    let mut nbt = vec![0x0A, 0x00, 0x00]; // TAG_Compound ""
+    nbt.push(0x08); // TAG_String
+    nbt.extend_from_slice(&2u16.to_be_bytes());
+    nbt.extend_from_slice(b"id");
+    nbt.extend_from_slice(&(id.len() as u16).to_be_bytes());
+    nbt.extend_from_slice(id.as_bytes());
+    nbt.push(0x00); // TAG_End
+    nbt
+}
+
+#[test]
+fn test_raw_baseline_colored_banner_and_skull_state_hash_alignment() {
+    let min_pos = IVec3::new(10, 64, -20);
+    let size = IVec3::new(4, 2, 4);
+    let total = (size.x * size.y * size.z) as usize;
+    let dimension = "minecraft:overworld";
+
+    let state_to_name = vec![
+        "minecraft:air".to_string(),
+        "minecraft:light_blue_wall_banner[facing=south]".to_string(),
+        "minecraft:creeper_wall_head[facing=north]".to_string(),
+    ];
+    let mut raw_states = vec![0u32; total];
+    // rel_pos (1, 0, 2) -> idx = (0 * 4 + 2) * 4 + 1 = 9
+    raw_states[9] = 1;
+    // rel_pos (2, 1, 1) -> idx = (1 * 4 + 1) * 4 + 2 = 22
+    raw_states[22] = 2;
+
+    let raw_biomes = vec![0u32; 4];
+    let biome_to_name = vec!["minecraft:plains".to_string()];
+
+    let block_entities = vec![
+        (
+            IVec3::new(1, 0, 2),
+            minimal_block_entity_nbt("minecraft:banner"),
+        ),
+        (
+            IVec3::new(2, 1, 1),
+            minimal_block_entity_nbt("minecraft:skull"),
+        ),
+    ];
+
+    let config = BaselineEncoderConfig {
+        max_chunk_size: 4096,
+        compression_mode: 1,
+        compression_level: 3,
+        epoch: 1,
+        snapshot_uuid: [0x55; 16],
+        snapshot_seq: 1,
+        palette_revision: 1,
+    };
+
+    let stream = encode_baseline_from_raw(
+        min_pos,
+        size,
+        dimension,
+        &raw_states,
+        &state_to_name,
+        &raw_biomes,
+        &biome_to_name,
+        &block_entities,
+        &[],
+        &config,
+    )
+    .expect("encode_baseline_from_raw must succeed");
+
+    let mut asm: Option<BaselineAssembler> = None;
+    let mut end_pkt: Option<Packet> = None;
+    for pkt in &stream.packets {
+        let decoded = decode_packet(&encode_packet(pkt).unwrap()).unwrap();
+        match decoded {
+            Packet::BaselineBegin { .. } => asm = Some(BaselineAssembler::new(&decoded).unwrap()),
+            Packet::BaselineChunk { .. } => asm.as_mut().unwrap().process_chunk(&decoded).unwrap(),
+            Packet::BaselineBlockEntities { entities, .. } => {
+                for (rel_pos, nbt_bytes) in entities {
+                    if let Some(be) = mtk_save::decode_block_entity_nbt(&nbt_bytes, i32::MAX) {
+                        asm.as_mut().unwrap().block_entities.insert(rel_pos, be);
+                    }
+                }
+            }
+            Packet::BaselineEnd { .. } => end_pkt = Some(decoded),
+            _ => {}
+        }
+    }
+
+    let reconstructed = asm
+        .unwrap()
+        .finalize(&end_pkt.unwrap())
+        .expect("Banner/Skull baseline validation must match canonical state_hash");
+    assert_eq!(
+        reconstructed
+            .get_block_entity(11, 64, -18)
+            .expect("Banner must be stored")
+            .to_visual_json(),
+        r#"{"id":"minecraft:banner","base_color":"light_blue"}"#
+    );
+    assert_eq!(
+        reconstructed
+            .get_block_entity(12, 65, -19)
+            .expect("Skull must be stored")
+            .to_visual_json(),
+        r#"{"id":"minecraft:skull","kind":"creeper"}"#
+    );
+}
