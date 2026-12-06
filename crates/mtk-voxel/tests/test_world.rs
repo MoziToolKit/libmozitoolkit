@@ -1,4 +1,5 @@
-use mtk_voxel::{MesherConfig, VoxelWorld, WeldMode};
+use mtk_voxel::{MesherConfig, VoxelWorld};
+use mtk_voxel_storage::WeldMode;
 
 #[test]
 fn test_voxel_world_lifecycle_and_used_chunks() {

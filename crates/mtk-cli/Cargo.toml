@@ -14,10 +14,12 @@ mtk-cull = { workspace = true }
 mtk-model = { workspace = true }
 mtk-block-entity-textures = { workspace = true }
 mtk-resource = { workspace = true }
+mtk-ctm = { workspace = true }
 mtk-texture = { workspace = true }
 mtk-material = { workspace = true }
 mtk-package = { workspace = true }
 mtk-save = { workspace = true }
+mtk-voxel-storage = { workspace = true }
 mtk-voxel = { workspace = true }
 clap = { workspace = true }
 glam = { workspace = true }

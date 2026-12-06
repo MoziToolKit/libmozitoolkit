@@ -95,6 +95,17 @@ impl ResourceFilterSection {
     pub fn is_active(&self) -> bool {
         !self.block.is_empty()
     }
+
+    /// True when `asset_path` (e.g. `"assets/minecraft/textures/block/stone.png"`) is hidden by this filter.
+    pub fn is_filtered_asset_path(&self, asset_path: &str) -> bool {
+        let Some(rest) = asset_path.strip_prefix("assets/") else {
+            return false;
+        };
+        let Some((namespace, path)) = rest.split_once('/') else {
+            return false;
+        };
+        self.is_filtered(&ResourceLocation::new(namespace, path))
+    }
 }
 
 #[cfg(test)]

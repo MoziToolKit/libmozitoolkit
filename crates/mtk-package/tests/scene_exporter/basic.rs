@@ -4,7 +4,7 @@ use mtk_model::BakedModelDatabase;
 use mtk_resource::ResourceLocation;
 use mtk_texture::RgbaBuffer;
 use mtk_texture::{AtlasAddressMap, AtlasChunkMeta, AtlasSpriteLocation};
-use mtk_voxel::SparseVoxelPayload;
+use mtk_voxel_storage::SparseVoxelPayload;
 
 use super::create_sample_cube;
 use mtk_package::{export_scene_package, CtmMode, SceneExportRequest, SceneExporterConfig};

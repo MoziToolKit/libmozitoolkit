@@ -17,7 +17,7 @@ use crate::error::PackageError;
 use mtk_material::{BiomeResolver, VanillaColormaps};
 use mtk_model::BakedModelDatabase;
 use mtk_texture::RgbaBuffer;
-use mtk_voxel::SparseVoxelPayload;
+use mtk_voxel_storage::SparseVoxelPayload;
 
 pub mod manifest;
 pub mod source;
@@ -202,7 +202,7 @@ impl<'a> PackageContents<'a> {
     }
 
     /// Parsed CTM rule set, when present.
-    pub fn ctm_rules(&self) -> Result<Option<Vec<mtk_resource::CtmRule>>, PackageError> {
+    pub fn ctm_rules(&self) -> Result<Option<Vec<mtk_ctm::CtmRule>>, PackageError> {
         let Some(json) = self.ctm_rules_json()? else {
             return Ok(None);
         };
@@ -210,12 +210,12 @@ impl<'a> PackageContents<'a> {
     }
 
     /// Indexed CTM solver built from the rule set, when present.
-    pub fn ctm_solver(&self) -> Result<Option<mtk_resource::CtmSolver>, PackageError> {
+    pub fn ctm_solver(&self) -> Result<Option<mtk_ctm::CtmSolver>, PackageError> {
         let Some(json) = self.ctm_rules_json()? else {
             return Ok(None);
         };
         Ok(Some(
-            mtk_resource::CtmSolver::from_json(&json).map_err(PackageError::Json)?,
+            mtk_ctm::CtmSolver::from_json(&json).map_err(PackageError::Json)?,
         ))
     }
 

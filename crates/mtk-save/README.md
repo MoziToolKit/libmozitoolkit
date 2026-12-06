@@ -35,7 +35,7 @@
 - **Anvil `.mca` 零开销寻址**：直接解析 4096 字节 Location Table 与时间戳表，按 4KiB 扇区直接定位目标 Chunk，仅解压所需区块的压缩数据流（GZip / Zlib / Uncompressed / LZ4，以及 `0x80` 外部 `.mcc` 超大区块）。
 - **全 Anvil 跨版本 Chunk Section 解包与升级**：同时支持 1.18+ 顶层 `sections` (`block_states`/`biomes`/`block_entities`)、1.13–1.17.1 `Level.Sections` (`Palette`/`BlockStates`/`TileEntities`/`Biomes`，含 1.16+ 对齐与 1.13–1.15 跨 64-bit long 紧密打包) 以及 1.2–1.12.2 扁平化前 `Blocks`/`Data`/`Add`  nibble 流（基于冻结的原版 `BlockStateData` 查找表、`ChunkPalettedStorageFix` 邻接与 TileEntity 状态修正、倒序旗帜染料色值与 `ByteArray(256)` 生物群系），按 `DataVersion` 统一升级为现代规范方块与生物群系 ID（注：1.12.2 及以前仅维护原版方块映射，1.13+ 天然兼容模组）。
 - **按需 3D 空间切片 (On-Demand Spatial Slicing)**：依据用户指定的 3D 轴对齐包围盒 $[P_{\min}, P_{\max}]$，精确推算相交的 Region / Chunk / Section 坐标范围，仅加载落入选区内的区块，杜绝数十 GB 全图扫描导致的内存崩溃。
-- **统一体素源 (`VoxelSource`) 桥接**：实现 `mtk_voxel::source::VoxelSource`，使外部 Anvil 存档能够直接作为数据源流式驱动 `SectionMesher` 与 `VoxelWorld`。
+- **统一体素源 (`VoxelSource`) 桥接**：实现 `mtk_voxel_storage::VoxelSource`，使外部 Anvil 存档能够直接作为数据源驱动 `VoxelStorage`、`SectionMesher` 与 `VoxelWorld`。
 
 ---
 
@@ -156,7 +156,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 use std::path::Path;
 use glam::IVec3;
 use mtk_save::SaveLoader;
-use mtk_voxel::storage::VoxelStorage;
+use mtk_voxel_storage::VoxelStorage;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let save_dir = Path::new("/path/to/saves/MyWorld");

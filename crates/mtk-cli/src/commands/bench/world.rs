@@ -3,7 +3,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use glam::IVec3;
-use mtk_voxel::{MesherConfig, VoxelStorage, VoxelWorld};
+use mtk_voxel::{MesherConfig, VoxelWorld};
+use mtk_voxel_storage::VoxelStorage;
 
 use super::BenchWorldArgs;
 
@@ -90,9 +91,9 @@ pub(super) fn run_bench_world(args: BenchWorldArgs) -> Result<(), Box<dyn std::e
         enable_ao: true,
         mesh_fluids: true,
         weld_mode: if args.no_weld {
-            mtk_voxel::WeldMode::None
+            mtk_voxel_storage::WeldMode::None
         } else {
-            mtk_voxel::WeldMode::Manifold
+            mtk_voxel_storage::WeldMode::Manifold
         },
         origin_centered: true,
         ctm_solver: ctm_solver.map(Arc::new),

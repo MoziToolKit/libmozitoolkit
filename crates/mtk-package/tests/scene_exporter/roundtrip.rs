@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use mtk_model::BakedModelDatabase;
 use mtk_resource::ResourceLocation;
 use mtk_texture::{AtlasAddressMap, AtlasChunkMeta, AtlasSpriteLocation, RgbaBuffer};
-use mtk_voxel::SparseVoxelPayload;
+use mtk_voxel_storage::SparseVoxelPayload;
 
 use super::create_sample_cube;
 use super::mock_source::MockAtlasSource;
@@ -166,7 +166,7 @@ fn test_scene_export_pbr_channels_and_colormaps_roundtrip() {
 
 #[test]
 fn test_scene_export_ctm_rules_and_subtiles_roundtrip() {
-    use mtk_resource::CtmRule;
+    use mtk_ctm::CtmRule;
 
     let mut textures = HashMap::new();
     // 1. Base texture for glass

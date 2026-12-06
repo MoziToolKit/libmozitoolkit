@@ -6,7 +6,7 @@ use mtk_texture::{
     AtlasAddressMap, AtlasChunkMeta, AtlasSpriteLocation, RgbaBuffer, DYNAMIC_ATLAS_HEIGHT,
     DYNAMIC_ATLAS_WIDTH, DYNAMIC_CHUNK_START,
 };
-use mtk_voxel::SparseVoxelPayload;
+use mtk_voxel_storage::SparseVoxelPayload;
 
 use super::create_sample_cube;
 use mtk_package::{

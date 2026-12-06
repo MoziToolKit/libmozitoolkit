@@ -81,8 +81,7 @@ impl PyResourcePackStack {
     pub fn build_ctm_solver(&self) -> PyResult<crate::ctm::PyCtmSolver> {
         Ok(crate::ctm::PyCtmSolver {
             inner: std::sync::Arc::new(
-                self.inner
-                    .build_ctm_solver()
+                mtk_ctm::build_ctm_solver(&self.inner)
                     .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?,
             ),
         })
@@ -90,8 +89,7 @@ impl PyResourcePackStack {
 
     /// Returns the number of CTM rules discovered across all active packs in the stack.
     pub fn get_ctm_rule_count(&self) -> PyResult<usize> {
-        self.inner
-            .load_ctm_rules()
+        mtk_ctm::load_ctm_rules(&self.inner)
             .map(|rules| rules.len())
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))
     }

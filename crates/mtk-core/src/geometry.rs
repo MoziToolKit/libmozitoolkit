@@ -447,7 +447,3 @@ pub fn derive_quad_face_tangents(
 
     (up_dir, left_dir)
 }
-
-#[cfg(test)]
-#[path = "geometry_tests.rs"]
-mod tests;

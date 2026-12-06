@@ -418,6 +418,3 @@ impl MeshData {
         original_ids
     }
 }
-
-#[cfg(test)]
-mod tests;

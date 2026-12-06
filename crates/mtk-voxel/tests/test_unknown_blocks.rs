@@ -3,9 +3,8 @@ use mtk_cull::FaceCuller;
 use mtk_model::{BakedModel, BakedModelDatabase};
 use mtk_resource::ResourceLocation;
 use mtk_texture::{AtlasAddressMap, AtlasSpriteLocation};
-use mtk_voxel::{
-    MesherConfig, ModelSource, SectionMesher, UnknownBlockStrategy, VoxelPointCloud, VoxelStorage,
-};
+use mtk_voxel::{MesherConfig, ModelSource, SectionMesher, UnknownBlockStrategy};
+use mtk_voxel_storage::{VoxelPointCloud, VoxelStorage};
 use std::sync::Arc;
 
 #[test]
@@ -43,7 +42,12 @@ fn test_scan_unknown_blocks_filters_placeholders_and_detects_unknowns() {
         fallback_loc,
     );
 
-    let unknowns = storage.scan_unknown_blocks(Some(&model_db), Some(&address_map), None);
+    let unknowns = mtk_voxel::scan_unknown_blocks_in_storage(
+        &storage,
+        Some(&model_db),
+        Some(&address_map),
+        None,
+    );
 
     assert_eq!(
         unknowns,
@@ -55,8 +59,16 @@ fn test_scan_unknown_blocks_filters_placeholders_and_detects_unknowns() {
     );
 
     // Also test VoxelPointCloud scanning
-    let cloud = VoxelPointCloud::extract_from_storage(&storage, &MesherConfig::default());
-    let cloud_unknowns = cloud.scan_unknown_blocks(Some(&model_db), Some(&address_map), None);
+    let cloud = VoxelPointCloud::extract_from_storage(
+        &storage,
+        &mtk_voxel_storage::VoxelTransform::default(),
+    );
+    let cloud_unknowns = mtk_voxel::scan_unknown_blocks_in_point_cloud(
+        &cloud,
+        Some(&model_db),
+        Some(&address_map),
+        None,
+    );
     assert_eq!(cloud_unknowns, unknowns);
 }
 
@@ -82,7 +94,7 @@ fn test_unknown_block_strategy_fallback_cube_vs_ignore_air() {
     world_fallback.set_bounds(0, 0, 0, 16, 16, 16);
     world_fallback.set_block(5, 5, 5, "unknown_mod:alien_block", None);
 
-    let padded_fb = world_fallback.get_section_padded_array(IVec3::new(0, 0, 0));
+    let padded_fb = mtk_voxel::get_section_padded_array(&world_fallback, IVec3::new(0, 0, 0));
     let cfg_fb = MesherConfig {
         atlas_address_map: Some(atlas_arc.clone()),
         unknown_block_strategy: UnknownBlockStrategy::FallbackCube,
@@ -132,7 +144,7 @@ fn test_placeholder_with_custom_model_is_meshed_when_provided() {
     world.set_bounds(0, 0, 0, 16, 16, 16);
     world.set_block(5, 5, 5, "minecraft:barrier", None);
 
-    let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::new(0, 0, 0));
     let cfg = MesherConfig {
         atlas_address_map: Some(atlas_arc.clone()),
         ..Default::default()
@@ -251,17 +263,23 @@ fn test_scan_unknown_blocks_skips_transformed_host_and_static_entities_and_check
     });
 
     assert!(
-        storage
-            .scan_unknown_blocks(Some(&model_db), Some(&address_map), None)
+        mtk_voxel::scan_unknown_blocks_in_storage(&storage, Some(&model_db), Some(&address_map), None)
             .is_empty(),
         "TransformedBlocks host block must not be flagged as unknown when its child layers are known"
     );
 
-    let cloud = VoxelPointCloud::extract_from_storage(&storage, &MesherConfig::default());
+    let cloud = VoxelPointCloud::extract_from_storage(
+        &storage,
+        &mtk_voxel_storage::VoxelTransform::default(),
+    );
     assert!(
-        cloud
-            .scan_unknown_blocks(Some(&model_db), Some(&address_map), None)
-            .is_empty(),
+        mtk_voxel::scan_unknown_blocks_in_point_cloud(
+            &cloud,
+            Some(&model_db),
+            Some(&address_map),
+            None
+        )
+        .is_empty(),
         "PointCloud scan must skip TransformedBlocks host and StaticEntity placeholder states"
     );
 
@@ -290,12 +308,25 @@ fn test_scan_unknown_blocks_skips_transformed_host_and_static_entities_and_check
 
     let expected = vec!["missing_mod:mystery_plank".to_string()];
     assert_eq!(
-        storage.scan_unknown_blocks(Some(&model_db), Some(&address_map), None),
+        mtk_voxel::scan_unknown_blocks_in_storage(
+            &storage,
+            Some(&model_db),
+            Some(&address_map),
+            None
+        ),
         expected
     );
-    let cloud2 = VoxelPointCloud::extract_from_storage(&storage, &MesherConfig::default());
+    let cloud2 = VoxelPointCloud::extract_from_storage(
+        &storage,
+        &mtk_voxel_storage::VoxelTransform::default(),
+    );
     assert_eq!(
-        cloud2.scan_unknown_blocks(Some(&model_db), Some(&address_map), None),
+        mtk_voxel::scan_unknown_blocks_in_point_cloud(
+            &cloud2,
+            Some(&model_db),
+            Some(&address_map),
+            None
+        ),
         expected
     );
 }

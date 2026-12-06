@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crate::container::{MtkPackageReader, PackageProfile};
 use mtk_model::BakedModelDatabase;
 use mtk_texture::AtlasAddressMap;
-use mtk_voxel::SparseVoxelPayload;
+use mtk_voxel_storage::SparseVoxelPayload;
 
 use super::validator::{validate_scene_package, ValidationReport};
 use crate::error::PackageError;
@@ -25,7 +25,7 @@ pub struct SceneBundle {
     pub biome_resolver: Option<mtk_material::BiomeResolver>,
     pub colormaps: Option<Arc<mtk_material::VanillaColormaps>>,
     pub dynamic_entity_slots: Option<HashMap<String, (u16, u16)>>,
-    pub ctm_solver: Option<mtk_resource::CtmSolver>,
+    pub ctm_solver: Option<mtk_ctm::CtmSolver>,
     pub painting_variants: Option<HashMap<String, (u8, u8, String)>>,
 }
 
@@ -228,9 +228,9 @@ impl ScenePackageReader {
     }
 
     /// Reads and constructs an indexed CtmSolver from the packaged rules if present.
-    pub fn read_ctm_solver(&self) -> Result<Option<mtk_resource::CtmSolver>, PackageError> {
+    pub fn read_ctm_solver(&self) -> Result<Option<mtk_ctm::CtmSolver>, PackageError> {
         if let Some(json) = self.read_ctm_rules_json()? {
-            let solver = mtk_resource::CtmSolver::from_json(&json).map_err(PackageError::Json)?;
+            let solver = mtk_ctm::CtmSolver::from_json(&json).map_err(PackageError::Json)?;
             Ok(Some(solver))
         } else {
             Ok(None)

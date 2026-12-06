@@ -12,6 +12,7 @@ mtk-core = { workspace = true }
 mtk-model = { workspace = true }
 mtk-resource = { workspace = true, features = ["net"] }
 mtk-texture = { workspace = true }
+mtk-voxel-storage = { workspace = true }
 mtk-voxel = { workspace = true }
 glam = { workspace = true }
 xxhash-rust = { workspace = true, features = ["xxh64"] }

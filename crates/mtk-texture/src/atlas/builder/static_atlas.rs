@@ -241,7 +241,8 @@ pub(crate) fn build_static_atlas_chunks(
 mod tests {
     use super::super::{collect_ctm_spritesheet_active_rects, sprite_is_opaque};
     use crate::RgbaBuffer;
-    use mtk_resource::{ConnectLogic, CtmMethod, CtmRule, ResourceLocation};
+    use mtk_ctm::{ConnectLogic, CtmMethod, CtmRule};
+    use mtk_resource::ResourceLocation;
 
     fn make_8x8_fusion_rule(sheet_id: &ResourceLocation) -> CtmRule {
         // 47 active tiles in the top 6 rows of an 8x8 sheet (leaving row 5 col 7 and rows 6..8 empty).

@@ -144,27 +144,3 @@ impl FlatPolygonMesh {
         })
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_from_face_offsets() {
-        let positions = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0];
-        let loop_verts = vec![0, 1, 2, 3];
-        let loop_uvs = [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0];
-        let face_offsets = [0, 4];
-        let mesh = FlatPolygonMesh::from_face_offsets(
-            &positions,
-            loop_verts,
-            &loop_uvs,
-            &face_offsets,
-            vec![0],
-        )
-        .unwrap();
-        assert_eq!(mesh.face_count(), 1);
-        assert_eq!(mesh.face_loop_starts, vec![0]);
-        assert_eq!(mesh.face_loop_totals, vec![4]);
-    }
-}

@@ -11,7 +11,7 @@ use mtk_package::{
 };
 use mtk_resource::ResourceLocation;
 use mtk_texture::{AtlasAddressMap, AtlasChunkMeta, AtlasSpriteLocation, AtlasTextureSlot};
-use mtk_voxel::SparseVoxelPayload;
+use mtk_voxel_storage::SparseVoxelPayload;
 
 use super::*;
 
@@ -841,7 +841,7 @@ fn test_save_and_cache_parity_with_testkit() {
         assert!(save_world.register_skin_png_internal(&req.key, &offline_skin_png));
     }
 
-    let mut storage = mtk_voxel::VoxelStorage::new();
+    let mut storage = mtk_voxel_storage::VoxelStorage::new();
     mtk_save::SaveLoader::load_box_from_regions_into_storage(
         &region_refs,
         &ext_map,
@@ -857,10 +857,10 @@ fn test_save_and_cache_parity_with_testkit() {
     let atlas_map = cache_reader.load_atlas_mapping().unwrap();
     let sparse = SparseVoxelPayload::from_storage(
         &storage,
-        &mtk_voxel::MesherConfig {
-            coordinate_system: mtk_voxel::CoordinateSystem::Minecraft,
+        &mtk_voxel_storage::VoxelTransform {
+            coordinate_system: mtk_voxel_storage::CoordinateSystem::Minecraft,
             origin_centered: false,
-            ..Default::default()
+            selection_bounds: None,
         },
     )
     .expect("sparse payload");

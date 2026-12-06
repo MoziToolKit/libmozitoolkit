@@ -4,8 +4,9 @@ use mtk_cull::FaceCuller;
 
 use crate::mesher::shading::ModelSource;
 use crate::mesher::SectionMesher;
-use crate::storage::{PaddedVoxelArray, VoxelStorage};
+use crate::padded::PaddedVoxelArray;
 use crate::types::MesherConfig;
+use mtk_voxel_storage::VoxelStorage;
 
 /// Incrementally rebuilds meshes only for dirty sections in a `VoxelStorage`.
 pub struct DeltaMesher;
@@ -30,7 +31,7 @@ impl DeltaMesher {
         // palette once for the whole dirty set instead of once per section.
         let padded_sections: Vec<PaddedVoxelArray> = dirty_coords
             .iter()
-            .map(|&coord| world.get_section_padded_array(coord))
+            .map(|&coord| crate::padded::get_section_padded_array(world, coord))
             .collect();
         let palette_cache = super::batch::build_palette_cache_sequential(
             &padded_sections,

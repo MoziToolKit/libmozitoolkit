@@ -11,8 +11,9 @@ use mtk_model::BakedModelDatabase;
 use mtk_save::{LevelData, SaveBoxStreamLoader, SaveLoader};
 use mtk_voxel::{
     BlockEntityTextureProvider, MesherConfig, RegionChunkEvictor, RegionStreamTask,
-    TextureResolveMode, VoxelStorage, VoxelWorld, VoxelWriter,
+    TextureResolveMode, VoxelWorld,
 };
+use mtk_voxel_storage::{VoxelStorage, VoxelWriter};
 
 use crate::MtkError;
 use mtk_package::AssetCacheReader;
@@ -139,7 +140,12 @@ pub fn load_and_mesh_save(req: SaveMeshRequest<'_>) -> Result<SaveMeshResult, Mt
     let (model_db, atlas_map) = require_save_assets(req.model_db, req.config.as_ref())?;
 
     if !req.force {
-        let unknown = storage.scan_unknown_blocks(Some(model_db.as_ref()), Some(&atlas_map), None);
+        let unknown = mtk_voxel::scan_unknown_blocks_in_storage(
+            &storage,
+            Some(model_db.as_ref()),
+            Some(&atlas_map),
+            None,
+        );
         if !unknown.is_empty() {
             return Err(MtkError::Validation(format!(
                 "Found {} unknown block(s) without models or textures: {}. To proceed with fallback cubes, set force=True.",
@@ -199,9 +205,9 @@ pub fn start_save_region_stream(
     buffer_capacity: usize,
 ) -> Result<SaveRegionStream, MtkError> {
     if region_chunks < 1 {
-        return Err(MtkError::Voxel(mtk_voxel::VoxelError::InvalidRegionSize(
-            region_chunks,
-        )));
+        return Err(MtkError::Voxel(
+            mtk_voxel_storage::VoxelError::InvalidRegionSize(region_chunks),
+        ));
     }
 
     let level_data = SaveLoader::read_level_data(req.world_dir)?;
@@ -324,7 +330,7 @@ pub fn start_save_region_stream(
                     }
 
                     if !force {
-                        let unknown = VoxelStorage::scan_unknown_blocks_in_sections(
+                        let unknown = mtk_voxel::scan_unknown_blocks_in_sections(
                             window.sections.iter().map(|(_, s)| s),
                             Some(model_db.as_ref()),
                             Some(&atlas_map),

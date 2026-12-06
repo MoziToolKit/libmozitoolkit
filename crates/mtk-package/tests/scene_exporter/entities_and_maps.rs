@@ -11,7 +11,7 @@ use mtk_texture::{
     AtlasAddressMap, AtlasChunkMeta, AtlasSpriteLocation, BannerBaker, RgbaBuffer,
     DYNAMIC_ATLAS_HEIGHT, DYNAMIC_ATLAS_WIDTH,
 };
-use mtk_voxel::SparseVoxelPayload;
+use mtk_voxel_storage::SparseVoxelPayload;
 
 use mtk_package::{
     export_scene_package, AtlasLayerSource, BiomeAssetSource, CtmAssetSource, CtmMode,

@@ -1,0 +1,30 @@
+[package]
+name = "mtk-voxel-storage"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Section, sparse, and world-level voxel containers, point-cloud interchange, and source traits for MoziToolKit."
+
+[dependencies]
+mtk-core = { workspace = true }
+mtk-model = { workspace = true }
+glam = { workspace = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+thiserror = { workspace = true }
+flate2 = { workspace = true }
+
+[features]
+default = ["serde"]
+serde = ["dep:serde", "dep:serde_json", "mtk-core/serde"]
+
+[dev-dependencies]
+postcard = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

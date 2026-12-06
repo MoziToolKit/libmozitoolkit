@@ -6,7 +6,7 @@ use mtk_model::BlockState;
 
 use crate::mesher::collector::FaceAttributesCollector;
 use crate::mesher::shading::{ModelSource, PaletteMeshingData};
-use crate::storage::PaddedVoxelArray;
+use crate::padded::PaddedVoxelArray;
 use crate::types::MesherConfig;
 
 use super::{

@@ -457,7 +457,3 @@ impl RgbaBuffer {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "buffer_tests.rs"]
-mod tests;

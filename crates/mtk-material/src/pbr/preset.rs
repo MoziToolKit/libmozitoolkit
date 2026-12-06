@@ -107,7 +107,7 @@ pub fn get_physical_preset(path: &str) -> Option<PhysicalMaterialPreset> {
 
 /// Match a CTM rule definition to a built-in physical preset by inspecting its matchBlocks, matchTiles,
 /// rule name, and source properties path.
-pub fn rule_matches_preset(rule: &mtk_resource::CtmRule) -> Option<PhysicalMaterialPreset> {
+pub fn rule_matches_preset(rule: &mtk_ctm::CtmRule) -> Option<PhysicalMaterialPreset> {
     // 1. Check match_blocks (e.g. "glass", "white_stained_glass", "ice")
     for mb in &rule.match_blocks {
         let block_name = format!("block/{}", mb.block);

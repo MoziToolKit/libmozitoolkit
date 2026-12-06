@@ -77,7 +77,7 @@ impl AtlasBuilder {
         &self,
         stack: &ResourcePackStack,
         definitions: &[(String, AtlasDefinition)],
-        preloaded_ctm_rules: Option<&[mtk_resource::CtmRule]>,
+        preloaded_ctm_rules: Option<&[mtk_ctm::CtmRule]>,
         mut on_category_chunks: F,
     ) -> Result<(AtlasAddressMap, Vec<SkippedAnimatedSprite>), E>
     where
@@ -94,17 +94,16 @@ impl AtlasBuilder {
             // 1. Discover raw sprites (including CTM tiles for blocks)
             let discovered = if category_name == "blocks" {
                 let owned_rules;
-                let ctm_rules: &[mtk_resource::CtmRule] = match preloaded_ctm_rules {
+                let ctm_rules: &[mtk_ctm::CtmRule] = match preloaded_ctm_rules {
                     Some(rules) => rules,
                     None => {
-                        owned_rules = stack.load_ctm_rules().map_err(TextureError::from)?;
+                        owned_rules = mtk_ctm::load_ctm_rules(stack).map_err(TextureError::from)?;
                         &owned_rules
                     }
                 };
                 if !ctm_rules.is_empty() {
                     address_map.ctm_rules = ctm_rules.to_vec();
-                    stack
-                        .collect_sprites_including_ctm(definition, ctm_rules)
+                    mtk_ctm::collect_sprites_including_ctm(stack, definition, ctm_rules)
                         .map_err(TextureError::from)?
                 } else {
                     stack

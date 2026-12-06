@@ -20,8 +20,10 @@ use mtk_cull::FaceCuller;
 use mtk_model::BakedModelDatabase;
 
 use crate::mesher::SectionMesher;
-use crate::storage::{PaddedVoxelArray, VoxelPointCloud, VoxelStorage};
-use crate::types::{MesherConfig, VoxelError};
+use crate::padded::PaddedVoxelArray;
+use crate::types::MesherConfig;
+use mtk_voxel_storage::VoxelError;
+use mtk_voxel_storage::{VoxelPointCloud, VoxelStorage};
 
 use super::assembly::assemble_section_meshes;
 use super::region::{
@@ -412,7 +414,7 @@ fn extract_padded_batch(
         mtk_core::threading::execute_parallel(num_threads, || {
             coords
                 .par_iter()
-                .map(|&coord| storage.get_section_padded_array(coord))
+                .map(|&coord| crate::padded::get_section_padded_array(storage, coord))
                 .collect()
         })
         .map_err(VoxelError::ThreadPoolError)
@@ -423,7 +425,7 @@ fn extract_padded_batch(
         let _ = num_threads;
         Ok(coords
             .iter()
-            .map(|&coord| storage.get_section_padded_array(coord))
+            .map(|&coord| crate::padded::get_section_padded_array(storage, coord))
             .collect())
     }
 }
@@ -464,7 +466,11 @@ fn mesh_and_assemble_batch(
             .iter()
             .map(|coord| {
                 region_sections.get(coord).map(|secs| {
-                    VoxelPointCloud::extract_sections_from_storage(storage, config, secs)
+                    VoxelPointCloud::extract_sections_from_storage(
+                        storage,
+                        &config.to_transform(),
+                        secs,
+                    )
                 })
             })
             .collect()
@@ -663,7 +669,11 @@ impl VoxelWorld {
                                 .get(&(rx_coord, rz_coord))
                                 .map(Vec::as_slice)
                                 .unwrap_or(&[]);
-                            VoxelPointCloud::extract_sections_from_storage(storage, &config, secs)
+                            VoxelPointCloud::extract_sections_from_storage(
+                                storage,
+                                &config.to_transform(),
+                                secs,
+                            )
                         });
                         let has_dyn = mesh
                             .as_ref()
@@ -790,7 +800,7 @@ impl VoxelWorld {
                         } else {
                             Some(VoxelPointCloud::extract_sections_from_storage(
                                 &self.storage,
-                                &self.config,
+                                &self.config.to_transform(),
                                 secs,
                             ))
                         }
@@ -941,7 +951,11 @@ fn spawn_rolling_worker(
                     .iter()
                     .map(|r_coord| {
                         region_sections.get(r_coord).map(|secs| {
-                            VoxelPointCloud::extract_sections_from_storage(&storage, &config, secs)
+                            VoxelPointCloud::extract_sections_from_storage(
+                                &storage,
+                                &config.to_transform(),
+                                secs,
+                            )
                         })
                     })
                     .collect()

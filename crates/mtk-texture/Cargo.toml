@@ -11,6 +11,7 @@ description = "Vanilla-style binary partitioning Stitcher, parallel image proces
 [dependencies]
 mtk-core = { workspace = true }
 mtk-resource = { workspace = true }
+mtk-ctm = { workspace = true }
 image = { workspace = true }
 glam = { workspace = true }
 serde = { workspace = true }

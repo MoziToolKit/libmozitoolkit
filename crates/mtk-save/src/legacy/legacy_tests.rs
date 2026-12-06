@@ -207,7 +207,7 @@ fn test_parse_1_12_2_chunk_with_blocks_data_biomes_and_tile_entities() {
         .get_block_entity(block_index(2, 0, 0) as u16)
         .expect("banner BE")
     {
-        mtk_voxel::BlockEntityData::Banner {
+        mtk_voxel_storage::BlockEntityData::Banner {
             base_color,
             patterns,
         } => {
@@ -221,7 +221,7 @@ fn test_parse_1_12_2_chunk_with_blocks_data_biomes_and_tile_entities() {
         .get_block_entity(block_index(4, 0, 0) as u16)
         .expect("dragon skull BE")
     {
-        mtk_voxel::BlockEntityData::Skull { kind, .. } => {
+        mtk_voxel_storage::BlockEntityData::Skull { kind, .. } => {
             assert_eq!(*kind, mtk_model::skull::SkullKind::Dragon);
         }
         _ => panic!("Expected Dragon Skull"),

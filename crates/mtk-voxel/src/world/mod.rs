@@ -16,9 +16,10 @@ use mtk_core::MeshData;
 use mtk_cull::FaceCuller;
 use mtk_model::BakedModelDatabase;
 
-use crate::source::VoxelSource;
-use crate::storage::VoxelStorage;
-use crate::types::{MesherConfig, VoxelError};
+use crate::types::MesherConfig;
+use mtk_voxel_storage::{
+    ingest_from_source, VoxelError, VoxelPointCloud, VoxelSource, VoxelStorage,
+};
 
 mod assembly;
 mod block_entity_textures;
@@ -294,7 +295,7 @@ impl VoxelWorld {
         source: &mut S,
         sections: Option<&[IVec3]>,
     ) -> Result<usize, VoxelError> {
-        crate::source::ingest_from_source(source, &mut self.storage, sections)
+        ingest_from_source(source, &mut self.storage, sections)
     }
 
     /// Exports manifest metadata (bounds, generation, known empty sections) as JSON.
@@ -352,12 +353,12 @@ impl VoxelWorld {
     }
 
     /// Extracts an unculled point cloud representation of the current world geometry.
-    pub fn to_point_cloud(&self) -> crate::storage::VoxelPointCloud {
-        self.storage.to_point_cloud(&self.config)
+    pub fn to_point_cloud(&self) -> VoxelPointCloud {
+        self.storage.to_point_cloud(&self.config.to_transform())
     }
 
     /// Reconstructs world storage from a point cloud and clears cached meshes.
-    pub fn load_from_point_cloud(&mut self, point_cloud: &crate::storage::VoxelPointCloud) {
+    pub fn load_from_point_cloud(&mut self, point_cloud: &VoxelPointCloud) {
         self.storage.load_from_point_cloud(point_cloud);
         self.section_mesh_cache.clear();
         self.known_non_empty_sections.clear();

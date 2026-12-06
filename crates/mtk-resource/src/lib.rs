@@ -6,7 +6,6 @@
 
 mod atlas;
 pub mod banner;
-mod ctm;
 mod error;
 mod identifier;
 mod launcher;
@@ -16,11 +15,6 @@ mod probe;
 pub mod skin;
 
 pub use atlas::{AtlasCategory, AtlasDefinition, AtlasSource, UnstitchRegion};
-pub use ctm::{
-    extract_block_name, extract_state_axis, BlockMatch, ConnectLogic, CtmConnectPredicate,
-    CtmMethod, CtmOrientationMode, CtmOverlayLayer, CtmResolvedFace, CtmRule, CtmSolver,
-    CtmSymmetry, CtmTileRef, NeighborSolidLookup, NeighborTileLookup,
-};
 pub use error::ResourceError;
 pub use identifier::{
     FilterPattern, IdentifierPattern, ResourceFilterSection, ResourceLocation, TextureKeyVariants,

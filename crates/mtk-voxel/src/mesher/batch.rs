@@ -10,8 +10,9 @@ use std::sync::Arc;
 use crate::mesher::palette_entry::ResolvedPaletteEntry;
 use crate::mesher::section::SectionMesher;
 use crate::mesher::shading::ModelSource;
-use crate::storage::PaddedVoxelArray;
-use crate::types::{MesherConfig, VoxelError};
+use crate::padded::PaddedVoxelArray;
+use crate::types::MesherConfig;
+use mtk_voxel_storage::VoxelError;
 
 impl SectionMesher {
     /// Meshes a batch of `PaddedVoxelArray`s with optional progress feedback.

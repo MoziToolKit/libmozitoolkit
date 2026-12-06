@@ -57,7 +57,7 @@ pub fn run_ctm_test(args: CtmTestArgs) -> Result<(), Box<dyn std::error::Error>>
         let mut single_stack = ResourcePackStack::new();
         single_stack.push_pack(Box::new(pack));
 
-        let rules = single_stack.load_ctm_rules()?;
+        let rules = mtk_ctm::load_ctm_rules(&single_stack)?;
         println!(
             "Loaded in {:?}, parsed {} CTM rules:",
             t0.elapsed(),
@@ -114,7 +114,7 @@ pub fn run_ctm_test(args: CtmTestArgs) -> Result<(), Box<dyn std::error::Error>>
         t_stack.elapsed()
     );
 
-    let all_ctm_rules = full_stack.load_ctm_rules()?;
+    let all_ctm_rules = mtk_ctm::load_ctm_rules(&full_stack)?;
     println!(
         "Total Active CTM Rules across all packs: {}",
         all_ctm_rules.len()
@@ -134,7 +134,8 @@ pub fn run_ctm_test(args: CtmTestArgs) -> Result<(), Box<dyn std::error::Error>>
 
     println!("Collecting sprites (including all CTM sub-tiles)...");
     let t_collect = Instant::now();
-    let discovered = full_stack.collect_sprites_including_ctm(&definition, &all_ctm_rules)?;
+    let discovered =
+        mtk_ctm::collect_sprites_including_ctm(&full_stack, &definition, &all_ctm_rules)?;
     println!(
         "Discovered {} total sprites (vanilla + CTM sub-tiles) in {:?}",
         discovered.len(),

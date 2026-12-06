@@ -1,9 +1,6 @@
 pub mod chunk;
 pub mod sprite;
 
-#[cfg(test)]
-mod tests;
-
 pub use chunk::{AtlasChunkMeta, AtlasTextureSlot};
 pub(crate) use sprite::AtlasKeySource;
 pub use sprite::{AtlasSpriteLocation, SpriteKind};
@@ -34,7 +31,7 @@ pub struct AtlasAddressMap {
     pub(crate) sprite_sources: HashMap<ResourceLocation, AtlasKeySource>,
     /// Optional CTM rules associated with this address map.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub ctm_rules: Vec<mtk_resource::CtmRule>,
+    pub ctm_rules: Vec<mtk_ctm::CtmRule>,
 }
 
 impl AtlasAddressMap {

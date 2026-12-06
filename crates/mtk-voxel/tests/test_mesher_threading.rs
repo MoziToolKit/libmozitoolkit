@@ -11,7 +11,8 @@ use std::thread::ThreadId;
 
 use glam::IVec3;
 use mtk_core::ProgressReport;
-use mtk_voxel::{SectionStorage, VoxelStorage, VoxelWorld, VoxelWriter};
+use mtk_voxel::VoxelWorld;
+use mtk_voxel_storage::{SectionStorage, VoxelStorage, VoxelWriter};
 
 fn dense_world() -> VoxelStorage {
     // 4x2x4 sections = 32 sections of solid stone: enough work for rayon to split across workers.

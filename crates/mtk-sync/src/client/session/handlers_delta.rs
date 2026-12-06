@@ -245,7 +245,7 @@ fn apply_block_entity_to_world(
         let blx = (wx & 15) as usize;
         let bly = (wy & 15) as usize;
         let blz = (wz & 15) as usize;
-        let local_idx = mtk_voxel::block_index(blx, bly, blz) as u16;
+        let local_idx = mtk_voxel_storage::block_index(blx, bly, blz) as u16;
         sec.set_block_entity(local_idx, entity.clone());
         w.storage.dirty_sections.insert(sec_coord);
         if mark_dirty {

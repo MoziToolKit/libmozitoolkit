@@ -11,6 +11,7 @@ rust-version.workspace = true
 [dependencies]
 mtk-core = { workspace = true }
 mtk-resource = { workspace = true }
+mtk-ctm = { workspace = true }
 mtk-texture = { workspace = true }
 image = { workspace = true }
 glam = { workspace = true }

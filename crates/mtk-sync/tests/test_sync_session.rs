@@ -427,7 +427,7 @@ fn test_baseline_and_delta_entity_integration() {
             None,
         ],
     };
-    let mut expected_storage = mtk_voxel::VoxelStorage::new();
+    let mut expected_storage = mtk_voxel_storage::VoxelStorage::new();
     for y in 0..2 {
         for z in 0..2 {
             for x in 0..2 {

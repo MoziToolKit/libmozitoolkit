@@ -30,11 +30,13 @@ graph TD
     end
 
     subgraph Layer1_Domain["Layer 1: 领域子系统 (Domain Engines)"]
-        VOXEL["mtk-voxel (Chunk Section / Fluid / Mesher / AO / VoxelSource)"]
+        VOXEL_STORAGE["mtk-voxel-storage (Section / Storage / PointCloud / Sparse / VoxelSource)"]
+        VOXEL["mtk-voxel (Padded / Fluid / Mesher / AO / World)"]
         SYNC["mtk-sync (Native WebSocket / Packet Codec / Live Sync Session)"]
         MODEL["mtk-model (BlockState / Baker / OBJ)"]
         TEXTURE["mtk-texture (Atlas / Overlay / PBR Packing)"]
-        RESOURCE["mtk-resource (VFS / Pack Stack / CTM / Atlases)"]
+        RESOURCE["mtk-resource (VFS / Pack Stack / Atlases)"]
+        CTM["mtk-ctm (OptiFine / Continuity / Chisel / Fusion / CtmSolver)"]
         CULL["mtk-cull (Occlusion / Rect Difference / Mesh Cull)"]
         MAT["mtk-material (66 Biomes SSOT / BiomeResolver / UV Remap)"]
         SAVE["mtk-save (Anvil MCA / Builtin NBT / Spatial Slicer / LevelData)"]
@@ -50,11 +52,13 @@ graph TD
     PY -. Buffer Protocol .-> DNA
     CLI --> LIBMTK
 
+    LIBMTK --> VOXEL_STORAGE
     LIBMTK --> VOXEL
     LIBMTK --> SYNC
     LIBMTK --> MODEL
     LIBMTK --> TEXTURE
     LIBMTK --> RESOURCE
+    LIBMTK --> CTM
     LIBMTK --> CULL
     LIBMTK --> MAT
     LIBMTK --> SAVE
@@ -62,20 +66,29 @@ graph TD
 
     DNA --> HOSTMEM
     PACKAGE --> CORE
+    PACKAGE --> VOXEL_STORAGE
 
-    SAVE --> VOXEL
+    SAVE --> VOXEL_STORAGE
     SAVE --> CORE
 
     SYNC --> VOXEL
+    SYNC --> VOXEL_STORAGE
     SYNC --> CULL
+    VOXEL --> VOXEL_STORAGE
     VOXEL --> CORE
     VOXEL --> CULL
+    VOXEL_STORAGE --> CORE
+    VOXEL_STORAGE --> MODEL
     MODEL --> CORE
     MODEL --> CULL
     TEXTURE --> CORE
+    TEXTURE --> CTM
+    CTM --> RESOURCE
+    CTM --> CORE
     RESOURCE --> CORE
     CULL --> CORE
     MAT --> CORE
+    MAT --> CTM
     MAT --> TEXTURE
     MAT --> RESOURCE
 ```
@@ -89,13 +102,15 @@ graph TD
 | **`crates/mtk-core`** | 纯净数据底座、POD 顶点/面数据结构、通用数学与几何基元、自适应像素网格切分 (`subdivide`) 与智能挤出/UV 修复 (`extrude`) | 仅依赖 `glam`, `serde` (可选) | `MeshData`, `Quad`, `Aabb2d/3d`, `Direction`, `DirMask`, `ExtrudeMeshOutput`, 像素切分算子 |
 | **`crates/mtk-cull`** | 面剔除状态机、2D 矩形差集切分 (Subtract Rect)、共面关系分析、外部导入模型面剔除 (`cull_mesh_faces`) | `mtk-core` | `BlockCullMeta`, `FaceCuller`, `CoplanarRelation`, 裁剪后微矩形列表, `MeshCullResult` |
 | **`crates/mtk-model`** | BlockState 状态解析、1.21+ Block Model JSON 烘焙、Wavefront OBJ 解析与导出 | `mtk-core`, `mtk-cull` | `BlockState`, `BlockModelJson`, `BakedModel`, `BakedModelDatabase` |
-| **`crates/mtk-texture`**| 空间装箱图集拼接器 (Stitcher)、多类别图集烘焙 (`build_categories`)、Companion Overlay 贴图合成 | `mtk-core`, `mtk-resource` | `AtlasBuilder`, `BakedAtlas`, `BakedAtlasChunk`, `RgbaBuffer`, UV 坐标映射表 |
-| **`crates/mtk-voxel`**  | 纯体素核心：16x16x16 Chunk Section 体素存储、全量无剔除体素点云 (`VoxelPointCloud`)、稀疏列存体素流 (`SparseVoxelPayload` / `SparseVoxelColumns`)、平滑 AO 计算、网格化器 (Mesher)、物理流体曲面、统一体素源抽象 (`VoxelSource` / `VoxelReader` / `VoxelWriter`)；方块实体运行时贴图只经 `BlockEntityTextureProvider` 消费 | `mtk-core`, `mtk-cull`, `mtk-model`, `mtk-texture`, `mtk-resource`, `mtk-material` | `SectionStorage`, `VoxelStorage`, `VoxelPointCloud`, `SparseVoxelPayload`, `SectionMesher`, `DeltaMesher`, `VoxelSource`, `WorldMeshBuildResult` |
-| **`crates/mtk-block-entity-textures`** | 方块实体运行时贴图的宿主侧实现：玩家头颅皮肤解析（内存/磁盘/网络三级）、复合旗帜烘焙、动态图集分配；实现 `mtk-voxel::BlockEntityTextureProvider` | `mtk-core`, `mtk-model`, `mtk-resource`, `mtk-texture`, `mtk-voxel` | `BlockEntityTextures` |
-| **`crates/mtk-sync`**   | 实时网络协同：原生多线程 WebSocket 协同客户端与权威服务端 (`LiveSyncServer`)、RFC v3.1 / v3.2 二进制协议编解码、连续视觉实体伴生流、增量修复包生成、复合模型库注入与单一世界大网格 (`WorldMeshReady`) 会话管理、0ms 缓存状态快速恢复与六层权威校验体系 | `mtk-voxel`, `mtk-cull`, `mtk-model`, `mtk-core` | `LiveSyncSession`, `LiveSyncServer`, `SyncClient`, `SyncEvent`, `decode_packet`, `encode_baseline_from_storage`, `compute_sparse_state_hash` |
-| **`crates/mtk-material`** | 66 种原版生物群系调色板与线性色彩数学引擎 (SSOT)、`BiomeResolver` 模型扫描与预编译映射、多线程 Rayon 并行 UV 重映射与外部别名解算 | `mtk-core`, `mtk-texture`, `mtk-resource` | `BiomePalette`, `BiomeResolver`, `compute_mesh_biome_attributes`, `MaterialResolver`, `MeshMultiUvRemapResult` |
-| **`crates/mtk-save`** | 现代 Minecraft 存档加载核心：基于内置零拷贝 NBT、Anvil `.mca` 区域文件寻址、384 高度世界 3D 生物群系与方块状态解包、按 3D 边界盒空间切片加载 | `mtk-core`, `mtk-voxel` | `LevelData`, `RegionFile`, `ChunkParser`, `SaveLoader` |
-| **`crates/mtk-package`** | 统一二进制容器与包交换层：64 字节头部校验与 CRC、Zstd TOC、`memmap2` 零拷贝解析、共享 Schema (`PackageManifest` / `PackageContents` / `AssetBundle`)、`.mtkcache` 读取 (`AssetCacheReader`) 与 `.mtkscene` 读写校验/Mini-Atlas 裁剪导出 | `mtk-core`, `mtk-material`, `mtk-model`, `mtk-resource`, `mtk-texture`, `mtk-voxel` | `MtkPackageWriter`, `MtkPackageReader`, `PackageManifest`, `AssetCacheReader`, `ScenePackageReader`, `export_scene_package` |
+| **`crates/mtk-ctm`** | OptiFine / Continuity / Chisel / Fusion 连接纹理规则解析、资源栈加载与空间 `CtmSolver` | `mtk-core`, `mtk-resource` | `CtmRule`, `CtmSolver`, `load_ctm_rules`, `build_ctm_solver`, `collect_sprites_including_ctm` |
+| **`crates/mtk-texture`**| 空间装箱图集拼接器 (Stitcher)、多类别图集烘焙 (`build_categories`)、Companion Overlay 贴图合成 | `mtk-core`, `mtk-ctm`, `mtk-resource` | `AtlasBuilder`, `BakedAtlas`, `BakedAtlasChunk`, `RgbaBuffer`, UV 坐标映射表 |
+| **`crates/mtk-voxel-storage`** | 纯体素存储底座：16x16x16 Chunk Section 存储 (`SectionStorage`)、3D 稀疏世界 (`VoxelStorage`)、全量点云 (`VoxelPointCloud`)、稀疏场景交换流 (`SparseVoxelPayload`)、坐标变换 (`VoxelTransform`) 与统一体素源 (`VoxelSource`/`VoxelReader`/`VoxelWriter`) | `mtk-core`, `mtk-model` | `SectionStorage`, `VoxelStorage`, `VoxelPointCloud`, `SparseVoxelPayload`, `VoxelSource`, `VoxelTransform`, `VoxelError` |
+| **`crates/mtk-voxel`**  | 体素网格化核心：`PaddedVoxelArray`、平滑 AO 计算、网格化器 (`SectionMesher`/`DeltaMesher`)、物理流体曲面、Debug World 生成与未知方块扫描；方块实体运行时贴图只经 `BlockEntityTextureProvider` 消费 | `mtk-core`, `mtk-ctm`, `mtk-cull`, `mtk-model`, `mtk-texture`, `mtk-resource`, `mtk-material`, `mtk-voxel-storage` | `PaddedVoxelArray`, `SectionMesher`, `DeltaMesher`, `VoxelWorld`, `WorldMeshBuildResult` |
+| **`crates/mtk-block-entity-textures`** | 方块实体运行时贴图的宿主侧实现：玩家头颅皮肤解析（内存/磁盘/网络三级）、复合旗帜烘焙、动态图集分配；实现 `mtk-voxel::BlockEntityTextureProvider` | `mtk-core`, `mtk-model`, `mtk-resource`, `mtk-texture`, `mtk-voxel`, `mtk-voxel-storage` | `BlockEntityTextures` |
+| **`crates/mtk-sync`**   | 实时网络协同：原生多线程 WebSocket 协同客户端与权威服务端 (`LiveSyncServer`)、RFC v3.1 / v3.2 二进制协议编解码、连续视觉实体伴生流、增量修复包生成、复合模型库注入与单一世界大网格 (`WorldMeshReady`) 会话管理、0ms 缓存状态快速恢复与六层权威校验体系 | `mtk-voxel`, `mtk-voxel-storage`, `mtk-cull`, `mtk-model`, `mtk-save`, `mtk-core` | `LiveSyncSession`, `LiveSyncServer`, `SyncClient`, `SyncEvent`, `decode_packet`, `encode_baseline_from_storage`, `compute_sparse_state_hash` |
+| **`crates/mtk-material`** | 66 种原版生物群系调色板与线性色彩数学引擎 (SSOT)、`BiomeResolver` 模型扫描与预编译映射、多线程 Rayon 并行 UV 重映射与外部别名解算 | `mtk-core`, `mtk-ctm`, `mtk-texture`, `mtk-resource` | `BiomePalette`, `BiomeResolver`, `compute_mesh_biome_attributes`, `MaterialResolver`, `MeshMultiUvRemapResult` |
+| **`crates/mtk-save`** | 现代 Minecraft 存档加载核心：基于内置零拷贝 NBT、Anvil `.mca` 区域文件寻址、384 高度世界 3D 生物群系与方块状态解包、按 3D 边界盒空间切片加载 | `mtk-core`, `mtk-model`, `mtk-voxel-storage` | `LevelData`, `RegionFile`, `ChunkParser`, `SaveLoader` |
+| **`crates/mtk-package`** | 统一二进制容器与包交换层：64 字节头部校验与 CRC、Zstd TOC、`memmap2` 零拷贝解析、共享 Schema (`PackageManifest` / `PackageContents` / `AssetBundle`)、`.mtkcache` 读取 (`AssetCacheReader`) 与 `.mtkscene` 读写校验/Mini-Atlas 裁剪导出 | `mtk-core`, `mtk-ctm`, `mtk-material`, `mtk-model`, `mtk-resource`, `mtk-texture`, `mtk-voxel-storage` | `MtkPackageWriter`, `MtkPackageReader`, `PackageManifest`, `AssetCacheReader`, `ScenePackageReader`, `export_scene_package` |
 | **`crates/libmtk`** | **应用编排层**：提供端到端资产预编译管线 (`precompile_all_assets`)、存档网格化 (`load_and_mesh_save`)、场景包加载网格化 (`load_and_mesh_scene_package`) 与渲染批处理 (`build_render_scene`)，不重导出领域类型 | 全部 Layer 1 Crates | `prebake`, `save`, `scene`, `render`, `MtkError` |
 | **`crates/mtk-cli`** | 独立命令行终端工具：资产预编译、模型/图集检查，以及**真实场景基准**（`mtk bench model` / `mtk bench world`，后者读真实 `.mtkcache` + 存档并按阶段输出吞吐） | Layer 0/1/2 Crates | 命令行二进制 `mtk` |
 | **`crates/mtk-testkit`** | **仅测试用**（`publish = false`）资产解析器与内置 JSON fixtures：统一真包位置发现、缺省跳过策略与路径拼接 | 仅 `std` | `assets_root`, `real_assets_root`, `fabric_jar`, `model_json_path`, fixtures |

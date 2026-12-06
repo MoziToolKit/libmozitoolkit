@@ -228,7 +228,7 @@ impl LiveSyncSession {
         cached_state_hash: u64,
         cached_dimension: &str,
         cached_bounds: Option<[i32; 6]>,
-        point_cloud: Option<&mtk_voxel::VoxelPointCloud>,
+        point_cloud: Option<&mtk_voxel_storage::VoxelPointCloud>,
     ) -> Result<bool, String> {
         let mut can_fast = false;
         let mut min_pos = glam::IVec3::ZERO;

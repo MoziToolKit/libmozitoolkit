@@ -6,7 +6,8 @@ use mtk_material::BiomeResolver;
 use mtk_model::{BakedElement, BakedFace, BakedModel};
 use mtk_resource::ResourceLocation;
 use mtk_texture::{AtlasAddressMap, AtlasSpriteLocation};
-use mtk_voxel::{MesherConfig, ModelSource, SectionMesher, VoxelStorage};
+use mtk_voxel::{MesherConfig, ModelSource, SectionMesher};
+use mtk_voxel_storage::VoxelStorage;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -133,7 +134,7 @@ fn test_greedy_merges_unit_cube_platform() {
         }
     }
 
-    let padded = world.get_section_padded_array(IVec3::ZERO);
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::ZERO);
     let culler = FaceCuller::default();
 
     let cfg_off = MesherConfig {
@@ -164,7 +165,7 @@ fn test_greedy_merges_baked_model_and_preserves_atlas_uv_window() {
     let stone_model = make_unit_baked_cube("minecraft:stone", "minecraft:block/stone", -1, false);
     let atlas = make_single_sprite_atlas("minecraft:block/stone", [0.25, 0.5, 0.5, 0.75]);
 
-    let padded = world.get_section_padded_array(IVec3::ZERO);
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::ZERO);
     let culler = FaceCuller::default();
     let cfg = MesherConfig {
         enable_greedy_meshing: true,
@@ -235,7 +236,7 @@ fn test_greedy_preserves_biome_transition_smoothing() {
     let atlas = make_single_sprite_atlas("minecraft:block/grass_block_top", [0.0, 0.0, 0.25, 0.25]);
     let biome_resolver = Arc::new(BiomeResolver::new());
 
-    let padded = world.get_section_padded_array(IVec3::ZERO);
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::ZERO);
     let culler = FaceCuller::default();
 
     let cfg_off = MesherConfig {
@@ -291,7 +292,7 @@ fn test_greedy_preserves_concave_ao_corners() {
         world.set_block(x, 1, 0, "minecraft:stone", None);
     }
 
-    let padded = world.get_section_padded_array(IVec3::ZERO);
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::ZERO);
     let culler = FaceCuller::default();
 
     let cfg_ao_on = MesherConfig {
@@ -350,7 +351,7 @@ fn test_greedy_separates_rotated_uvs_and_keeps_isolated_faces_direct() {
     );
     let atlas = make_single_sprite_atlas("minecraft:block/oak_log", [0.1, 0.2, 0.3, 0.4]);
 
-    let padded = world.get_section_padded_array(IVec3::ZERO);
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::ZERO);
     let culler = FaceCuller::default();
     let cfg = MesherConfig {
         enable_greedy_meshing: true,
@@ -399,7 +400,7 @@ fn test_greedy_merges_calm_ocean_and_lava_sea() {
                 world.set_block(x, 0, z, fluid_state, None);
             }
         }
-        let padded = world.get_section_padded_array(IVec3::ZERO);
+        let padded = mtk_voxel::get_section_padded_array(&world, IVec3::ZERO);
         let culler = FaceCuller::default();
 
         let cfg_off = MesherConfig {
@@ -451,7 +452,7 @@ fn test_greedy_merges_full_height_waterfall_sides_2d() {
             world.set_block(x, y, 0, "minecraft:lava[level=0]", None);
         }
     }
-    let padded = world.get_section_padded_array(IVec3::ZERO);
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::ZERO);
     let culler = FaceCuller::default();
 
     let cfg_off = MesherConfig {
@@ -487,7 +488,7 @@ fn test_greedy_fluid_preserves_sloped_flow_and_biome_split() {
     world.set_block(2, 0, 0, "minecraft:water[level=2]", None);
     world.set_block(3, 0, 0, "minecraft:water[level=3]", None);
 
-    let padded = world.get_section_padded_array(IVec3::ZERO);
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::ZERO);
     let culler = FaceCuller::default();
     let mesh_off = SectionMesher::mesh_section(
         &padded,
@@ -524,7 +525,7 @@ fn test_greedy_fluid_preserves_sloped_flow_and_biome_split() {
             ocean.set_block(x, 0, z, "minecraft:water[level=0]", Some(biome));
         }
     }
-    let ocean_padded = ocean.get_section_padded_array(IVec3::ZERO);
+    let ocean_padded = mtk_voxel::get_section_padded_array(&ocean, IVec3::ZERO);
 
     let ocean_off = SectionMesher::mesh_section(
         &ocean_padded,

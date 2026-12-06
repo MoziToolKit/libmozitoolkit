@@ -9,7 +9,7 @@ use mtk_core::{ProgressCallback, ProgressReport};
 use mtk_model::{BakedModelDatabase, ModelBaker};
 
 use crate::mesher::{DeltaMesher, SectionMesher};
-use crate::types::VoxelError;
+use mtk_voxel_storage::VoxelError;
 
 use super::VoxelWorld;
 
@@ -135,7 +135,7 @@ impl VoxelWorld {
                 mtk_core::threading::execute_parallel(self.num_threads, || {
                     non_empty
                         .par_iter()
-                        .map(|&coord| self.storage.get_section_padded_array(coord))
+                        .map(|&coord| crate::padded::get_section_padded_array(&self.storage, coord))
                         .collect()
                 })
             })
@@ -146,7 +146,7 @@ impl VoxelWorld {
             profiler.measure_with_count("extract_padded", "mesh", non_empty.len(), |_| {
                 non_empty
                     .iter()
-                    .map(|&coord| self.storage.get_section_padded_array(coord))
+                    .map(|&coord| crate::padded::get_section_padded_array(&self.storage, coord))
                     .collect()
             });
 

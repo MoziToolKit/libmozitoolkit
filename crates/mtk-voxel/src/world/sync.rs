@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use glam::IVec3;
 
-use crate::storage::VoxelStorage;
+use mtk_voxel_storage::VoxelStorage;
 
 use super::VoxelWorld;
 

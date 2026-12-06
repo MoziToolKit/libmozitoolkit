@@ -6,16 +6,17 @@ use std::sync::Arc;
 use glam::IVec3;
 use js_sys::{Array, Reflect, Uint8Array};
 use mtk_block_entity_textures::BlockEntityTextures;
+use mtk_ctm::CtmSolver;
 use mtk_material::{BiomeResolver, VanillaColormaps};
 use mtk_model::BakedModelDatabase;
 use mtk_package::AssetCacheReader;
-use mtk_resource::CtmSolver;
 use mtk_save::{LevelData, RegionBytes, SaveLoader};
 use mtk_texture::{
     dynamic_chunk_texture_id, parse_dynamic_chunk_texture_id, AtlasAddressMap, RgbaBuffer,
     DYNAMIC_ATLAS_HEIGHT, DYNAMIC_ATLAS_WIDTH,
 };
-use mtk_voxel::{PendingSkinRequest, TextureResolveMode, VoxelStorage, VoxelWorld};
+use mtk_voxel::{PendingSkinRequest, TextureResolveMode, VoxelWorld};
+use mtk_voxel_storage::VoxelStorage;
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
 

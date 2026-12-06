@@ -26,7 +26,7 @@ use crate::mesher::shading::{
     resolve_palette_meshing_data_for_state, sample_quad_corner_biome_tints, ModelSource,
     PaletteMeshingData, PreResolvedModelFace, ResolvedFaceShading,
 };
-use crate::storage::PaddedVoxelArray;
+use crate::padded::PaddedVoxelArray;
 use crate::types::MesherConfig;
 
 pub(crate) use shelf::emit_section_shelf_items;

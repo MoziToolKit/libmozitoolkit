@@ -8,7 +8,7 @@ mod stream;
 use glam::IVec3;
 use std::collections::HashMap;
 
-use mtk_voxel::VoxelStorage;
+use mtk_voxel_storage::VoxelStorage;
 use stream::assemble_baseline_stream;
 
 use crate::protocol::{

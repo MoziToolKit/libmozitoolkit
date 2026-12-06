@@ -5,7 +5,8 @@ use std::collections::HashSet;
 
 use glam::IVec3;
 use mtk_block_entity_textures::BlockEntityTextures;
-use mtk_voxel::{block_index, MesherConfig, TextureResolveMode, VoxelWorld};
+use mtk_voxel::{MesherConfig, TextureResolveMode, VoxelWorld};
+use mtk_voxel_storage::block_index;
 
 /// Unique `(chunk_id, slot)` pairs currently allocated (pinned banner slots included).
 fn allocated_slot_count(world: &VoxelWorld) -> usize {

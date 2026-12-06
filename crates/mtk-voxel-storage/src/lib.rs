@@ -1,0 +1,22 @@
+#![forbid(unsafe_code)]
+//! # mtk-voxel-storage
+//!
+//! Minecraft section, sparse, and world-level voxel containers, point-cloud interchange,
+//! and host-agnostic source abstractions decoupled from meshing, fluids, and texture lookup.
+
+mod biome;
+mod point_cloud;
+mod section;
+mod source;
+mod sparse;
+mod types;
+mod world;
+
+pub use biome::SectionBiomes;
+pub use mtk_model::BlockEntityData;
+pub use point_cloud::{PointCloudVoxelSource, VoxelPointCloud};
+pub use section::{block_index, padded_index, SectionStorage, SECTION_SIZE};
+pub use source::{ingest_from_source, VoxelReader, VoxelSource, VoxelWriter};
+pub use sparse::{SparseVoxelColumns, SparseVoxelPayload};
+pub use types::{CoordinateSystem, VoxelError, VoxelTransform, WeldMode};
+pub use world::VoxelStorage;

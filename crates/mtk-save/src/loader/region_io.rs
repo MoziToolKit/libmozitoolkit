@@ -3,7 +3,7 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use glam::IVec3;
-use mtk_voxel::SectionStorage;
+use mtk_voxel_storage::SectionStorage;
 
 use super::plan::BoxSelectionBounds;
 use crate::entities::static_entity::parse_static_entities_from_chunk;

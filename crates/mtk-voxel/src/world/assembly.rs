@@ -202,9 +202,9 @@ mod tests {
     #[test]
     fn seam_only_weld_matches_a_full_weld() {
         use crate::mesher::SectionMesher;
-        use crate::storage::VoxelStorage;
         use crate::types::MesherConfig;
         use mtk_cull::FaceCuller;
+        use mtk_voxel_storage::VoxelStorage;
 
         let mut storage = VoxelStorage::new();
         storage.set_bounds(0, 0, 0, 32, 16, 16);
@@ -229,7 +229,7 @@ mod tests {
             .get_all_non_empty_sections()
             .into_iter()
             .map(|coord| {
-                let padded = storage.get_section_padded_array(coord);
+                let padded = crate::padded::get_section_padded_array(&storage, coord);
                 SectionMesher::mesh_section(
                     &padded,
                     &culler,

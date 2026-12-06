@@ -1,4 +1,5 @@
-use mtk_voxel::{MesherConfig, ModelSource, SectionMesher, VoxelStorage};
+use mtk_voxel::{MesherConfig, ModelSource, SectionMesher};
+use mtk_voxel_storage::VoxelStorage;
 
 mod common;
 
@@ -50,7 +51,7 @@ fn test_fluid_side_and_top_texture_keys_with_atlas() {
     still_world.set_bounds(0, 0, 0, 16, 16, 16);
     still_world.set_block(4, 4, 4, "minecraft:water[level=0]", None);
 
-    let padded_still = still_world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let padded_still = mtk_voxel::get_section_padded_array(&still_world, IVec3::new(0, 0, 0));
     let still_mesh =
         SectionMesher::mesh_section(&padded_still, &culler, |_| ModelSource::None, &config);
 
@@ -78,7 +79,7 @@ fn test_fluid_side_and_top_texture_keys_with_atlas() {
     flow_world.set_bounds(0, 0, 0, 16, 16, 16);
     flow_world.set_block(4, 4, 4, "minecraft:water[level=1]", None);
 
-    let padded_flow = flow_world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let padded_flow = mtk_voxel::get_section_padded_array(&flow_world, IVec3::new(0, 0, 0));
     let flow_mesh =
         SectionMesher::mesh_section(&padded_flow, &culler, |_| ModelSource::None, &config);
 
@@ -166,7 +167,7 @@ fn test_animated_texture_routing_dual_channel() {
     let mut world = VoxelStorage::new();
     world.set_bounds(0, 0, 0, 16, 16, 16);
     world.set_block(4, 4, 4, "minecraft:water[level=0]", None);
-    let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::new(0, 0, 0));
 
     // 1. With enable_animated_textures = true -> should route to anim chunk (chunk 1)
     let config_anim = MesherConfig {
@@ -225,7 +226,7 @@ fn test_fluid_top_face_under_ceiling_is_not_culled() {
     world.set_block(4, 4, 4, "minecraft:water[level=0]", None);
     world.set_block(4, 5, 4, "minecraft:stone", None);
 
-    let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::new(0, 0, 0));
     let culler = FaceCuller::default();
     let mesh = SectionMesher::mesh_section(
         &padded,
@@ -251,7 +252,7 @@ fn test_flowing_fluid_top_face_under_ceiling_is_not_culled() {
     world.set_block(5, 4, 4, "minecraft:flowing_water[level=1]", None);
     world.set_block(5, 5, 4, "minecraft:stone", None);
 
-    let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::new(0, 0, 0));
     let culler = FaceCuller::default();
     let mesh = SectionMesher::mesh_section(
         &padded,
@@ -299,7 +300,7 @@ fn test_bubble_column_and_waterlogged_continuous_fluid_mesh_no_hollow_wall() {
     world.set_block(6, 4, 4, "minecraft:light[level=15,waterlogged=true]", None);
     world.set_block(7, 4, 4, "minecraft:water[level=0]", None);
 
-    let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::new(0, 0, 0));
     let culler = FaceCuller::default();
     let mesh = SectionMesher::mesh_section(
         &padded,
@@ -391,7 +392,7 @@ fn test_pure_fluid_section_preserves_per_loop_uvs_and_colors_after_welding() {
 
     let config = MesherConfig::default(); // WeldMode::Manifold
     let culler = FaceCuller::default();
-    let fluid_padded = storage.get_section_padded_array(IVec3::new(0, 1, 0));
+    let fluid_padded = mtk_voxel::get_section_padded_array(&storage, IVec3::new(0, 1, 0));
     let fluid_mesh =
         SectionMesher::mesh_section(&fluid_padded, &culler, |_| ModelSource::None, &config);
 

@@ -15,12 +15,12 @@ serde_json = { workspace = true }
 rayon = { workspace = true, optional = true }
 mtk-core = { workspace = true }
 mtk-model = { workspace = true }
-mtk-voxel = { workspace = true }
+mtk-voxel-storage = { workspace = true }
 
 [features]
 default = ["parallel"]
-parallel = ["dep:rayon", "mtk-core/parallel", "mtk-model/parallel", "mtk-voxel/parallel"]
-serde = ["dep:serde", "mtk-core/serde", "mtk-voxel/serde"]
+parallel = ["dep:rayon", "mtk-core/parallel", "mtk-model/parallel"]
+serde = ["dep:serde", "mtk-core/serde", "mtk-voxel-storage/serde"]
 
 [dev-dependencies]
 mtk-testkit = { workspace = true }

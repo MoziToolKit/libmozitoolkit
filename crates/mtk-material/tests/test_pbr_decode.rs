@@ -288,7 +288,8 @@ fn decode_baked_atlas_injects_preset_for_glass_and_preserves_specular_when_prese
 
 #[test]
 fn decode_baked_atlas_matches_ctm_glass_tiles_and_rules() {
-    use mtk_resource::{BlockMatch, CtmMethod, CtmRule, ResourceLocation};
+    use mtk_ctm::{BlockMatch, CtmMethod, CtmRule};
+    use mtk_resource::ResourceLocation;
     use mtk_texture::AtlasSpriteLocation;
 
     let mut address_map = AtlasAddressMap::new();
@@ -346,11 +347,11 @@ fn decode_baked_atlas_matches_ctm_glass_tiles_and_rules() {
         tile_uv_rects: Vec::new(),
         match_blocks: vec![BlockMatch::parse_with_namespace("glass", "minecraft")],
         match_tiles: Vec::new(),
-        connect_logic: mtk_resource::ConnectLogic::SameBlock,
+        connect_logic: mtk_ctm::ConnectLogic::SameBlock,
         connect_blocks: Vec::new(),
         connect_tiles: Vec::new(),
-        orientation_mode: mtk_resource::CtmOrientationMode::Texture,
-        overlay_layer: mtk_resource::CtmOverlayLayer::Cutout,
+        orientation_mode: mtk_ctm::CtmOrientationMode::Texture,
+        overlay_layer: mtk_ctm::CtmOverlayLayer::Cutout,
         faces: mtk_core::DirMask::ALL,
         inner_seams: false,
         biomes: None,

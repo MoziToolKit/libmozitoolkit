@@ -87,7 +87,7 @@ pub(crate) fn apply_static_entity_delta_to_world(
     {
         let mut w = lock_world_write(world);
         let record_uuid_sections =
-            |storage: &mtk_voxel::VoxelStorage, uuid: &str, affected: &mut Vec<IVec3>| {
+            |storage: &mtk_voxel_storage::VoxelStorage, uuid: &str, affected: &mut Vec<IVec3>| {
                 for (&coord, sec) in &storage.sections {
                     if sec
                         .static_entities

@@ -1,7 +1,6 @@
 use super::region::region_coord_for_section;
 use super::*;
-use crate::storage::VoxelStorage;
-use crate::VoxelPointCloud;
+use mtk_voxel_storage::{VoxelPointCloud, VoxelStorage};
 
 #[test]
 fn region_coord_handles_negative_sections_with_euclidean_division() {

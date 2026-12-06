@@ -265,7 +265,7 @@ fn vanilla_painting_size(name: &str) -> (u8, u8) {
 mod tests {
     use super::*;
     use crate::mesher::SectionMesher;
-    use crate::storage::PaddedVoxelArray;
+    use crate::padded::PaddedVoxelArray;
     use mtk_core::constants::voxel::PADDED_VOLUME;
     use mtk_cull::FaceCuller;
     use mtk_model::StaticEntityKind;

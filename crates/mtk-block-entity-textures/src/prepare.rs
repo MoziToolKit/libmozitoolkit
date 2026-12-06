@@ -9,7 +9,8 @@ use mtk_model::skull::SkullKind;
 use mtk_model::BlockEntityData;
 use mtk_resource::skin::derive_skin_key;
 use mtk_texture::AtlasAddressMap;
-use mtk_voxel::{TexturePrepareOutcome, TextureResolveMode, VoxelStorage};
+use mtk_voxel::{TexturePrepareOutcome, TextureResolveMode};
+use mtk_voxel_storage::VoxelStorage;
 
 use crate::{
     collect_skull_aliases, flatten_block_entity, is_in_static_atlas, local_to_world,

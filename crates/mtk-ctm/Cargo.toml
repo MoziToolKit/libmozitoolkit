@@ -1,0 +1,24 @@
+[package]
+name = "mtk-ctm"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Connected Textures Mod (OptiFine / Continuity / Chisel / Fusion) rule parser, resource-stack loader, and spatial solver."
+
+[dependencies]
+mtk-core = { workspace = true }
+mtk-resource = { workspace = true }
+glam = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+rustc-hash = { workspace = true }
+
+[dev-dependencies]
+mtk-testkit = { workspace = true }
+tempfile = "3.10"
+
+[lints]
+workspace = true

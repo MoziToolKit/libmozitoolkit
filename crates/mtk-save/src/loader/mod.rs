@@ -12,7 +12,7 @@ pub use stream_loader::{LoadedChunkWindow, SaveBoxStreamLoader};
 
 use glam::IVec3;
 use mtk_core::{ProgressCallback, ProgressReport, ProgressThrottler};
-use mtk_voxel::{SectionStorage, VoxelStorage, VoxelWriter};
+use mtk_voxel_storage::{SectionStorage, VoxelStorage, VoxelWriter};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 

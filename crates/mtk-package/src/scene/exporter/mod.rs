@@ -17,7 +17,7 @@ use std::path::Path;
 pub use builder::{SceneExportResult, SceneExporterConfig};
 use mtk_model::BakedModelDatabase;
 use mtk_texture::AtlasAddressMap;
-use mtk_voxel::SparseVoxelPayload;
+use mtk_voxel_storage::SparseVoxelPayload;
 pub use source::{
     AtlasLayerSource, BiomeAssetSource, CtmAssetSource, EntityAssetSource, SceneAtlasSource,
     SceneSourceCapabilities,
@@ -35,7 +35,7 @@ pub enum CtmMode<'a> {
     /// Automatically load CTM rules from the asset cache/source if present.
     Auto,
     /// Use an explicit slice of CTM rules (overriding the cache).
-    Explicit(&'a [mtk_resource::CtmRule]),
+    Explicit(&'a [mtk_ctm::CtmRule]),
 }
 
 /// Request structure encapsulating all parameters for building or exporting a scene interchange package.
@@ -55,16 +55,15 @@ pub(crate) fn build_scene_interchange<S: SceneAtlasSource>(
     req: SceneExportRequest<'_, S>,
 ) -> Result<SceneExportResult, PackageError> {
     // 1. Resolve source CTM rules based on the explicit CtmMode
-    let effective_ctm_rules: Option<Vec<mtk_resource::CtmRule>> = match req.ctm_mode {
+    let effective_ctm_rules: Option<Vec<mtk_ctm::CtmRule>> = match req.ctm_mode {
         CtmMode::Disabled => None,
         CtmMode::Auto => match req.atlas_source.get_ctm_rules_json() {
             Ok(Some(json)) => {
-                let rules: Vec<mtk_resource::CtmRule> =
-                    serde_json::from_str(&json).map_err(|e| {
-                        PackageError::Resource(mtk_resource::ResourceError::NotFound(format!(
-                            "Corrupted CTM rules JSON in asset source: {e}"
-                        )))
-                    })?;
+                let rules: Vec<mtk_ctm::CtmRule> = serde_json::from_str(&json).map_err(|e| {
+                    PackageError::Resource(mtk_resource::ResourceError::NotFound(format!(
+                        "Corrupted CTM rules JSON in asset source: {e}"
+                    )))
+                })?;
                 Some(rules)
             }
             Ok(None) => None,
@@ -230,14 +229,14 @@ pub struct SceneCacheExportOptions<'a> {
     pub mip_level: u32,
     pub dynamic_entity_atlases: Option<&'a HashMap<u16, Vec<u8>>>,
     pub dynamic_entity_slots: Option<&'a HashMap<String, (u16, u16)>>,
-    pub ctm_rules: Option<&'a [mtk_resource::CtmRule]>,
+    pub ctm_rules: Option<&'a [mtk_ctm::CtmRule]>,
     pub enable_ctm: Option<bool>,
 }
 
 /// End-to-end export from a live `VoxelPointCloud` and an open `AssetCacheReader`.
 pub fn export_scene_package_from_cache(
     output_path: impl AsRef<Path>,
-    point_cloud: &mtk_voxel::VoxelPointCloud,
+    point_cloud: &mtk_voxel_storage::VoxelPointCloud,
     asset_cache: &mut crate::cache::AssetCacheReader,
     opts: SceneCacheExportOptions<'_>,
 ) -> Result<SceneExportResult, PackageError> {

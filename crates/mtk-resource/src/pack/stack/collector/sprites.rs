@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::atlas::{AtlasDefinition, AtlasSource};
-use crate::ctm::CtmRule;
 use crate::error::ResourceError;
 use crate::identifier::ResourceLocation;
 
@@ -152,48 +151,6 @@ impl ResourcePackStack {
         }
 
         self.materialize_pending_sprites(pending)
-    }
-
-    /// Collect atlas sprites including all sub-tiles referenced by active CTM rules.
-    pub fn collect_sprites_including_ctm(
-        &self,
-        definition: &AtlasDefinition,
-        ctm_rules: &[CtmRule],
-    ) -> Result<Vec<DiscoveredSprite>, ResourceError> {
-        let mut results = self.collect_sprites_for_atlas(definition)?;
-        let mut seen: std::collections::HashSet<ResourceLocation> =
-            results.iter().map(|s| s.sprite_id.clone()).collect();
-
-        let mut extra_locs: Vec<ResourceLocation> = Vec::new();
-        for rule in ctm_rules {
-            for tile_loc in rule.tiles.iter().flatten() {
-                if seen.insert(tile_loc.clone()) {
-                    extra_locs.push(tile_loc.clone());
-                }
-            }
-        }
-        extra_locs.sort();
-
-        for tile_loc in extra_locs {
-            let companions = self.resolve_pbr_companions(&tile_loc)?;
-            if companions.albedo.is_some() {
-                results.push(DiscoveredSprite {
-                    sprite_id: tile_loc.clone(),
-                    texture_location: tile_loc,
-                    raw_albedo: companions.albedo,
-                    raw_normal: companions.normal,
-                    raw_specular: companions.specular,
-                    raw_overlay: companions.overlay,
-                    raw_emissive: companions.emissive,
-                    metadata: companions.mcmeta,
-                    emissive_metadata: companions.emissive_mcmeta,
-                    unstitch: None,
-                    palette: None,
-                });
-            }
-        }
-
-        Ok(results)
     }
 
     fn materialize_pending_sprites(

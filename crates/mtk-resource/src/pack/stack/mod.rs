@@ -6,7 +6,7 @@ pub use sprite::{DiscoveredSprite, PalettedPermutationSpec, PbrCompanions, Unsti
 
 use crate::atlas::AtlasDefinition;
 use crate::error::ResourceError;
-use crate::identifier::{ResourceFilterSection, ResourceLocation};
+use crate::identifier::ResourceLocation;
 use crate::pack::mcmeta::{
     PackCompatibility, PackFormat, PackFormatRange, VanillaVersionInfo,
     DEFAULT_CLIENT_RESOURCE_FORMAT,
@@ -180,7 +180,7 @@ impl ResourcePackStack {
                 return Ok(Some((idx, bytes)));
             }
             if let Some(filter) = pack.filter() {
-                if is_filtered_asset_path(filter, asset_path) {
+                if filter.is_filtered_asset_path(asset_path) {
                     return Ok(None);
                 }
             }
@@ -207,7 +207,7 @@ impl ResourcePackStack {
                 return Some(pack.name().to_string());
             }
             if let Some(filter) = pack.filter() {
-                if is_filtered_asset_path(filter, asset_path) {
+                if filter.is_filtered_asset_path(asset_path) {
                     return None;
                 }
             }
@@ -225,7 +225,7 @@ impl ResourcePackStack {
         for pack in self.packs.iter().rev() {
             if let Some(filter) = pack.filter() {
                 if filter.is_active() {
-                    accumulated.retain(|path, _| !is_filtered_asset_path(filter, path));
+                    accumulated.retain(|path, _| !filter.is_filtered_asset_path(path));
                 }
             }
             for path in pack.list_files(prefix) {
@@ -393,20 +393,3 @@ impl ResourcePackStack {
         Ok(None)
     }
 }
-
-/// Maps an asset path to the resource id `pack.mcmeta` filters are written against.
-///
-/// `assets/minecraft/textures/block/stone.png` -> `minecraft:textures/block/stone.png`.
-fn asset_path_location(asset_path: &str) -> Option<ResourceLocation> {
-    let rest = asset_path.strip_prefix("assets/")?;
-    let (namespace, path) = rest.split_once('/')?;
-    Some(ResourceLocation::new(namespace, path))
-}
-
-/// Whether `filter` hides `asset_path` (paths outside `assets/` are never filtered).
-pub(crate) fn is_filtered_asset_path(filter: &ResourceFilterSection, asset_path: &str) -> bool {
-    asset_path_location(asset_path).is_some_and(|location| filter.is_filtered(&location))
-}
-
-#[cfg(test)]
-mod tests;

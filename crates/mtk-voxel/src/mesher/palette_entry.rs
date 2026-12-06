@@ -1,9 +1,10 @@
 //! Pre-resolved entry bundling all per-blockstate meshing metadata, model sources, and culling data.
 
 use mtk_core::{determine_block_offset_type, OffsetType};
+use mtk_ctm::CtmSolver;
 use mtk_cull::{is_non_mesh_placeholder_block, BlockCullMeta, FaceCuller};
 use mtk_model::{is_block_emissive, BlockState};
-use mtk_resource::{CtmSolver, ResourceLocation};
+use mtk_resource::ResourceLocation;
 use std::sync::Arc;
 
 use crate::mesher::shading::types::ModelFaceBuckets;
@@ -72,7 +73,7 @@ pub(crate) fn quad_corner_offsets(vertices: &[glam::Vec3; 4]) -> [[usize; 3]; 4]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_fluid_at(
     mesh: &mut mtk_core::MeshData,
-    padded: &crate::storage::PaddedVoxelArray,
+    padded: &crate::padded::PaddedVoxelArray,
     palette_entries: &[Arc<ResolvedPaletteEntry>],
     block_pos: glam::IVec3,
     (px, py, pz): (usize, usize, usize),

@@ -12,7 +12,7 @@ use mtk_package::{
 };
 use mtk_resource::ResourcePackStack;
 use mtk_texture::RgbaBuffer;
-use mtk_voxel::SparseVoxelPayload;
+use mtk_voxel_storage::SparseVoxelPayload;
 
 fn png16(rgb: [u8; 3]) -> Vec<u8> {
     let img = image::RgbaImage::from_pixel(16, 16, image::Rgba([rgb[0], rgb[1], rgb[2], 255]));
@@ -99,7 +99,7 @@ fn cache_and_scene_packages_expose_the_same_assets() {
     assert!(!cache.texture_names.is_empty(), "cache must carry textures");
 
     // 2. Scene package written from the same assets.
-    let mut point_cloud = mtk_voxel::VoxelPointCloud::new();
+    let mut point_cloud = mtk_voxel_storage::VoxelPointCloud::new();
     point_cloud.push_with_entity(
         [0.5, 0.5, 0.5],
         [0, 0, 0],

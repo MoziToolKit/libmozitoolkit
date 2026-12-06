@@ -19,8 +19,9 @@ use crate::mesher::palette_entry::{emit_fluid_at, ResolvedPaletteEntry};
 use crate::mesher::shading::{
     resolve_palette_meshing_data_for_state, ModelSource, PaletteMeshingData,
 };
-use crate::storage::{PaddedVoxelArray, SECTION_SIZE};
+use crate::padded::PaddedVoxelArray;
 use crate::types::MesherConfig;
+use mtk_voxel_storage::SECTION_SIZE;
 
 use emit_cube::emit_unit_cube_block;
 use emit_model::emit_model_block;
@@ -349,8 +350,8 @@ fn pre_resolve_block_entities(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::padded_index;
     use mtk_core::constants::voxel::PADDED_VOLUME;
+    use mtk_voxel_storage::padded_index;
 
     #[test]
     fn empty_flagged_section_with_block_entity_still_emits_geometry() {

@@ -3,10 +3,10 @@
 use std::sync::Arc;
 
 use js_sys::Uint8Array;
+use mtk_ctm::CtmSolver;
 use mtk_material::{BiomeResolver, VanillaColormaps};
 use mtk_model::BakedModelDatabase;
 use mtk_package::{PackageManifest, ScenePackageReader};
-use mtk_resource::CtmSolver;
 use mtk_texture::AtlasAddressMap;
 use mtk_voxel::VoxelWorld;
 use wasm_bindgen::prelude::*;

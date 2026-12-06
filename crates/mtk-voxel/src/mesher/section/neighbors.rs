@@ -5,7 +5,7 @@ use mtk_resource::ResourceLocation;
 use crate::mesher::ao::{calculate_face_ao, calculate_face_ao_float};
 use crate::mesher::palette_entry::{select_variant_faces, ResolvedPaletteEntry};
 use crate::mesher::shading::PaletteMeshingData;
-use crate::storage::PaddedVoxelArray;
+use crate::padded::PaddedVoxelArray;
 
 /// Read-only view of a single voxel `(px, py, pz)` and its 18×18×18 padded neighborhood.
 pub(super) struct PaddedNeighborView<'a> {

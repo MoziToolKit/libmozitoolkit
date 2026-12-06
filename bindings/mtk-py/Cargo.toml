@@ -18,8 +18,10 @@ mtk-cull = { workspace = true }
 mtk-model = { workspace = true }
 mtk-block-entity-textures = { workspace = true }
 mtk-resource = { workspace = true, features = ["zip"] }
+mtk-ctm = { workspace = true }
 mtk-texture = { workspace = true }
 mtk-material = { workspace = true }
+mtk-voxel-storage = { workspace = true }
 mtk-voxel = { workspace = true }
 mtk-sync = { workspace = true }
 mtk-save = { workspace = true }

@@ -14,8 +14,8 @@ use super::uv::{get_fluid_side_uvs, get_fluid_top_uvs};
 use super::FluidType;
 use crate::mesher::shading::ModelSource;
 use crate::mesher::SectionMesher;
-use crate::storage::VoxelStorage;
 use crate::types::MesherConfig;
+use mtk_voxel_storage::VoxelStorage;
 
 #[derive(Debug, Deserialize)]
 #[allow(dead_code)]
@@ -281,7 +281,7 @@ fn test_verify_100_percent_match_against_blender_mozi_toolkit() {
             world.set_block(parts[0], parts[1], parts[2], state, None);
         }
 
-        let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+        let padded = crate::padded::get_section_padded_array(&world, IVec3::new(0, 0, 0));
         let mesh =
             SectionMesher::mesh_section(&padded, &culler, |_| ModelSource::None, &unwelded_config);
 

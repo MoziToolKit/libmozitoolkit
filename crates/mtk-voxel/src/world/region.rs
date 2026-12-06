@@ -12,10 +12,9 @@ use glam::IVec3;
 use mtk_core::MeshData;
 
 use crate::mesher::{DeltaMesher, SectionMesher};
-use crate::storage::{
-    block_index, PaddedVoxelArray, SectionBiomes, SectionStorage, VoxelPointCloud,
-};
-use crate::types::VoxelError;
+use crate::padded::PaddedVoxelArray;
+use mtk_voxel_storage::VoxelError;
+use mtk_voxel_storage::{block_index, SectionBiomes, SectionStorage, VoxelPointCloud};
 
 use super::assembly::assemble_section_meshes;
 use super::sync::NEIGHBOUR_OFFSETS_26;
@@ -151,7 +150,7 @@ impl VoxelWorld {
         region_secs.sort_unstable_by_key(|c| (c.x, c.y, c.z));
         let padded: Vec<PaddedVoxelArray> = region_secs
             .iter()
-            .map(|&c| self.storage.get_section_padded_array(c))
+            .map(|&c| crate::padded::get_section_padded_array(&self.storage, c))
             .collect();
         let db_opt = self.model_db.as_deref();
         let model_lookup = |state: &str| Self::model_source_for_state(db_opt, state);
@@ -286,7 +285,7 @@ impl VoxelWorld {
             if !missing_coords.is_empty() {
                 let padded: Vec<PaddedVoxelArray> = missing_coords
                     .iter()
-                    .map(|&coord| self.storage.get_section_padded_array(coord))
+                    .map(|&coord| crate::padded::get_section_padded_array(&self.storage, coord))
                     .collect();
                 let extra = SectionMesher::mesh_sections_parallel_with_source_and_progress(
                     &padded,
@@ -382,7 +381,7 @@ impl VoxelWorld {
             .collect();
         Ok(VoxelPointCloud::extract_sections_from_storage(
             &self.storage,
-            &self.config,
+            &self.config.to_transform(),
             &section_coords,
         ))
     }

@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use mtk_model::{
     BakedModelDatabase, BlockEntityData, BuiltinModelRegistry, StaticEntityData, StaticEntityKind,
 };
-use mtk_voxel::{FluidType, SparseVoxelPayload};
+use mtk_voxel_storage::SparseVoxelPayload;
 
 /// Collected asset identifiers needed by the scene.
 #[derive(Debug, Default, Clone)]
@@ -18,7 +18,7 @@ pub struct NeededSceneAssets {
     /// Unique blockstates referenced in the sparse voxel grid.
     pub needed_blockstates: BTreeSet<String>,
     /// Relevant tree-shaken CTM rules for this scene.
-    pub shaken_ctm_rules: Vec<mtk_resource::CtmRule>,
+    pub shaken_ctm_rules: Vec<mtk_ctm::CtmRule>,
     /// Relevant tree-shaken painting variant definitions referenced by paintings in this scene.
     pub shaken_painting_variants: BTreeMap<String, serde_json::Value>,
 }
@@ -28,7 +28,7 @@ pub struct NeededSceneAssets {
 pub fn collect_needed_assets(
     voxels: &SparseVoxelPayload,
     source_models: &BakedModelDatabase,
-    source_ctm_rules: Option<&[mtk_resource::CtmRule]>,
+    source_ctm_rules: Option<&[mtk_ctm::CtmRule]>,
     source_painting_variants: Option<&BTreeMap<String, serde_json::Value>>,
 ) -> NeededSceneAssets {
     let mut needed_textures = BTreeSet::new();
@@ -195,27 +195,23 @@ fn collect_blockstate_assets(
         collect_baked_model_textures(&builtin, needed_textures);
     }
 
-    let fluid_type = FluidType::from_name(state).or_else(|| {
-        if state.contains("waterlogged=true")
-            || state.contains("seagrass")
-            || state.contains("kelp")
-        {
-            Some(FluidType::Water)
-        } else {
-            None
-        }
-    });
-    if let Some(fluid) = fluid_type {
-        match fluid {
-            FluidType::Water => {
-                needed_textures.insert("minecraft:block/water_still".to_string());
-                needed_textures.insert("minecraft:block/water_flow".to_string());
-            }
-            FluidType::Lava => {
-                needed_textures.insert("minecraft:block/lava_still".to_string());
-                needed_textures.insert("minecraft:block/lava_flow".to_string());
-            }
-        }
+    let base_name = state
+        .strip_prefix("minecraft:")
+        .unwrap_or(state)
+        .split('[')
+        .next()
+        .unwrap_or("");
+    let clean_fluid = base_name.strip_prefix("flowing_").unwrap_or(base_name);
+    if clean_fluid == "water"
+        || state.contains("waterlogged=true")
+        || state.contains("seagrass")
+        || state.contains("kelp")
+    {
+        needed_textures.insert("minecraft:block/water_still".to_string());
+        needed_textures.insert("minecraft:block/water_flow".to_string());
+    } else if clean_fluid == "lava" {
+        needed_textures.insert("minecraft:block/lava_still".to_string());
+        needed_textures.insert("minecraft:block/lava_flow".to_string());
     }
 
     if let Some(color) = mtk_model::banner::extract_banner_color_from_state(state) {

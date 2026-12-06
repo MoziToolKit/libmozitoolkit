@@ -20,9 +20,8 @@ use mtk_material::BiomeResolver;
 use mtk_sync::{
     compute_sparse_state_hash_for_storage, LiveSyncSession, Packet, SyncDecision, SyncLifecycle,
 };
-use mtk_voxel::{
-    MesherConfig, ModelSource, SectionBiomes, SectionMesher, SectionStorage, VoxelStorage,
-};
+use mtk_voxel::{MesherConfig, ModelSource, SectionMesher};
+use mtk_voxel_storage::{SectionBiomes, SectionStorage, VoxelStorage};
 
 const DIMENSION: &str = "minecraft:overworld";
 const CHUNK_SIZE: usize = 256 * 1024;
@@ -484,7 +483,7 @@ fn assert_mesh_tint_equal(expected: &VoxelStorage, actual: &VoxelStorage) {
 
     for coord in coords {
         let mesh_of = |storage: &VoxelStorage| {
-            let padded = storage.get_section_padded_array(coord);
+            let padded = mtk_voxel::get_section_padded_array(storage, coord);
             SectionMesher::mesh_section(&padded, &culler, |_| ModelSource::None, &config)
         };
         let a = tint_attributes(&mesh_of(expected));

@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 
 use glam::IVec3;
 use mtk_core::constants::voxel::{block_index, SECTION_VOLUME};
-use mtk_voxel::SectionStorage;
+use mtk_voxel_storage::SectionStorage;
 
 use super::fixups::apply_post_pass_fixups;
 use super::upgrade::{upgrade_block_state, UpgradeContext};

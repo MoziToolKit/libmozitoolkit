@@ -15,8 +15,8 @@ use crate::mesher::shading::{
     resolve_model_face_overlays, resolve_model_face_shading, sample_quad_corner_biome_tints,
     PaletteMeshingData, PreResolvedModelFace, PreResolvedObjFace, ResolvedFaceOutput,
 };
-use crate::storage::padded_index;
 use crate::types::MesherConfig;
+use mtk_voxel_storage::padded_index;
 
 use super::neighbors::PaddedNeighborView;
 use super::VoxelEmitParams;

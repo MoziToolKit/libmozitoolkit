@@ -1,6 +1,6 @@
 //! OptiFine / Continuity Connected Textures (CTM) Python bindings.
 
-use mtk_resource::CtmSolver;
+use mtk_ctm::CtmSolver;
 use pyo3::prelude::*;
 use std::sync::Arc;
 

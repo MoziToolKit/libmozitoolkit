@@ -3,7 +3,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use glam::IVec3;
-use mtk_voxel::SectionStorage;
+use mtk_voxel_storage::SectionStorage;
 
 use super::plan::BoxSelectionBounds;
 use super::region_io::{parse_and_clip_chunk_sections, parse_and_clip_chunk_static_entities};

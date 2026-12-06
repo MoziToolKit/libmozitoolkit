@@ -48,7 +48,7 @@ pub fn resolve_palette_meshing_data_for_state<'a>(
     source: &ModelSource<'a>,
     config: &MesherConfig,
 ) -> PaletteMeshingData {
-    let clean_block = mtk_resource::extract_block_name(state_str);
+    let clean_block = mtk_ctm::extract_block_name(state_str);
 
     match source {
         ModelSource::Single(baked) => {

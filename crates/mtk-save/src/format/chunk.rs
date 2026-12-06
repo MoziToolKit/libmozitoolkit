@@ -3,10 +3,10 @@ use crate::legacy::upgrade::UpgradeContext;
 use crate::nbt::{Nbt, NbtCompound};
 use glam::IVec3;
 use mtk_core::constants::voxel::{block_index, SECTION_VOLUME};
-use mtk_voxel::SectionStorage;
+use mtk_voxel_storage::SectionStorage;
 use std::io::Cursor;
 
-pub(crate) use mtk_voxel::SectionBiomes;
+pub(crate) use mtk_voxel_storage::SectionBiomes;
 
 /// Formats a blockstate and its properties into a canonical sorted, DataVersion-upgraded string
 /// bounded by `ctx`.

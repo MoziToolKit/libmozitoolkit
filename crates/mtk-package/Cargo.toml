@@ -13,8 +13,9 @@ mtk-core = { workspace = true }
 mtk-material = { workspace = true }
 mtk-model = { workspace = true }
 mtk-resource = { workspace = true }
+mtk-ctm = { workspace = true }
 mtk-texture = { workspace = true }
-mtk-voxel = { workspace = true }
+mtk-voxel-storage = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 postcard = { workspace = true }

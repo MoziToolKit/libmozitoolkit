@@ -7,7 +7,8 @@ use libmtk::{precompile_all_assets, PrecompileConfig};
 use mtk_cull::FaceCuller;
 use mtk_package::AssetCacheReader;
 use mtk_resource::{DirectoryPack, MemoryPack, ResourcePackStack, ZipPack};
-use mtk_voxel::{MesherConfig, SectionMesher, VoxelStorage};
+use mtk_voxel::{MesherConfig, SectionMesher};
+use mtk_voxel_storage::VoxelStorage;
 
 fn make_solid_png(rgba: [u8; 4]) -> Vec<u8> {
     let img = image::RgbaImage::from_pixel(16, 16, image::Rgba(rgba));
@@ -184,11 +185,11 @@ map_Kd testmod:entity/widget
 
     let coords = world.get_all_non_empty_sections();
     assert_eq!(coords.len(), 1);
-    let padded = world.get_section_padded_array(coords[0]);
+    let padded = mtk_voxel::get_section_padded_array(&world, coords[0]);
     let culler = FaceCuller::default();
     let mesher_cfg = MesherConfig {
         atlas_address_map: Some(atlas_map),
-        weld_mode: mtk_voxel::WeldMode::None,
+        weld_mode: mtk_voxel_storage::WeldMode::None,
         ..Default::default()
     };
     let mesh =
@@ -327,13 +328,13 @@ fn test_real_obj_mod_jars_if_present() {
 
     let coords = world.get_all_non_empty_sections();
     assert_eq!(coords.len(), 1);
-    let padded = world.get_section_padded_array(coords[0]);
+    let padded = mtk_voxel::get_section_padded_array(&world, coords[0]);
     let culler = FaceCuller::default();
 
     for weld_mode in [
-        mtk_voxel::WeldMode::None,
-        mtk_voxel::WeldMode::Manifold,
-        mtk_voxel::WeldMode::PerVertex,
+        mtk_voxel_storage::WeldMode::None,
+        mtk_voxel_storage::WeldMode::Manifold,
+        mtk_voxel_storage::WeldMode::PerVertex,
     ] {
         let mesher_cfg = MesherConfig {
             atlas_address_map: Some(Arc::clone(&atlas_map)),
@@ -352,7 +353,7 @@ fn test_real_obj_mod_jars_if_present() {
             .iter()
             .all(|p| p[0].is_finite() && p[1].is_finite() && p[2].is_finite()));
 
-        if weld_mode != mtk_voxel::WeldMode::None {
+        if weld_mode != mtk_voxel_storage::WeldMode::None {
             let mut seen_tris = HashSet::new();
             for tri in mesh.indices.as_chunks::<3>().0 {
                 let mut key = [tri[0], tri[1], tri[2]];

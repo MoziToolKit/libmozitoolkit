@@ -155,7 +155,7 @@ fn precompile_all_assets_inner(
             }
 
             // Extract CTM rules from active stack once and reuse them during atlas baking
-            let ctm_rules = stack.load_ctm_rules()?;
+            let ctm_rules = mtk_ctm::load_ctm_rules(stack)?;
             if !ctm_rules.is_empty() {
                 let ctm_json = serde_json::to_string(&ctm_rules).map_err(MtkError::Json)?;
                 writer.add_str_chunk(

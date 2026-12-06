@@ -268,7 +268,7 @@ where
 /// across a batch of mesh faces using a `VoxelStorage` container.
 #[allow(clippy::too_many_arguments)]
 pub fn compute_mesh_biome_attributes_from_storage(
-    storage: &crate::storage::VoxelStorage,
+    storage: &mtk_voxel_storage::VoxelStorage,
     face_texture_keys: &[String],
     block_xs: &[i32],
     block_ys: &[i32],

@@ -12,7 +12,8 @@ use std::sync::{Arc, RwLock};
 use crossbeam_channel::unbounded;
 use mtk_sync::unstable::testing::{check_debounced_remesh, SessionState};
 use mtk_sync::{SyncEvent, SyncLifecycle};
-use mtk_voxel::{MesherConfig, VoxelWorld, WeldMode};
+use mtk_voxel::{MesherConfig, VoxelWorld};
+use mtk_voxel_storage::WeldMode;
 
 fn assert_no_duplicate_positions(mesh: &mtk_core::MeshData) {
     let mut seen = HashSet::new();

@@ -9,9 +9,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use mtk_ctm::CtmSolver;
 use mtk_material::{BiomeResolver, VanillaColormaps};
 use mtk_model::BakedModelDatabase;
-use mtk_resource::CtmSolver;
 use mtk_texture::{AtlasAddressMap, RgbaBuffer};
 
 use crate::container::{MtkPackageReader, PackageProfile};
@@ -156,7 +156,7 @@ impl AssetBundle {
     }
 
     /// Sparse voxels, for the scene profile.
-    pub fn sparse_voxels(&self) -> Result<mtk_voxel::SparseVoxelPayload, PackageError> {
+    pub fn sparse_voxels(&self) -> Result<mtk_voxel_storage::SparseVoxelPayload, PackageError> {
         self.contents().sparse_voxels()
     }
 }

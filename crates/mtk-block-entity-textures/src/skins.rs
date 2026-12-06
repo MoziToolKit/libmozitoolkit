@@ -8,7 +8,8 @@ use mtk_resource::skin::{
     candidate_skin_urls, clean_player_name, clean_uuid, derive_skin_key, is_valid_player_skin_png,
 };
 use mtk_texture::AtlasAddressMap;
-use mtk_voxel::{PendingSkinRequest, VoxelStorage};
+use mtk_voxel::PendingSkinRequest;
+use mtk_voxel_storage::VoxelStorage;
 
 use crate::{flatten_block_entity, is_in_static_atlas, local_to_world, BlockEntityTextures};
 

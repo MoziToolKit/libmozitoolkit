@@ -6,7 +6,11 @@
 //! point at an unpacked client. Asserting the *layout* rules is both version-independent and
 //! actually executed.
 
-use mtk_voxel::{VoxelStorage, DEBUG_WORLD_Y};
+use mtk_voxel::{
+    create_debug_world_from_dir, create_debug_world_from_model_db,
+    create_debug_world_from_pack_stack, create_debug_world_from_states, DEBUG_WORLD_Y,
+};
+use mtk_voxel_storage::VoxelError;
 
 fn synthetic_states(count: usize) -> Vec<String> {
     let mut states = Vec::with_capacity(count);
@@ -21,7 +25,7 @@ fn synthetic_states(count: usize) -> Vec<String> {
 #[test]
 fn the_layout_matches_vanilla_debug_level_source() {
     let states = synthetic_states(40);
-    let storage = VoxelStorage::create_debug_world_from_states(&states).expect("debug world");
+    let storage = create_debug_world_from_states(&states).expect("debug world");
 
     let grid_width = (40f32).sqrt().ceil() as i32; // 7
     let grid_height = ((40f32) / (grid_width as f32)).ceil() as i32; // 6
@@ -60,7 +64,7 @@ fn air_states_are_skipped_but_keep_their_grid_slot() {
         "minecraft:cave_air".to_string(),
         "minecraft:granite".to_string(),
     ];
-    let storage = VoxelStorage::create_debug_world_from_states(&states).expect("debug world");
+    let storage = create_debug_world_from_states(&states).expect("debug world");
     let grid_width = (4f32).sqrt().ceil() as i32; // 2
 
     assert_eq!(
@@ -85,8 +89,8 @@ fn air_states_are_skipped_but_keep_their_grid_slot() {
 #[test]
 fn generation_is_deterministic() {
     let states = synthetic_states(24);
-    let first = VoxelStorage::create_debug_world_from_states(&states).expect("debug world");
-    let second = VoxelStorage::create_debug_world_from_states(&states).expect("debug world");
+    let first = create_debug_world_from_states(&states).expect("debug world");
+    let second = create_debug_world_from_states(&states).expect("debug world");
     assert_eq!(first.get_bounds(), second.get_bounds());
     assert_eq!(
         first.get_all_non_empty_sections(),
@@ -102,8 +106,7 @@ fn the_real_blockstate_set_follows_the_same_layout() {
         mtk_testkit::skip("no unpacked jar (set MTK_TEST_ASSETS or place ../Minecraft_Source)");
         return;
     };
-    let storage =
-        VoxelStorage::create_debug_world_from_dir(&root).expect("debug world from real assets");
+    let storage = create_debug_world_from_dir(&root).expect("debug world from real assets");
 
     let (min_x, min_y, min_z, size_x, size_y, size_z) = storage.get_bounds();
     assert_eq!((min_x, min_y, min_z), (0, DEBUG_WORLD_Y - 1, 0));
@@ -150,4 +153,46 @@ fn the_real_blockstate_set_follows_the_same_layout() {
             }
         }
     }
+}
+
+#[test]
+fn test_pure_code_debug_world_from_states() {
+    let sample_states = vec![
+        "minecraft:air".to_string(),
+        "minecraft:stone".to_string(),
+        "minecraft:granite".to_string(),
+        "minecraft:oak_stairs[facing=north,half=bottom,shape=straight]".to_string(),
+        "minecraft:oak_stairs[facing=south,half=bottom,shape=straight]".to_string(),
+        "minecraft:oak_slab[type=bottom]".to_string(),
+    ];
+
+    let storage = create_debug_world_from_states(&sample_states)
+        .expect("Should generate debug world from states");
+
+    let (_min_x, min_y, _min_z, size_x, size_y, size_z) = storage.get_bounds();
+    assert_eq!(min_y, 69);
+    assert_eq!(size_y, 3);
+    assert!(size_x > 0);
+    assert!(size_z > 0);
+
+    assert_eq!(storage.get_block(1, 70, 1), "minecraft:air");
+    assert_eq!(storage.get_block(1, 70, 3), "minecraft:stone");
+}
+
+#[test]
+fn test_debug_world_gates_reject_missing_assets() {
+    let empty_states: Vec<String> = Vec::new();
+    let res_states = create_debug_world_from_states(&empty_states);
+    assert!(matches!(res_states, Err(VoxelError::MissingAssets(_))));
+
+    let empty_stack = mtk_resource::ResourcePackStack::new();
+    let res_stack = create_debug_world_from_pack_stack(&empty_stack);
+    assert!(matches!(
+        res_stack,
+        Err(VoxelError::MissingVanillaBasePack(_))
+    ));
+
+    let empty_db = mtk_model::BakedModelDatabase::new();
+    let res_db = create_debug_world_from_model_db(&empty_db);
+    assert!(matches!(res_db, Err(VoxelError::MissingAssets(_))));
 }

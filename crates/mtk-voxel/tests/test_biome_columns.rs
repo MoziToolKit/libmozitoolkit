@@ -6,7 +6,8 @@
 //! can never drift from the documented smoothing.
 
 use glam::IVec3;
-use mtk_voxel::{get_smoothed_column_biome, SmoothedBiomeColumn, VoxelStorage};
+use mtk_voxel::{get_smoothed_column_biome, SmoothedBiomeColumn};
+use mtk_voxel_storage::VoxelStorage;
 
 /// Mirrors the padding/clamping rule: samples never escape the explicit selection.
 fn reference_column(storage: &VoxelStorage, wx: i32, y: i32, wz: i32) -> SmoothedBiomeColumn {
@@ -63,7 +64,7 @@ fn horizontal_biomes_match_the_reference_kernel() {
 
     // Both sections of the bottom layer: the 5x5 kernel reaches across the section border.
     for sector in [IVec3::new(0, 0, 0), IVec3::new(1, 0, 0)] {
-        let padded = storage.get_section_padded_array(sector);
+        let padded = mtk_voxel::get_section_padded_array(&storage, sector);
         let columns = section_columns(&padded);
         assert_eq!(columns.len(), 256, "2D sections keep one column per x/z");
 
@@ -106,7 +107,7 @@ fn vertical_biomes_match_the_reference_kernel_per_quart_layer() {
         }
     }
 
-    let padded = storage.get_section_padded_array(IVec3::new(0, 0, 0));
+    let padded = mtk_voxel::get_section_padded_array(&storage, IVec3::new(0, 0, 0));
     let columns = section_columns(&padded);
     assert_eq!(columns.len(), 1024, "3D sections keep one column per quart");
 

@@ -1,11 +1,11 @@
 use glam::Vec3;
-pub use mtk_core::{CoordinateSystem, WeldMode};
-use mtk_resource::CtmSolver;
+use mtk_core::{CoordinateSystem, WeldMode};
+use mtk_ctm::CtmSolver;
 use mtk_texture::AtlasAddressMap;
+use mtk_voxel_storage::VoxelTransform;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use thiserror::Error;
 
 /// Strategy for handling unknown blocks (blocks without models or textures in model_db/atlas).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -95,41 +95,28 @@ impl Default for MesherConfig {
 }
 
 impl MesherConfig {
+    /// Extracts the coordinate-system and origin-centering transform used by storage/point-cloud conversion.
+    #[inline]
+    pub fn to_transform(&self) -> VoxelTransform {
+        VoxelTransform {
+            coordinate_system: self.coordinate_system,
+            origin_centered: self.origin_centered,
+            selection_bounds: self.selection_bounds,
+        }
+    }
+
     /// Converts a 3D vertex position in Minecraft coordinates `(x, y, z)`
     /// to the configured target coordinate system, taking into account origin centering.
     #[inline]
     pub fn transform_position(&self, pos: Vec3) -> Vec3 {
-        let centered = if self.origin_centered {
-            if let Some((min, size)) = self.selection_bounds {
-                let cx = min[0] as f32 + size[0] as f32 / 2.0;
-                let by = min[1] as f32;
-                let cz = min[2] as f32 + size[2] as f32 / 2.0;
-                Vec3::new(pos.x - cx, pos.y - by, pos.z - cz)
-            } else {
-                pos
-            }
-        } else {
-            pos
-        };
-
-        match self.coordinate_system {
-            CoordinateSystem::Minecraft => centered,
-            CoordinateSystem::ZUpRightHanded => {
-                mtk_core::mc_world_to_z_up(centered.x, centered.y, centered.z)
-            }
-            CoordinateSystem::YUpRightHanded => centered,
-        }
+        self.to_transform().transform_position(pos)
     }
 
     /// Converts a direction vector (normal) to the configured target coordinate system.
     /// Direction vectors are rotated/axis-swapped, but never translated by origin.
     #[inline]
     pub fn transform_direction(&self, dir: Vec3) -> Vec3 {
-        match self.coordinate_system {
-            CoordinateSystem::Minecraft => dir,
-            CoordinateSystem::ZUpRightHanded => mtk_core::mc_world_to_z_up(dir.x, dir.y, dir.z),
-            CoordinateSystem::YUpRightHanded => dir,
-        }
+        self.to_transform().transform_direction(dir)
     }
 
     /// Returns `true` when all geometry- and shading-affecting meshing options match `other`.
@@ -152,25 +139,6 @@ impl MesherConfig {
     }
 }
 
-/// Errors that can occur during voxel storage or meshing operations.
-#[derive(Debug, Error)]
-pub enum VoxelError {
-    #[error("Thread pool error: {0}")]
-    ThreadPoolError(String),
-    #[error("Coordinate out of bounds: ({0}, {1}, {2})")]
-    OutOfBounds(i32, i32, i32),
-    #[error("Malformed snapshot data: {0}")]
-    MalformedSnapshot(String),
-    #[error("Invalid point cloud data: {0}")]
-    InvalidPointCloud(String),
-    #[error("Missing vanilla base pack: {0}")]
-    MissingVanillaBasePack(String),
-    #[error("Missing assets: {0}")]
-    MissingAssets(String),
-    #[error("Invalid region_chunks size: {0} (must be >= 1)")]
-    InvalidRegionSize(i32),
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,6 +148,28 @@ mod tests {
             coordinate_system: system,
             origin_centered: false,
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn test_all_coordinate_systems_preserve_handedness() {
+        for system in [
+            CoordinateSystem::Minecraft,
+            CoordinateSystem::ZUpRightHanded,
+            CoordinateSystem::YUpRightHanded,
+        ] {
+            let c = cfg(system);
+            let ex = c.transform_direction(Vec3::X);
+            let ey = c.transform_direction(Vec3::Y);
+            let ez = c.transform_direction(Vec3::Z);
+            let cross = ex.cross(ey);
+            assert!(
+                cross.abs_diff_eq(ez, 1e-6),
+                "Coordinate system {:?} is not right-handed: X×Y={:?}, Z={:?}",
+                system,
+                cross,
+                ez
+            );
         }
     }
 
@@ -195,36 +185,10 @@ mod tests {
     #[test]
     fn test_z_up_maps_mc_to_east_north_up() {
         let c = cfg(CoordinateSystem::ZUpRightHanded);
-        // MC +Z (South) becomes -Y (North); MC +Y (Up) becomes +Z (Up).
         assert_eq!(
             c.transform_position(Vec3::new(1.0, 2.0, 3.0)),
             Vec3::new(1.0, -3.0, 2.0)
         );
-    }
-
-    /// Every supported output basis must remain right-handed (determinant +1) so that
-    /// face winding and normals are never mirrored.
-    #[test]
-    fn test_all_coordinate_systems_preserve_handedness() {
-        for system in [
-            CoordinateSystem::Minecraft,
-            CoordinateSystem::ZUpRightHanded,
-            CoordinateSystem::YUpRightHanded,
-        ] {
-            let c = cfg(system);
-            let ex = c.transform_direction(Vec3::X);
-            let ey = c.transform_direction(Vec3::Y);
-            let ez = c.transform_direction(Vec3::Z);
-            // In a right-handed basis, X × Y == Z.
-            let cross = ex.cross(ey);
-            assert!(
-                cross.abs_diff_eq(ez, 1e-6),
-                "Coordinate system {:?} is not right-handed: X×Y={:?}, Z={:?}",
-                system,
-                cross,
-                ez
-            );
-        }
     }
 
     #[test]
@@ -232,7 +196,6 @@ mod tests {
         let mut c = cfg(CoordinateSystem::Minecraft);
         c.origin_centered = true;
         c.selection_bounds = Some(([0, 64, 0], [16, 16, 16]));
-        // Block center offset: (x - 8, y - 64, z - 8).
         assert_eq!(
             c.transform_position(Vec3::new(8.0, 70.0, 8.0)),
             Vec3::new(0.0, 6.0, 0.0)

@@ -1,5 +1,5 @@
 use mtk_model::{BakedModelDatabase, BlockEntityData};
-use mtk_voxel::SparseVoxelPayload;
+use mtk_voxel_storage::SparseVoxelPayload;
 
 use super::reader::ScenePackageReader;
 use super::writer::{write_scene_package, SceneWriteRequest};
@@ -164,7 +164,7 @@ fn test_scene_package_large_palette_roundtrip() {
         state_indices.push(i as i32);
     }
 
-    let cloud = mtk_voxel::VoxelPointCloud {
+    let cloud = mtk_voxel_storage::VoxelPointCloud {
         positions,
         block_x,
         block_y,

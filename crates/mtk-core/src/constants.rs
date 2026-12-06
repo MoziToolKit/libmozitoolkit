@@ -79,35 +79,3 @@ pub mod atlas {
 pub mod attributes {
     pub use crate::attributes::constants::*;
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use glam::Vec2;
-
-    #[test]
-    fn test_voxel_constants() {
-        assert_eq!(voxel::SECTION_SIZE, 16);
-        assert_eq!(voxel::SECTION_VOLUME, 4096);
-        assert_eq!(voxel::PADDED_SIZE, 18);
-        assert_eq!(voxel::PADDED_VOLUME, 5832);
-        assert_eq!(voxel::block_index(0, 0, 0), 0);
-        assert_eq!(voxel::block_index(1, 0, 0), 256);
-        assert_eq!(voxel::block_index(0, 1, 0), 16);
-        assert_eq!(voxel::block_index(0, 0, 1), 1);
-        assert_eq!(voxel::block_index(15, 15, 15), 4095);
-    }
-
-    #[test]
-    fn test_geometry_constants() {
-        assert_eq!(geometry::FULL_FACE_RECT.min, Vec2::ZERO);
-        assert_eq!(geometry::FULL_FACE_RECT.max, Vec2::ONE);
-        assert_eq!(geometry::EMPTY_FACE_RECT.min, Vec2::ZERO);
-        assert_eq!(geometry::EMPTY_FACE_RECT.max, Vec2::ZERO);
-    }
-
-    #[test]
-    fn test_fluid_constants() {
-        assert!((fluid::MAX_FLUID_HEIGHT - 8.0 / 9.0).abs() < 1e-6);
-    }
-}

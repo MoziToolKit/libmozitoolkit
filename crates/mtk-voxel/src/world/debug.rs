@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use mtk_cull::FaceCuller;
 use mtk_model::BakedModelDatabase;
+use mtk_voxel_storage::VoxelError;
 
-use crate::storage::VoxelStorage;
-use crate::types::{MesherConfig, VoxelError};
+use crate::types::MesherConfig;
 
 use super::VoxelWorld;
 
@@ -21,7 +21,7 @@ impl VoxelWorld {
         culler: Option<FaceCuller>,
         num_threads: Option<usize>,
     ) -> Result<Self, VoxelError> {
-        let storage = VoxelStorage::create_debug_world_from_model_db(model_db)?;
+        let storage = crate::debug_world::create_debug_world_from_model_db(model_db)?;
         let mut world = Self::from_storage(storage, config, culler, Some(Arc::clone(model_db)));
         world.num_threads = num_threads;
         Ok(world)
@@ -35,7 +35,7 @@ impl VoxelWorld {
         model_db: Option<Arc<BakedModelDatabase>>,
         num_threads: Option<usize>,
     ) -> Result<Self, VoxelError> {
-        let storage = VoxelStorage::create_debug_world_from_states(states)?;
+        let storage = crate::debug_world::create_debug_world_from_states(states)?;
         let mut world = Self::from_storage(storage, config, culler, model_db);
         world.num_threads = num_threads;
         Ok(world)
@@ -49,7 +49,7 @@ impl VoxelWorld {
         model_db: Option<Arc<BakedModelDatabase>>,
         num_threads: Option<usize>,
     ) -> Result<Self, VoxelError> {
-        let storage = VoxelStorage::create_debug_world_from_pack_stack(stack)?;
+        let storage = crate::debug_world::create_debug_world_from_pack_stack(stack)?;
         let mut world = Self::from_storage(storage, config, culler, model_db);
         world.num_threads = num_threads;
         Ok(world)

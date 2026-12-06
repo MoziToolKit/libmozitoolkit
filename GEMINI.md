@@ -69,7 +69,7 @@
 
 - **全量资产预烘焙**：Atlas 拼接、PBR 对齐与 Model Baking 由 `libmtk::prebake` 统一无头处理（版本由 `crates/mtk-package/src/schema/manifest.rs::ASSET_CACHE_FORMAT_VERSION` 唯一控制）。
 - **场景交换中间格式**：`.mtkscene` 读写、校验与导出由 `mtk-package` 统一编解码（版本由 `crates/mtk-package/src/schema/manifest.rs::SCENE_PACKAGE_FORMAT_VERSION` 唯一控制），包含：
-  1. 稀疏体素紧凑流 (`crates/mtk-voxel/src/storage/sparse.rs`)；
+  1. 稀疏体素紧凑流 (`crates/mtk-voxel-storage/src/sparse/mod.rs`)；
   2. 动态裁剪重装箱的自包含 Mini-Atlas（多通道 PBR 裁剪与 UV 并行重映射）；
   3. Tree-Shaken 方块模型库，实现脱离原版权威资产的便携场景独立分发与网格重构。
 - 格式版本只增不改。旧版本包直接拒绝；不写旧字段兼容读取、不写字段回退默认值、不写“读到旧包自动迁移”。
@@ -149,7 +149,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo check -p mtk-wasm --target wasm32-unknown-unknown
 
 # 4. DNA 独立性门禁 (mtk-blender-dna 严禁反向引入核心 crate，对应 CI `wheel-smoke` job)
-cargo tree -p mtk-blender-dna | grep -Eq 'mtk-(core|voxel|material|model|texture|resource)' && exit 1 || true
+cargo tree -p mtk-blender-dna | grep -Eq 'mtk-(core|ctm|voxel|voxel-storage|material|model|texture|resource)' && exit 1 || true
 
 # 5. 全工作区单元与集成测试 (对应 CI `test` job)
 #    自动消费 ../mc, ../26.2-Fabric.jar, ../SPBR-21.zip, ../mtk-save-world；
@@ -209,9 +209,11 @@ libmozitoolkit/
 │   ├── mtk-core/       -> 基础几何基元、Quad、MeshData、像素切分与挤出算子、跨平台 Profile
 │   ├── mtk-cull/       -> 6 向邻域遮挡状态机、2D 矩形差集切分
 │   ├── mtk-model/      -> BlockState 状态解析、1.21+ Block Model JSON 烘焙
-│   ├── mtk-voxel/      -> 16x16x16 体素存储、稀疏体素 (SparseVoxelStorage)、流体曲面、平滑 AO
+│   ├── mtk-voxel-storage/ -> 16x16x16 体素存储、VoxelPointCloud、稀疏体素 (`SparseVoxelPayload`)、统一体素源 (`VoxelSource`)
+│   ├── mtk-voxel/      -> 18x18x18 Padded Apron、流体曲面、平滑 AO、SectionMesher/VoxelWorld、未知方块与 Debug World 生成
 │   ├── mtk-sync/       -> RFC v3.1/v3.2 原生 WebSocket 同步客户端 (SyncClient) 与权威服务端 (LiveSyncServer) 控制面、增量流式编码与状态机
 │   ├── mtk-resource/   -> VFS、.mcmeta 动图元数据、原版 atlases/*.json 解析
+│   ├── mtk-ctm/        -> CTM 规则解析 (OptiFine/Continuity/Chisel/Fusion)、资源栈规则加载与 `CtmSolver` 求解
 │   ├── mtk-texture/    -> 矩形装箱 Stitcher、多类别 PBR 图集与 Overlay 烘焙
 │   ├── mtk-material/   -> 66 生物群系调色板引擎、规范 PBR 预解码、并行 UV
 │   ├── mtk-save/       -> Anvil MCA、NBT、存档空间切片

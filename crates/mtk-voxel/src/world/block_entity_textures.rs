@@ -15,8 +15,8 @@ use std::sync::Arc;
 
 use glam::IVec3;
 
-use crate::storage::VoxelStorage;
 use crate::world::VoxelWorld;
+use mtk_voxel_storage::VoxelStorage;
 
 /// Whether texture resolution may block on the network.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

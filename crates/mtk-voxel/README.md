@@ -5,7 +5,7 @@
 [![Rayon](https://img.shields.io/badge/Rayon-Parallel-red.svg)](https://github.com/rayon-rs/rayon)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](../../LICENSE)
 
-**`mtk-voxel`** 是 `libmozitoolkit` (`libmtk`) 套件中的核心体素（Voxel）几何引擎与空间存储 Crate。遵循 **无宿主依赖 (Host-Agnostic)**、**纯数据输入输出 (Data-In, Data-Out)** 与 **多源解耦** 架构原则，提供高吞吐 16×16×16 Chunk Section 紧凑体素存储、3D 稀疏世界容器、物理流体网格重建、平滑环境光遮蔽 (Smooth AO)、多源体素抽象以及多线程高性能网格化器 (Mesher)。
+**`mtk-voxel`** 是 `libmozitoolkit` (`libmtk`) 套件中的体素几何网格化引擎，消费 [`mtk-voxel-storage`](../mtk-voxel-storage/README.md) 提供的 `SectionStorage` / `VoxelStorage` / `VoxelPointCloud` / `SparseVoxelPayload` 纯存储原语，并向上提供 `PaddedVoxelArray` 边界垫片构建、物理流体网格重建、平滑环境光遮蔽 (Smooth AO)、多线程高性能网格化器 (`SectionMesher` / `DeltaMesher` / `VoxelWorld`)、Debug World 生成与未知方块检测。
 
 ---
 
@@ -71,13 +71,16 @@
 
 | 模块路径 | 职责与功能 |
 | :--- | :--- |
-| **`storage`**               | 16×16×16 单区块切片存储 (`SectionStorage`)、3D 稀疏世界容器 (`VoxelStorage`)、全量无剔除体素点云 (`VoxelPointCloud`)、伴生点云源 (`PointCloudVoxelSource`)、场景交换载荷 (`SparseVoxelPayload`, `SparseVoxelColumns`) 与密集 3D Biome (`SectionBiomes`)。 |
-| **`source`**                | 统一体素源抽象 Trait：`VoxelReader`、`VoxelWriter`、`VoxelSource` 及批量灌流管线 `ingest_from_source`。 |
+| **`padded`**                | `PaddedVoxelArray`（18×18×18 边界采样垫片）以及 `build_section_padded_array` / `get_section_padded_array`。 |
 | **`mesher`**                | 高性能区块网格化器 (`SectionMesher`)、增量网格化器 (`DeltaMesher`) 与模型数据源枚举 (`ModelSource`)。 |
 | **`fluid`**                 | 流体类型枚举 (`FluidType`) 与流体 UV 修复算子 (`repair_quad_fluid_uv`, `batch_repair_fluid_uv`, `repair_mesh_fluid_uv_inplace`, `get_fluid_top_uvs`, `get_fluid_side_uvs`)。 |
 | **`biome`**                 | 5×5 (R=2) 盒式平滑生物群系柱计算 (`SmoothedBiomeColumn`)、`get_smoothed_column_biome` 与 `get_point_column_biome`。 |
+| **`debug_world`**           | 纯代码生成规范 Minecraft Debug World：`create_debug_world_from_states`、`create_debug_world_from_pack_stack`、`create_debug_world_from_model_db`、`create_debug_world_from_dir`。 |
+| **`unknown`**               | 缺失模型或贴图的未知方块诊断：`scan_unknown_blockstates`、`scan_unknown_blocks_in_sections`、`scan_unknown_blocks_in_storage`、`scan_unknown_blocks_in_point_cloud`。 |
 | **`world`**                 | 统一 3D 场景引擎 (`VoxelWorld`)，封装存储管理、Rayon 并行重建、物理进度实时汇报 (`rebuild_all_with_progress`)、显式线程池配置 (`num_threads`)、单阶段流式跨区块缝合 (`merge_welded_sections`)、增量重建的 Section 边界缝合 (`merge_welded_sections_filtered`，保证 `rebuild_dirty` 与 `rebuild_all` 拓扑一致)、Section 增量网格缓存与清空 (`clear_cache`)、动态资产热重载 (`hot_reload_assets`)、使用图集 Chunk 追踪 (`used_chunk_ids`) 与多源摄取。 |
-| **`types`**                 | 配置参数 `MesherConfig`、坐标系枚举 `CoordinateSystem` 与错误类型 `VoxelError`。 |
+| **`types`**                 | 网格化配置 `MesherConfig`（含 `to_transform() -> VoxelTransform`）与未知方块策略 `UnknownBlockStrategy`。 |
+
+> 纯体素容器与源抽象（`SectionStorage`, `SectionBiomes`, `VoxelStorage`, `VoxelPointCloud`, `SparseVoxelPayload`, `VoxelSource`, `VoxelError`, `VoxelTransform`）已拆分为独立 crate [`mtk-voxel-storage`](../mtk-voxel-storage/README.md)。
 
 ---
 

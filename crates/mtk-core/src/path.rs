@@ -63,15 +63,4 @@ mod tests {
         );
         assert_eq!(strip_windows_verbatim_prefix_str(r"/tmp/mc"), None);
     }
-
-    #[test]
-    fn test_canonicalize_host_path_removes_verbatim_prefix_and_missing_fallback() {
-        let missing = Path::new("/nonexistent_mtk_test_dir_12345");
-        assert_eq!(canonicalize_host_path(missing), missing.to_path_buf());
-
-        let cwd = std::env::current_dir().expect("cwd");
-        let resolved = canonicalize_host_path(&cwd);
-        assert!(resolved.exists());
-        assert!(!resolved.to_string_lossy().starts_with(r"\\?\"));
-    }
 }

@@ -12,7 +12,8 @@ use crossbeam_channel::{Receiver, Sender};
 use mtk_core::MeshData;
 use mtk_cull::FaceCuller;
 use mtk_model::BakedModelDatabase;
-use mtk_voxel::{MesherConfig, VoxelError, VoxelPointCloud, VoxelStorage, VoxelWorld};
+use mtk_voxel::{MesherConfig, VoxelWorld};
+use mtk_voxel_storage::{VoxelError, VoxelPointCloud, VoxelStorage};
 
 use crate::client::{ClientCommand, SyncClient};
 use crate::SyncEvent;
@@ -352,7 +353,7 @@ impl LiveSyncSession {
     }
 
     /// Restores voxel storage from an unculled point cloud without re-meshing.
-    pub fn load_from_point_cloud(&self, point_cloud: &mtk_voxel::VoxelPointCloud) {
+    pub fn load_from_point_cloud(&self, point_cloud: &mtk_voxel_storage::VoxelPointCloud) {
         let mut w = self.world.write().unwrap_or_else(|e| e.into_inner());
         w.load_from_point_cloud(point_cloud);
     }

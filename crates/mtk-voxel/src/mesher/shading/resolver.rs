@@ -19,7 +19,7 @@ const UNIT_CUBE_IMAGE_UVS: [Vec2; 4] = [
 /// Builds a `ResolvedFaceShading` for a single resolved CTM tile with optional sprite-sheet
 /// `uv_rect` (`[u0, v0, u1, v1]` in top-left image space) and per-corner image-space UVs.
 fn build_ctm_tile_shading<'a>(
-    tile: &mtk_resource::CtmTileRef,
+    tile: &mtk_ctm::CtmTileRef,
     image_uvs: [Vec2; 4],
     is_subquad: bool,
     state_str: &str,
@@ -184,7 +184,7 @@ fn build_base_subquad_shading<'a>(
 /// clipping `Quadrants` only along the sprite's `u=0.5` / `v=0.5` center lines (Continuity
 /// `CompactCtmQuadProcessor` parity for slabs, stairs, partial and rotated UVs).
 fn resolve_ctm_face_output<'a>(
-    resolved: &mtk_resource::CtmResolvedFace,
+    resolved: &mtk_ctm::CtmResolvedFace,
     face_image_uvs: [Vec2; 4],
     state_str: &str,
     tint_index: i16,
@@ -192,7 +192,7 @@ fn resolve_ctm_face_output<'a>(
     config: &MesherConfig,
 ) -> Option<ResolvedFaceOutput<'a>> {
     match resolved {
-        mtk_resource::CtmResolvedFace::Single(tile) => build_ctm_tile_shading(
+        mtk_ctm::CtmResolvedFace::Single(tile) => build_ctm_tile_shading(
             tile,
             face_image_uvs,
             false,
@@ -202,7 +202,7 @@ fn resolve_ctm_face_output<'a>(
             config,
         )
         .map(ResolvedFaceOutput::Single),
-        mtk_resource::CtmResolvedFace::Quadrants(quads) => {
+        mtk_ctm::CtmResolvedFace::Quadrants(quads) => {
             let [u0, u1, u2, u3] = face_image_uvs;
             // `a` runs along 0->3 and 1->2; `b` runs along 0->1 and 3->2.
             let a_split = find_axis_mid_split(u0.x, u3.x, u1.x, u2.x)
@@ -280,7 +280,7 @@ pub fn resolve_model_face_shading<'a, 'b, F>(
     config: &MesherConfig,
     ctm_active: bool,
     get_neighbor_state: F,
-    get_neighbor_tile: Option<mtk_resource::NeighborTileLookup<'_>>,
+    get_neighbor_tile: Option<mtk_ctm::NeighborTileLookup<'_>>,
 ) -> ResolvedFaceOutput<'a>
 where
     F: Fn(IVec3) -> Option<&'b str>,
@@ -344,13 +344,13 @@ pub fn resolve_unit_cube_face_shading<'a, 'b, F>(
     config: &MesherConfig,
     ctm_active: bool,
     get_neighbor_state: F,
-    get_neighbor_tile: Option<mtk_resource::NeighborTileLookup<'_>>,
+    get_neighbor_tile: Option<mtk_ctm::NeighborTileLookup<'_>>,
 ) -> ResolvedFaceOutput<'a>
 where
     F: Fn(IVec3) -> Option<&'b str>,
 {
     if let Some(solver) = config.ctm_solver.as_ref().filter(|_| ctm_active) {
-        let block_name = mtk_resource::extract_block_name(state_str);
+        let block_name = mtk_ctm::extract_block_name(state_str);
         let clean_block = block_name.strip_prefix("minecraft:").unwrap_or(block_name);
         let mut path = String::with_capacity(6 + clean_block.len());
         path.push_str("block/");
@@ -404,8 +404,8 @@ pub fn resolve_model_face_overlays<'a, 'b, F>(
     config: &MesherConfig,
     ctm_active: bool,
     get_neighbor_state: F,
-    get_neighbor_tile: Option<mtk_resource::NeighborTileLookup<'_>>,
-    get_neighbor_solid: Option<mtk_resource::NeighborSolidLookup<'_>>,
+    get_neighbor_tile: Option<mtk_ctm::NeighborTileLookup<'_>>,
+    get_neighbor_solid: Option<mtk_ctm::NeighborSolidLookup<'_>>,
 ) -> Vec<ResolvedFaceShading<'a>>
 where
     F: Fn(IVec3) -> Option<&'b str>,
@@ -456,8 +456,8 @@ pub fn resolve_unit_cube_face_overlays<'a, 'b, F>(
     config: &MesherConfig,
     ctm_active: bool,
     get_neighbor_state: F,
-    get_neighbor_tile: Option<mtk_resource::NeighborTileLookup<'_>>,
-    get_neighbor_solid: Option<mtk_resource::NeighborSolidLookup<'_>>,
+    get_neighbor_tile: Option<mtk_ctm::NeighborTileLookup<'_>>,
+    get_neighbor_solid: Option<mtk_ctm::NeighborSolidLookup<'_>>,
 ) -> Vec<ResolvedFaceShading<'a>>
 where
     F: Fn(IVec3) -> Option<&'b str>,
@@ -469,7 +469,7 @@ where
         .filter(|s| !s.is_empty())
         .and_then(|s| mtk_resource::ResourceLocation::parse(s).ok())
         .unwrap_or_else(|| {
-            let block_name = mtk_resource::extract_block_name(state_str);
+            let block_name = mtk_ctm::extract_block_name(state_str);
             let clean_block = block_name.strip_prefix("minecraft:").unwrap_or(block_name);
             mtk_resource::ResourceLocation::new("minecraft", format!("block/{clean_block}"))
         });

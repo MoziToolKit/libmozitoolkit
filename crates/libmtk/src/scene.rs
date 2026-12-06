@@ -5,13 +5,14 @@ use std::path::Path;
 use std::sync::Arc;
 
 use mtk_core::{ExecutionProfile, ExecutionProfiler, MeshData};
+use mtk_ctm::CtmSolver;
 use mtk_cull::FaceCuller;
 use mtk_material::{BiomeResolver, VanillaColormaps};
 use mtk_model::BakedModelDatabase;
 use mtk_package::{PackageManifest, ScenePackageReader};
-use mtk_resource::CtmSolver;
 use mtk_texture::AtlasAddressMap;
-use mtk_voxel::{CoordinateSystem, MesherConfig, VoxelPointCloud, VoxelStorage, VoxelWorld};
+use mtk_voxel::{MesherConfig, VoxelWorld};
+use mtk_voxel_storage::{CoordinateSystem, VoxelPointCloud, VoxelStorage};
 
 use crate::MtkError;
 
@@ -110,7 +111,9 @@ pub fn load_and_mesh_scene_package(
         CoordinateSystem::Minecraft
     };
 
-    let cloud = bundle.sparse_voxels.to_point_cloud(Some(&cfg));
+    let cloud = bundle
+        .sparse_voxels
+        .to_point_cloud(Some(&cfg.to_transform()));
     let storage = cloud.reconstruct_storage();
 
     let eff_models: Option<Arc<BakedModelDatabase>> = bundle.models.map(Arc::new).or(opts
@@ -152,8 +155,12 @@ pub fn load_and_mesh_scene_package(
     };
 
     if !opts.force {
-        let unknown =
-            storage.scan_unknown_blocks(eff_models.as_deref(), eff_atlas_map.as_ref(), None);
+        let unknown = mtk_voxel::scan_unknown_blocks_in_storage(
+            &storage,
+            eff_models.as_deref(),
+            eff_atlas_map.as_ref(),
+            None,
+        );
         if !unknown.is_empty() {
             return Err(MtkError::Validation(format!(
                 "Found {} unknown block(s) without models or textures: {}. To proceed with fallback cubes, set force=True.",

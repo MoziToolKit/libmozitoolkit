@@ -40,7 +40,7 @@ fn test_air_family_normalization_matches_java_ssot() {
 
 #[test]
 fn test_sparse_state_hash_storage_matches_point_cloud() {
-    use mtk_voxel::{MesherConfig, SectionStorage, VoxelPointCloud, VoxelStorage};
+    use mtk_voxel_storage::{SectionStorage, VoxelPointCloud, VoxelStorage};
 
     let mut storage = VoxelStorage::new();
     let min_pos = IVec3::new(0, 64, 0);
@@ -59,7 +59,10 @@ fn test_sparse_state_hash_storage_matches_point_cloud() {
     assert_ne!(hash_storage, 0);
 
     // Extract point cloud from storage
-    let cloud = VoxelPointCloud::extract_from_storage(&storage, &MesherConfig::default());
+    let cloud = VoxelPointCloud::extract_from_storage(
+        &storage,
+        &mtk_voxel_storage::VoxelTransform::default(),
+    );
     assert_eq!(cloud.len(), 3); // exactly 3 non-air blocks
 
     let hash_cloud =
@@ -190,7 +193,7 @@ fn test_sparse_state_hash_includes_static_and_block_entities_across_all_paths() 
     use mtk_model::{
         BannerPatternLayer, BlockEntityData, FramedItemData, StaticEntityData, StaticEntityKind,
     };
-    use mtk_voxel::{block_index, MesherConfig, SectionStorage, VoxelPointCloud, VoxelStorage};
+    use mtk_voxel_storage::{block_index, SectionStorage, VoxelPointCloud, VoxelStorage};
 
     let min_pos = IVec3::new(0, 64, 0);
     let size = IVec3::new(4, 4, 4);
@@ -249,7 +252,10 @@ fn test_sparse_state_hash_includes_static_and_block_entities_across_all_paths() 
     );
 
     // Point cloud must produce the exact same hash (including both BlockEntity and StaticEntity)
-    let cloud = VoxelPointCloud::extract_from_storage(&storage, &MesherConfig::default());
+    let cloud = VoxelPointCloud::extract_from_storage(
+        &storage,
+        &mtk_voxel_storage::VoxelTransform::default(),
+    );
     assert_eq!(cloud.len(), 4); // 2 blocks + 2 static entities
     let hash_cloud =
         compute_sparse_state_hash_for_point_cloud(&cloud, min_pos, size, "minecraft:overworld");

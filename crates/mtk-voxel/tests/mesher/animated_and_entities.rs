@@ -1,10 +1,8 @@
 use crate::common;
 use glam::IVec3;
 use mtk_cull::FaceCuller;
-use mtk_voxel::{
-    block_index, BlockEntityData, MesherConfig, ModelSource, SectionMesher, SectionStorage,
-    VoxelStorage,
-};
+use mtk_voxel::{MesherConfig, ModelSource, SectionMesher};
+use mtk_voxel_storage::{block_index, BlockEntityData, SectionStorage, VoxelStorage};
 
 #[test]
 fn test_cache_driven_animated_texture_routing_block_models() {
@@ -212,7 +210,7 @@ fn test_cache_driven_animated_texture_routing_block_models() {
     storage.set_block(5, 1, 1, "minecraft:fire", None);
     storage.set_block(6, 1, 1, "minecraft:stone", None);
 
-    let padded = storage.get_section_padded_array(IVec3::new(0, 0, 0));
+    let padded = mtk_voxel::get_section_padded_array(&storage, IVec3::new(0, 0, 0));
     let culler = FaceCuller::default();
 
     let model_resolver = |state: &str| -> ModelSource<'_> {
@@ -314,7 +312,7 @@ fn test_decorated_pot_block_entity_meshing() {
     };
     sec.set_block_entity(local_idx, Some(pot_entity));
 
-    let padded = sec.build_padded_array(|_, _, _| "minecraft:air");
+    let padded = mtk_voxel::build_section_padded_array(&sec, |_, _, _| "minecraft:air");
     assert!(padded.block_entities.contains_key(&local_idx));
 
     let culler = FaceCuller::default();
@@ -376,7 +374,7 @@ fn test_generic_block_entity_meshing_skull_and_pot() {
 
     sec.non_air_count = 2;
 
-    let padded = sec.build_padded_array(|_, _, _| "minecraft:air");
+    let padded = mtk_voxel::build_section_padded_array(&sec, |_, _, _| "minecraft:air");
     assert_eq!(padded.block_entities.len(), 2);
 
     let culler = FaceCuller::default();

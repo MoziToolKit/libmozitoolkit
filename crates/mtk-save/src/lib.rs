@@ -4,7 +4,7 @@
 //!
 //! Reads world metadata (`level.dat`), binary `.mca` region containers, NBT payloads,
 //! LZ4 (`CompressionType = 4`) and Zlib/Gzip chunk streams, pre-flattening chunks,
-//! block/static entities, and filled maps into [`mtk_voxel::VoxelStorage`] without
+//! block/static entities, and filled maps into [`mtk_voxel_storage::VoxelStorage`] without
 //! external runtime dependencies or host-coupled side effects.
 
 mod entities;

@@ -235,28 +235,13 @@ pub struct CtmSolver {
 | `load_atlas_definition(loc: &ResourceLocation) -> Result<AtlasDefinition, ResourceError>` | 合并**所有**包的同名 `atlases/*.json`（低→高优先级拼接，对齐 MC 的 `getResourceStack`）。 |
 | `load_atlas_category(cat: &AtlasCategory) -> Result<AtlasDefinition, ResourceError>` | 加载类别图集；只有"没有任何包提供该文件"才回退到内置默认，解析/读取失败报错。 |
 | `resolve_pbr_companions(loc: &ResourceLocation) -> Result<PbrCompanions, ResourceError>` | 跨包细粒度聚合 Albedo/Normal/Specular/Overlay/MCMETA。 |
-| `collect_sprites_for_atlas(def: &AtlasDefinition) -> Result<Vec<DiscoveredSprite>, ResourceError>` | 展开图集定义并提取所有待缝合精灵数据。 |
-| `collect_sprites_including_ctm(def: &AtlasDefinition) -> Result<Vec<DiscoveredSprite>, ResourceError>` | 展开图集定义并自动注入所有关联 CTM 子贴图精灵数据。 |
-| `load_ctm_rules() -> Result<Vec<CtmRule>, ResourceError>` | 扫描并解析活跃包中的所有 OptiFine/Continuity `.properties` 与 Fusion `.png.mcmeta` CTM 规则。 |
-| `build_ctm_solver() -> Result<CtmSolver, ResourceError>` | 自动从活跃包解析规则构建 CTM 解算器。 |
+| `collect_sprites_for_atlas(def: &AtlasDefinition) -> Result<Vec<DiscoveredSprite>, ResourceError>` | 展开图集定义并提取所有待缝合精灵数据（含 CTM 子贴图扩展请使用 `mtk_ctm::collect_sprites_including_ctm`）。 |
 | `compute_stack_fingerprint() -> String` | 计算当前资源包栈拓扑与顺序的唯一哈希指纹。 |
 | `compute_fingerprint_from_names(names) -> String` | 静态方法：直接从名称/路径列表计算指纹，无需实例化或解压资源包。 |
 
-### 3.2 CTM 解算方法
-| 方法签名 | 描述 |
-| :--- | :--- |
-| `CtmRule::parse_properties(path, ns, content) -> Option<CtmRule>` | 解析 `.properties` 配置文件。 |
-| `CtmRule::applies_to_scene(&self, state_palette, needed_textures) -> bool` | 场景剪枝判定：检测规则是否被当前场景引用的方块状态或纹理命中。 |
-| `rule.to_json() -> Result<String, serde_json::Error>` | 将 CTM 规则序列化为紧凑 JSON 格式（供 `.mtkscene` 包嵌入）。 |
-| `CtmRule::from_json(json: &str) -> Result<Self, serde_json::Error>` | 从 JSON 反序列化 CTM 规则。 |
-| `CtmSolver::new(rules: Vec<CtmRule>) -> Self` | 按 Continuity 优先级序（`prioritized` → `pack_priority` → `weight` → `source_path`）构建高速 CTM 解算器。 |
-| `solver.to_json() -> Result<String, serde_json::Error>` | 将解算器全量规则序列化为 JSON 字符串。 |
-| `CtmSolver::from_json(json: &str) -> Result<Self, serde_json::Error>` | 从 JSON 规则字符串现场重建解算器。 |
-| `solver.resolve_face(state, face, pos, base_tile, biome, get_block) -> Option<CtmResolvedFace>` | 根据邻域方块状态与基础贴图解算目标面替换贴图（支持最多 4 轮 Multipass 链式解析，使用标准静态切线）。 |
-| `solver.resolve_face_with_tangents(state, face, tangents, pos, base_tile, biome, get_block, get_neighbor_tile) -> Option<CtmResolvedFace>` | 支持显式动态 2D 切线基底 `(up, left)`、Multipass 链式解析及 `connect=tile`/`connectTiles` 邻域贴图查询的规范解算入口。 |
-| `solver.resolve_overlays_with_tangents(state, face, tangents, pos, base_tile, biome, get_block, get_neighbor_tile) -> Vec<CtmResolvedFace>` | 解算作用于目标面之上的所有 Overlay CTM 叠加层（`method=overlay` 17-tile 边角多四边形及 `overlay_ctm`/`overlay_random`/`overlay_repeat` 等变体）。 |
+> Connected Textures Mod (CTM) 解析与求解 (`load_ctm_rules` / `build_ctm_solver` / `collect_sprites_including_ctm` / `CtmSolver`) 已拆分为独立 crate [`mtk-ctm`](../mtk-ctm/README.md)。
 
-### 3.3 资源包嗅探与原版权威校验 (`probe.rs`)
+### 3.2 资源包嗅探与原版权威校验 (`probe.rs`)
 | 方法签名 | 描述 |
 | :--- | :--- |
 | `probe_pack(path: &Path) -> PackProbe` | 快速探测资源包物理形态、包格式、`pack.mcmeta` 元数据、原版方块状态/模型/纹理存在性、资产指标统计 (`AssetSummary`) 与匹配评分。 |

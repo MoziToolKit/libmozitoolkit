@@ -1,8 +1,7 @@
 use glam::IVec3;
 use mtk_cull::FaceCuller;
-use mtk_voxel::{
-    block_index, MesherConfig, ModelSource, SectionMesher, SectionStorage, VoxelStorage,
-};
+use mtk_voxel::{MesherConfig, ModelSource, SectionMesher};
+use mtk_voxel_storage::{block_index, SectionStorage, VoxelStorage};
 
 #[test]
 fn test_dirt_path_mesh_ao_neighbor_shading() {
@@ -56,11 +55,11 @@ fn test_dirt_path_mesh_ao_neighbor_shading() {
     world.set_block(2, 2, 2, "minecraft:dirt_path", None);
     world.set_block(3, 2, 2, "minecraft:stone", None);
 
-    let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::new(0, 0, 0));
     let culler = FaceCuller::default();
     let config = MesherConfig {
         enable_ao: true,
-        weld_mode: mtk_voxel::WeldMode::None,
+        weld_mode: mtk_voxel_storage::WeldMode::None,
         ..Default::default()
     };
 
@@ -195,11 +194,11 @@ fn test_dirt_path_adjacent_no_occlusion() {
     world.set_block(2, 2, 2, "minecraft:dirt_path", None);
     world.set_block(3, 2, 2, "minecraft:dirt_path", None);
 
-    let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::new(0, 0, 0));
     let culler = FaceCuller::default();
     let config = MesherConfig {
         enable_ao: true,
-        weld_mode: mtk_voxel::WeldMode::None,
+        weld_mode: mtk_voxel_storage::WeldMode::None,
         ..Default::default()
     };
 
@@ -306,7 +305,7 @@ fn test_mesher_average_color_and_tint_injection() {
 
     sec.non_air_count = 3;
 
-    let padded = sec.build_padded_array(|_, _, _| "minecraft:air");
+    let padded = mtk_voxel::build_section_padded_array(&sec, |_, _, _| "minecraft:air");
     let culler = FaceCuller::default();
     let config = MesherConfig {
         atlas_address_map: Some(std::sync::Arc::new(address_map)),
@@ -428,7 +427,7 @@ fn test_mesher_baked_model_atlas_uvs_average_color() {
     sec.voxels[block_index(1, 1, 1)] = pal_dirt;
     sec.non_air_count = 1;
 
-    let padded = sec.build_padded_array(|_, _, _| "minecraft:air");
+    let padded = mtk_voxel::build_section_padded_array(&sec, |_, _, _| "minecraft:air");
     let culler = FaceCuller::default();
     let config = MesherConfig {
         atlas_address_map: Some(std::sync::Arc::new(address_map)),

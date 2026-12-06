@@ -174,36 +174,3 @@ impl DirMask {
         (self.bits() & dir.mask().bits()) != 0
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_directions_basic() {
-        for (i, dir) in Direction::ALL.iter().enumerate() {
-            assert_eq!(dir.to_index(), i);
-            assert_eq!(dir.opposite().opposite(), *dir);
-        }
-    }
-
-    #[test]
-    fn test_direction_masks() {
-        let mut mask = DirMask::empty();
-        mask |= Direction::East.mask();
-        mask |= Direction::Up.mask();
-
-        assert!(mask.contains_dir(Direction::East));
-        assert!(mask.contains_dir(Direction::Up));
-        assert!(!mask.contains_dir(Direction::Down));
-        assert!(!mask.contains_dir(Direction::West));
-    }
-
-    #[test]
-    fn test_parse_loose() {
-        assert_eq!(Direction::parse_loose("+x"), Some(Direction::East));
-        assert_eq!(Direction::parse_loose("Down"), Some(Direction::Down));
-        assert_eq!(Direction::parse_loose("-Z"), Some(Direction::North));
-        assert_eq!(Direction::parse_loose("invalid"), None);
-    }
-}

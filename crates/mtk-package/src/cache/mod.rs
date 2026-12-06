@@ -187,17 +187,17 @@ impl AssetCacheReader {
     }
 
     /// Loads cached CTM rules if present in the package.
-    pub fn load_ctm_rules(&self) -> Result<Option<Vec<mtk_resource::CtmRule>>, PackageError> {
+    pub fn load_ctm_rules(&self) -> Result<Option<Vec<mtk_ctm::CtmRule>>, PackageError> {
         self.contents().ctm_rules()
     }
 
     /// Loads cached indexed CTM solver directly from the package if present.
-    pub fn load_ctm_solver(&self) -> Result<Option<mtk_resource::CtmSolver>, PackageError> {
+    pub fn load_ctm_solver(&self) -> Result<Option<mtk_ctm::CtmSolver>, PackageError> {
         if !self.reader.has_chunk("ctm/rules") {
             return Ok(None);
         }
         let json_str = self.reader.read_chunk_str("ctm/rules")?;
-        let solver = mtk_resource::CtmSolver::from_json(&json_str)?;
+        let solver = mtk_ctm::CtmSolver::from_json(&json_str)?;
         Ok(Some(solver))
     }
 

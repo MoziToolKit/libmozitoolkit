@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use glam::IVec3;
-use mtk_voxel::{SectionBiomes, SectionStorage, VoxelStorage};
+use mtk_voxel_storage::{SectionBiomes, SectionStorage, VoxelStorage};
 
 use super::BaselineAssembler;
 use crate::protocol::*;
@@ -216,7 +216,7 @@ impl BaselineAssembler {
             let blx = (wx & 15) as usize;
             let bly = (wy & 15) as usize;
             let blz = (wz & 15) as usize;
-            let local_idx = mtk_voxel::block_index(blx, bly, blz) as u16;
+            let local_idx = mtk_voxel_storage::block_index(blx, bly, blz) as u16;
             sec.set_block_entity(local_idx, Some(entity.clone()));
         }
 
@@ -279,7 +279,7 @@ impl BaselineAssembler {
             let blx = (wx & 15) as usize;
             let bly = (wy & 15) as usize;
             let blz = (wz & 15) as usize;
-            let local_idx = mtk_voxel::block_index(blx, bly, blz) as u16;
+            let local_idx = mtk_voxel_storage::block_index(blx, bly, blz) as u16;
             sec.set_block_entity(local_idx, Some(entity));
         }
 

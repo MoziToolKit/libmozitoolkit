@@ -10,7 +10,8 @@ use mtk_package::AssetBundle;
 use mtk_resource::{DirectoryPack, ResourcePackStack, ZipPack};
 use mtk_save::SaveLoader;
 use mtk_testkit::save_world;
-use mtk_voxel::{MesherConfig, VoxelStorage, VoxelWorld};
+use mtk_voxel::{MesherConfig, VoxelWorld};
+use mtk_voxel_storage::VoxelStorage;
 
 fn precompile_test_cache_from_assets() -> Option<PathBuf> {
     let mut stack = ResourcePackStack::new();

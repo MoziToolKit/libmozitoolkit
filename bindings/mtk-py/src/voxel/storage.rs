@@ -6,7 +6,7 @@
 
 use pyo3::prelude::*;
 
-use mtk_voxel::VoxelStorage;
+use mtk_voxel_storage::VoxelStorage;
 
 use super::config::PyMesherConfig;
 use super::map_voxel_err;
@@ -44,13 +44,13 @@ impl PyVoxelStorage {
         model_db: Option<&crate::model::PyBakedModelDatabase>,
     ) -> PyResult<Self> {
         let storage = if let Some(st) = states {
-            VoxelStorage::create_debug_world_from_states(&st)
+            mtk_voxel::create_debug_world_from_states(&st)
         } else if let Some(db) = model_db {
-            VoxelStorage::create_debug_world_from_model_db(&db.inner)
+            mtk_voxel::create_debug_world_from_model_db(&db.inner)
         } else if let Some(s) = stack {
-            VoxelStorage::create_debug_world_from_pack_stack(&s.inner)
+            mtk_voxel::create_debug_world_from_pack_stack(&s.inner)
         } else if let Some(p) = path {
-            VoxelStorage::create_debug_world_from_dir(p)
+            mtk_voxel::create_debug_world_from_dir(p)
         } else {
             return Err(pyo3::exceptions::PyValueError::new_err(
                 "create_debug_world needs one of: states, stack, path, model_db (the core no longer \
@@ -65,8 +65,7 @@ impl PyVoxelStorage {
     /// Pure-code generation from an explicit slice of blockstate strings.
     #[staticmethod]
     pub fn create_debug_world_from_states(states: Vec<String>) -> PyResult<Self> {
-        let storage =
-            VoxelStorage::create_debug_world_from_states(&states).map_err(map_voxel_err)?;
+        let storage = mtk_voxel::create_debug_world_from_states(&states).map_err(map_voxel_err)?;
         Ok(Self { inner: storage })
     }
 
@@ -76,7 +75,7 @@ impl PyVoxelStorage {
         db: &crate::model::PyBakedModelDatabase,
     ) -> PyResult<Self> {
         let storage =
-            VoxelStorage::create_debug_world_from_model_db(&db.inner).map_err(map_voxel_err)?;
+            mtk_voxel::create_debug_world_from_model_db(&db.inner).map_err(map_voxel_err)?;
         Ok(Self { inner: storage })
     }
 
@@ -85,8 +84,8 @@ impl PyVoxelStorage {
     pub fn create_debug_world_from_pack_stack(
         stack: &crate::resource::PyResourcePackStack,
     ) -> PyResult<Self> {
-        let storage = VoxelStorage::create_debug_world_from_pack_stack(&stack.inner)
-            .map_err(map_voxel_err)?;
+        let storage =
+            mtk_voxel::create_debug_world_from_pack_stack(&stack.inner).map_err(map_voxel_err)?;
         Ok(Self { inner: storage })
     }
 
@@ -158,7 +157,7 @@ impl PyVoxelStorage {
     ) -> crate::point_cloud::PyVoxelPointCloud {
         let mesher_cfg = config.map(|c| c.inner.clone()).unwrap_or_default();
         crate::point_cloud::PyVoxelPointCloud {
-            inner: self.inner.to_point_cloud(&mesher_cfg),
+            inner: self.inner.to_point_cloud(&mesher_cfg.to_transform()),
             views: Default::default(),
         }
     }
@@ -202,8 +201,7 @@ impl PyVoxelStorage {
     ) -> Vec<String> {
         let m_db = model_db.map(|b| b.inner.as_ref());
         let a_map = atlas.map(|a| &a.inner.address_map);
-        self.inner
-            .scan_unknown_blocks(m_db, a_map, custom_aliases.as_ref())
+        mtk_voxel::scan_unknown_blocks_in_storage(&self.inner, m_db, a_map, custom_aliases.as_ref())
     }
 
     fn __repr__(&self) -> String {

@@ -1,5 +1,6 @@
 use mtk_cull::FaceCuller;
-use mtk_voxel::{block_index, MesherConfig, ModelSource, SectionMesher, SectionStorage};
+use mtk_voxel::{MesherConfig, ModelSource, SectionMesher};
+use mtk_voxel_storage::{block_index, SectionStorage};
 
 #[test]
 fn test_spawner_does_not_cull_underlying_block_face() {
@@ -13,7 +14,7 @@ fn test_spawner_does_not_cull_underlying_block_face() {
     sec.voxels[block_index(1, 2, 1)] = pal_spawner;
     sec.non_air_count = 2;
 
-    let padded = sec.build_padded_array(|_, _, _| "minecraft:air");
+    let padded = mtk_voxel::build_section_padded_array(&sec, |_, _, _| "minecraft:air");
     let culler = FaceCuller::default();
     let config = MesherConfig::default();
 
@@ -117,10 +118,10 @@ fn test_mesher_mixed_vanilla_quad_and_obj_triangle_section() {
     sec.voxels[block_index(5, 1, 1)] = pal_quad;
     sec.non_air_count = 3;
 
-    let padded = sec.build_padded_array(|_, _, _| "minecraft:air");
+    let padded = mtk_voxel::build_section_padded_array(&sec, |_, _, _| "minecraft:air");
     let culler = FaceCuller::default();
     let config = MesherConfig {
-        weld_mode: mtk_voxel::WeldMode::None,
+        weld_mode: mtk_voxel_storage::WeldMode::None,
         ..Default::default()
     };
 
@@ -206,7 +207,7 @@ fn test_waterlogged_modded_obj_block_emits_all_six_fluid_faces_and_does_not_cull
 
     let culler = FaceCuller::default();
     let config = MesherConfig {
-        weld_mode: mtk_voxel::WeldMode::None,
+        weld_mode: mtk_voxel_storage::WeldMode::None,
         ..Default::default()
     };
 
@@ -220,7 +221,7 @@ fn test_waterlogged_modded_obj_block_emits_all_six_fluid_faces_and_does_not_cull
         .push("testmod:track[waterlogged=true]".to_string());
     sec_wet.voxels[block_index(4, 4, 4)] = pal_wet;
     sec_wet.non_air_count = 1;
-    let padded_wet = sec_wet.build_padded_array(|_, _, _| "minecraft:air");
+    let padded_wet = mtk_voxel::build_section_padded_array(&sec_wet, |_, _, _| "minecraft:air");
     let mesh_wet = SectionMesher::mesh_section(
         &padded_wet,
         &culler,
@@ -247,7 +248,7 @@ fn test_waterlogged_modded_obj_block_emits_all_six_fluid_faces_and_does_not_cull
     sec_adj.voxels[block_index(4, 4, 4)] = pal_water;
     sec_adj.voxels[block_index(5, 4, 4)] = pal_dry;
     sec_adj.non_air_count = 2;
-    let padded_adj = sec_adj.build_padded_array(|_, _, _| "minecraft:air");
+    let padded_adj = mtk_voxel::build_section_padded_array(&sec_adj, |_, _, _| "minecraft:air");
     let mesh_adj = SectionMesher::mesh_section(
         &padded_adj,
         &culler,
@@ -299,10 +300,10 @@ fn test_empty_placeholder_entity_block_does_not_cull_adjacent_solid_block() {
     section.voxels[block_index(5, 4, 4)] = pal_placeholder;
     section.non_air_count = 2;
 
-    let padded = section.build_padded_array(|_, _, _| "minecraft:air");
+    let padded = mtk_voxel::build_section_padded_array(&section, |_, _, _| "minecraft:air");
     let culler = FaceCuller::default();
     let config = MesherConfig {
-        weld_mode: mtk_voxel::WeldMode::None,
+        weld_mode: mtk_voxel_storage::WeldMode::None,
         ..Default::default()
     };
 

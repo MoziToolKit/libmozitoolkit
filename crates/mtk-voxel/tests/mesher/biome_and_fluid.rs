@@ -1,8 +1,7 @@
 use glam::IVec3;
 use mtk_cull::FaceCuller;
-use mtk_voxel::{
-    MesherConfig, ModelSource, SectionBiomes, SectionMesher, SectionStorage, VoxelStorage,
-};
+use mtk_voxel::{MesherConfig, ModelSource, SectionMesher};
+use mtk_voxel_storage::{SectionBiomes, SectionStorage, VoxelStorage};
 
 #[test]
 fn test_grass_block_meshing_no_duplicate_overlay_faces() {
@@ -15,7 +14,7 @@ fn test_grass_block_meshing_no_duplicate_overlay_faces() {
     world.set_bounds(0, 0, 0, 16, 16, 16);
     world.set_block(0, 0, 0, "minecraft:grass_block[snowy=false]", None);
 
-    let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::new(0, 0, 0));
     let culler = FaceCuller::default();
 
     // Construct a simulated grass_block BakedModel with 2 elements:
@@ -89,7 +88,7 @@ fn test_grass_block_meshing_no_duplicate_overlay_faces() {
     });
 
     let config = MesherConfig {
-        weld_mode: mtk_voxel::WeldMode::None,
+        weld_mode: mtk_voxel_storage::WeldMode::None,
         ..Default::default()
     };
 
@@ -160,7 +159,7 @@ fn test_biome_transition_smoothing() {
         }
     }
 
-    let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::new(0, 0, 0));
     assert!(
         padded.biome_data.is_some(),
         "Padded array must contain smoothed biome data"
@@ -249,7 +248,7 @@ fn test_selection_boundary_no_color_bleeding() {
     }
 
     let sec_coord = IVec3::new(min_x >> 4, min_y >> 4, min_z >> 4);
-    let padded = world.get_section_padded_array(sec_coord);
+    let padded = mtk_voxel::get_section_padded_array(&world, sec_coord);
     assert!(padded.biome_data.is_some());
 
     let biome_cols = padded.biome_data.as_ref().unwrap();
@@ -303,7 +302,7 @@ fn test_waterlogged_isolated_block_meshing() {
         None,
     );
 
-    let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::new(0, 0, 0));
     let culler = FaceCuller::default();
     let config = MesherConfig::default();
 
@@ -335,7 +334,7 @@ fn test_waterlogged_isolated_block_with_baked_model() {
         None,
     );
 
-    let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::new(0, 0, 0));
     let culler = FaceCuller::default();
     let config = MesherConfig::default();
 
@@ -404,11 +403,11 @@ fn test_submerged_seagrass_and_kelp_seamless_meshing() {
     // Water adjacent to seagrass at (1, 1, 2)
     world.set_block(1, 1, 2, "minecraft:water[level=0]", None);
 
-    let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::new(0, 0, 0));
     let culler = FaceCuller::default();
     let config = MesherConfig {
         origin_centered: false,
-        weld_mode: mtk_voxel::WeldMode::None,
+        weld_mode: mtk_voxel_storage::WeldMode::None,
         mesh_fluids: true,
         ..Default::default()
     };
@@ -455,7 +454,7 @@ fn test_3d_caves_and_cliffs_biome_tinting() {
     sec.set_local(4, 12, 4, "minecraft:grass_block");
     world.sections.insert(IVec3::new(0, 0, 0), sec);
 
-    let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::new(0, 0, 0));
     assert!(padded.biome_data.is_some());
     let biome_cols = padded.biome_data.as_ref().unwrap();
     assert_eq!(

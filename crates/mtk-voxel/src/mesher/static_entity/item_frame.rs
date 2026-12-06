@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use crate::mesher::collector::FaceAttributesCollector;
 use crate::mesher::shading::{resolve_palette_meshing_data_for_state, ModelSource};
-use crate::storage::PaddedVoxelArray;
+use crate::padded::PaddedVoxelArray;
 use crate::types::MesherConfig;
 
 use super::{

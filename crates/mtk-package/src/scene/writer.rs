@@ -6,7 +6,7 @@ use std::path::Path;
 use crate::container::{ChunkWriteOptions, MtkPackageFileWriter, PackageProfile};
 use mtk_model::BakedModelDatabase;
 use mtk_texture::AtlasAddressMap;
-use mtk_voxel::SparseVoxelPayload;
+use mtk_voxel_storage::SparseVoxelPayload;
 
 use crate::error::PackageError;
 use crate::schema::PackageManifest;
@@ -21,7 +21,7 @@ pub(crate) struct SceneWriteRequest<'a> {
     pub(crate) atlas_textures: &'a [(String, Vec<u8>)],
     pub(crate) colormaps: Option<&'a [(String, Vec<u8>)]>,
     pub(crate) biome_resolver_json: Option<&'a str>,
-    pub(crate) ctm_rules: Option<&'a [mtk_resource::CtmRule]>,
+    pub(crate) ctm_rules: Option<&'a [mtk_ctm::CtmRule]>,
     pub(crate) dynamic_entity_slots: Option<&'a HashMap<String, (u16, u16)>>,
     pub(crate) painting_variants: Option<&'a BTreeMap<String, serde_json::Value>>,
 }

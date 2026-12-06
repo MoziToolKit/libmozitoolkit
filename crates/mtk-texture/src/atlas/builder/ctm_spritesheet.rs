@@ -44,7 +44,7 @@ pub(super) fn apply_ctm_spritesheet_default_frames(address_map: &mut AtlasAddres
 /// padding cells (e.g. the 17 empty cells in an 8x8 Fusion `full` sheet or the 1 empty cell in
 /// 8x6 / 12x4 sheets).
 pub(crate) fn collect_ctm_spritesheet_active_rects(
-    ctm_rules: &[mtk_resource::CtmRule],
+    ctm_rules: &[mtk_ctm::CtmRule],
 ) -> HashMap<mtk_resource::ResourceLocation, Vec<[f32; 4]>> {
     let mut map: HashMap<mtk_resource::ResourceLocation, Vec<[f32; 4]>> = HashMap::new();
     for rule in ctm_rules {

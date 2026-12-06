@@ -17,8 +17,8 @@ use mtk_model::BakedFace;
 use crate::mesher::collector::FaceAttributesCollector;
 use crate::mesher::grid_pool::GridVertexPool;
 use crate::mesher::shading::ResolvedFaceShading;
-use crate::storage::SECTION_SIZE;
 use crate::types::MesherConfig;
+use mtk_voxel_storage::SECTION_SIZE;
 
 const SLICE_CELLS: usize = SECTION_SIZE * SECTION_SIZE;
 const TOTAL_PLANES: usize = 6 * SECTION_SIZE;

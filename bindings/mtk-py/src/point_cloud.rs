@@ -6,7 +6,7 @@
 use pyo3::prelude::*;
 use pyo3::types::PyMemoryView;
 
-use mtk_voxel::VoxelPointCloud;
+use mtk_voxel_storage::VoxelPointCloud;
 
 use crate::buffer::{borrow_f32, borrow_i32};
 use crate::voxel::PyVoxelStorage;
@@ -359,8 +359,12 @@ impl PyVoxelPointCloud {
     ) -> Vec<String> {
         let m_db = model_db.map(|b| b.inner.as_ref());
         let a_map = atlas.map(|a| &a.inner.address_map);
-        self.inner
-            .scan_unknown_blocks(m_db, a_map, custom_aliases.as_ref())
+        mtk_voxel::scan_unknown_blocks_in_point_cloud(
+            &self.inner,
+            m_db,
+            a_map,
+            custom_aliases.as_ref(),
+        )
     }
 
     fn __repr__(&self) -> String {

@@ -3,11 +3,12 @@
 use std::sync::Arc;
 
 use mtk_core::WeldMode;
+use mtk_ctm::CtmSolver;
 use mtk_cull::{FaceCuller, GlassCullMode, LeavesCullMode};
 use mtk_material::{BiomeResolver, VanillaColormaps};
-use mtk_resource::CtmSolver;
 use mtk_texture::AtlasAddressMap;
-use mtk_voxel::{CoordinateSystem, MesherConfig, UnknownBlockStrategy};
+use mtk_voxel::{MesherConfig, UnknownBlockStrategy};
+use mtk_voxel_storage::CoordinateSystem;
 use wasm_bindgen::prelude::*;
 
 /// Explicit meshing and culling configuration for `WasmScenePackage` and `WasmSaveWorld`.

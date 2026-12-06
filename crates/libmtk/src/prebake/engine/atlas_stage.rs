@@ -16,7 +16,7 @@ pub(super) fn compile_and_write_atlases(
     config: &PrecompileConfig,
     preloaded_opt: Option<&PreloadedModelAssets>,
     biome_resolver: &BiomeResolver,
-    ctm_rules: &[mtk_resource::CtmRule],
+    ctm_rules: &[mtk_ctm::CtmRule],
     writer: &mut MtkPackageFileWriter,
     profiler: &mut mtk_core::ExecutionProfiler,
     warnings: &mut Vec<String>,

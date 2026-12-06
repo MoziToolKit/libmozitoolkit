@@ -32,10 +32,12 @@
 | **[`mtk-core`](crates/mtk-core)** | 核心 | 基础几何基元、紧凑网格缓冲容器 (`MeshData`)、Minecraft 标准 6 向拓扑、自适应像素网格切分 (`subdivide`) 与智能挤出/UV 修复 (`extrude`) | [📖 `crates/mtk-core/README.md`](crates/mtk-core/README.md) |
 | **[`mtk-cull`](crates/mtk-cull)** | 核心 | 6 向邻域遮挡状态机、原版剔除规则、2D 矩形差集切分与外部网格叠面剔除 (`cull_mesh_faces`) | [📖 `crates/mtk-cull/README.md`](crates/mtk-cull/README.md) |
 | **[`mtk-model`](crates/mtk-model)** | 核心 | 无头 BlockState 状态机解析与对齐 1.21+ 规范的 Model JSON 模型烘焙、OBJ 导出/加载 | [📖 `crates/mtk-model/README.md`](crates/mtk-model/README.md) |
-| **[`mtk-voxel`](crates/mtk-voxel)** | 核心 | 纯体素核心：16x16x16 Chunk Section 体素存储、流体曲面计算、平滑环境光遮蔽 (AO)、网格化器 (Mesher)、差量网格构建与统一体素源抽象接口 (`VoxelSource`) | [📖 `crates/mtk-voxel/README.md`](crates/mtk-voxel/README.md) |
+| **[`mtk-voxel-storage`](crates/mtk-voxel-storage)** | 核心 | 纯体素存储底座：16x16x16 Chunk Section 存储 (`SectionStorage`)、3D 稀疏世界 (`VoxelStorage`)、点云 (`VoxelPointCloud`)、场景交换载荷 (`SparseVoxelPayload`) 与统一体素源抽象 (`VoxelSource`) | [📖 `crates/mtk-voxel-storage/README.md`](crates/mtk-voxel-storage/README.md) |
+| **[`mtk-voxel`](crates/mtk-voxel)** | 核心 | 体素网格化与诊断引擎：`PaddedVoxelArray`、流体曲面计算、平滑环境光遮蔽 (AO)、网格化器 (`SectionMesher`/`DeltaMesher`/`VoxelWorld`)、Debug World 与未知方块扫描 | [📖 `crates/mtk-voxel/README.md`](crates/mtk-voxel/README.md) |
 | **[`mtk-block-entity-textures`](crates/mtk-block-entity-textures)** | **P1 (宿主侧)** | 方块实体运行时贴图：玩家头颅皮肤三级解析、复合旗帜烘焙、动态图集分配（`BlockEntityTextureProvider` 的生产实现） | [📖 `crates/mtk-block-entity-textures/`](crates/mtk-block-entity-textures) |
 | **[`mtk-sync`](crates/mtk-sync)** | 核心 | 实时网络协同：原生多线程 WebSocket 协同客户端 (`SyncClient`) 与权威服务端 (`LiveSyncServer`)、小端序二进制协议编解码、RFC v3.1 / v3.2 (稀疏方块实体与连续视觉实体) 全生命周期会话管理、xxHash64 空间指纹与 0ms 零重建快速重连 | [📖 `crates/mtk-sync/README.md`](crates/mtk-sync/README.md) |
-| **[`mtk-resource`](crates/mtk-resource)** | 核心 | 无头资源包虚拟文件系统 (VFS)、.mcmeta 动图元数据、原版 atlases/*.json 规范解析与 CTM 47/17 连接纹理求解 | [📖 `crates/mtk-resource/README.md`](crates/mtk-resource/README.md) |
+| **[`mtk-resource`](crates/mtk-resource)** | 核心 | 无头资源包虚拟文件系统 (VFS)、`.mcmeta` 动图元数据与原版 `atlases/*.json` 规范解析 | [📖 `crates/mtk-resource/README.md`](crates/mtk-resource/README.md) |
+| **[`mtk-ctm`](crates/mtk-ctm)** | 核心 | CTM (OptiFine / Continuity / Chisel / Fusion) 规则解析、资源栈收集与 47/17/Quad 连接纹理求解器 (`CtmSolver`) | [📖 `crates/mtk-ctm/README.md`](crates/mtk-ctm/README.md) |
 | **[`mtk-texture`](crates/mtk-texture)** | 核心 | 矩形空间装箱 Stitcher、多类别 PBR 图集与 Companion Overlay 贴图烘焙、透明度采样与边缘外推填充 | [📖 `crates/mtk-texture/README.md`](crates/mtk-texture/README.md) |
 | **[`mtk-material`](crates/mtk-material)** | 核心 | 66 种原版生物群系调色板与线性色彩数学引擎 (SSOT)、`BiomeResolver` 模型扫描与预编译映射、多线程并行 UV 重映射与外部别名解算 | [📖 `crates/mtk-material/README.md`](crates/mtk-material/README.md) |
 | **[`mtk-save`](crates/mtk-save)** | 核心 | 现代 Minecraft 存档加载核心：基于内置零拷贝 NBT 解码、Anvil `.mca` 区域文件直接寻址、384 高度世界 3D 生物群系与方块状态解包、按需空间切片流式数据源 (`VoxelSource`) | [📖 `crates/mtk-save/README.md`](crates/mtk-save/README.md) |

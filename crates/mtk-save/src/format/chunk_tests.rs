@@ -177,7 +177,7 @@ fn test_parse_chunk_with_decorated_pot() {
         .get_block_entity(local_idx)
         .expect("Must contain block entity");
     match be {
-        mtk_voxel::BlockEntityData::DecoratedPot { sherds } => {
+        mtk_voxel_storage::BlockEntityData::DecoratedPot { sherds } => {
             assert_eq!(
                 sherds[0],
                 Some("minecraft:angler_pottery_sherd".to_string())
@@ -386,7 +386,7 @@ fn test_parse_1_17_level_chunk_with_banner_and_upgrade() {
         .get_block_entity(block_index(1, 0, 0) as u16)
         .expect("banner must attach");
     match be {
-        mtk_voxel::BlockEntityData::Banner {
+        mtk_voxel_storage::BlockEntityData::Banner {
             base_color,
             patterns,
         } => {

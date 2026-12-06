@@ -4,10 +4,12 @@ members = [
     "crates/mtk-core",
     "crates/mtk-cull",
     "crates/mtk-model",
+    "crates/mtk-voxel-storage",
     "crates/mtk-voxel",
     "crates/mtk-block-entity-textures",
     "crates/mtk-sync",
     "crates/mtk-resource",
+    "crates/mtk-ctm",
     "crates/mtk-texture",
     "crates/mtk-material",
     "crates/mtk-save",
@@ -69,10 +71,12 @@ regex = "1.12.2"
 mtk-core = { path = "crates/mtk-core", version = "2.0.0" }
 mtk-cull = { path = "crates/mtk-cull", version = "2.0.0" }
 mtk-model = { path = "crates/mtk-model", version = "2.0.0" }
+mtk-voxel-storage = { path = "crates/mtk-voxel-storage", version = "2.0.0" }
 mtk-voxel = { path = "crates/mtk-voxel", version = "2.0.0" }
 mtk-block-entity-textures = { path = "crates/mtk-block-entity-textures", version = "2.0.0" }
 mtk-sync = { path = "crates/mtk-sync", version = "2.0.0" }
 mtk-resource = { path = "crates/mtk-resource", version = "2.0.0" }
+mtk-ctm = { path = "crates/mtk-ctm", version = "2.0.0" }
 mtk-texture = { path = "crates/mtk-texture", version = "2.0.0" }
 mtk-material = { path = "crates/mtk-material", version = "2.0.0" }
 mtk-save = { path = "crates/mtk-save", version = "2.0.0" }

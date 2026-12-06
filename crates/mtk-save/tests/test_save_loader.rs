@@ -1,7 +1,7 @@
 use glam::IVec3;
 use mtk_save::SaveLoader;
 use mtk_testkit::save_world;
-use mtk_voxel::VoxelStorage;
+use mtk_voxel_storage::VoxelStorage;
 
 #[test]
 fn test_real_world_level_dat_if_present() {

@@ -4,7 +4,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyMemoryView};
 
 use mtk_package::ScenePackageReader;
-use mtk_voxel::{CoordinateSystem, MesherConfig};
+use mtk_voxel_storage::{CoordinateSystem, VoxelTransform};
 
 use super::metadata::PySceneMetadata;
 use crate::model::PyBakedModelDatabase;
@@ -59,16 +59,16 @@ impl PyScenePackageReader {
         };
         dict.set_item("metadata", meta_obj.to_dict(py)?)?;
 
-        let config = MesherConfig {
+        let transform = VoxelTransform {
             origin_centered,
             coordinate_system: if z_up {
                 CoordinateSystem::ZUpRightHanded
             } else {
                 CoordinateSystem::Minecraft
             },
-            ..Default::default()
+            selection_bounds: None,
         };
-        let cloud = bundle.sparse_voxels.to_point_cloud(Some(&config));
+        let cloud = bundle.sparse_voxels.to_point_cloud(Some(&transform));
         dict.set_item(
             "point_cloud",
             PyVoxelPointCloud {

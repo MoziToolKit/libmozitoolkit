@@ -9,7 +9,7 @@ use mtk_model::BakedModelDatabase;
 use mtk_resource::ResourceLocation;
 use mtk_texture::DecodedSprite;
 use mtk_texture::{AtlasAddressMap, AtlasBuilder, AtlasBuilderConfig, AtlasSpriteLocation};
-use mtk_voxel::SparseVoxelPayload;
+use mtk_voxel_storage::SparseVoxelPayload;
 
 use super::cropper::CroppedSprite;
 use crate::error::PackageError;
@@ -43,7 +43,7 @@ pub struct SceneExportResult {
     pub sprite_count: usize,
     pub colormaps: Vec<(String, Vec<u8>)>,
     pub biome_resolver_json: Option<String>,
-    pub ctm_rules: Vec<mtk_resource::CtmRule>,
+    pub ctm_rules: Vec<mtk_ctm::CtmRule>,
     pub painting_variants: BTreeMap<String, serde_json::Value>,
     pub warnings: Vec<String>,
 }
@@ -90,7 +90,7 @@ pub fn build_scene_atlas_and_models(
     config: &SceneExporterConfig,
     colormaps: Vec<(String, Vec<u8>)>,
     biome_resolver_json: Option<String>,
-    ctm_rules: Vec<mtk_resource::CtmRule>,
+    ctm_rules: Vec<mtk_ctm::CtmRule>,
     painting_variants: BTreeMap<String, serde_json::Value>,
 ) -> Result<SceneExportResult, PackageError> {
     let sprite_count = crops.len();

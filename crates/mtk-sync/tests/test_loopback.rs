@@ -12,7 +12,7 @@ use mtk_sync::{
     compute_sparse_state_hash_for_storage, decode_packet, encode_packet, BaselineAssembler,
     DeltaChangeEntry, Packet, SyncDecision, PROTOCOL_VERSION,
 };
-use mtk_voxel::VoxelStorage;
+use mtk_voxel_storage::VoxelStorage;
 
 #[test]
 fn test_loopback_storage_baseline_assembly() {

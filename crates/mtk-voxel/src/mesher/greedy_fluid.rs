@@ -18,8 +18,8 @@ use crate::mesher::collector::FaceAttributesCollector;
 use crate::mesher::greedy::{
     compute_tiled_local_uvs, extract_rect_uv, f32_bits, quantize_color_u16, slice_uv_coords,
 };
-use crate::storage::SECTION_SIZE;
 use crate::types::MesherConfig;
+use mtk_voxel_storage::SECTION_SIZE;
 
 const SLICE_CELLS: usize = SECTION_SIZE * SECTION_SIZE;
 const TOTAL_PLANES: usize = 6 * SECTION_SIZE;

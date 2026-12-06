@@ -22,8 +22,9 @@ use mtk_resource::skin::{clean_player_name, clean_uuid, SkinResolver};
 use mtk_texture::{AtlasAddressMap, BannerBaker, DynamicAtlasManager};
 use mtk_voxel::{
     BlockEntityTextureProvider, PendingSkinRequest, SkinResolvedCallback, TexturePrepareOutcome,
-    TextureResolveMode, VoxelStorage,
+    TextureResolveMode,
 };
+use mtk_voxel_storage::VoxelStorage;
 
 /// Runtime block-entity and filled-map textures: separate dynamic atlases (64×64 entities
 /// at `0xFFF0..=0xFFFF` and 128×128 filled maps at `0xFFE0..=0xFFEF`), skin resolver, and banner baker.

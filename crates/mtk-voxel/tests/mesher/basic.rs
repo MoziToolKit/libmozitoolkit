@@ -1,7 +1,8 @@
 use crate::common;
 use glam::IVec3;
 use mtk_cull::FaceCuller;
-use mtk_voxel::{MesherConfig, ModelSource, SectionMesher, VoxelStorage};
+use mtk_voxel::{MesherConfig, ModelSource, SectionMesher};
+use mtk_voxel_storage::VoxelStorage;
 
 #[test]
 fn test_solid_cube_culling_in_mesher() {
@@ -12,7 +13,7 @@ fn test_solid_cube_culling_in_mesher() {
     world.set_block(0, 0, 0, "minecraft:stone", None);
     world.set_block(1, 0, 0, "minecraft:stone", None);
 
-    let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::new(0, 0, 0));
     let culler = FaceCuller::default();
     let config = MesherConfig {
         enable_greedy_meshing: false,
@@ -27,7 +28,7 @@ fn test_solid_cube_culling_in_mesher() {
     assert_eq!(mesh.vertex_count(), 12); // Welded: 12 vertices
 
     let unwelded_config = MesherConfig {
-        weld_mode: mtk_voxel::WeldMode::None,
+        weld_mode: mtk_voxel_storage::WeldMode::None,
         enable_greedy_meshing: false,
         ..Default::default()
     };
@@ -44,7 +45,7 @@ fn test_fluid_and_solid_meshing() {
     world.set_block(0, 0, 0, "minecraft:stone", None);
     world.set_block(0, 1, 0, "minecraft:water", None);
 
-    let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::new(0, 0, 0));
     let culler = FaceCuller::default();
     let config = MesherConfig {
         enable_greedy_meshing: false,
@@ -67,8 +68,8 @@ fn test_parallel_batch_mesher() {
     world.set_block(0, 0, 0, "minecraft:oak_planks", None);
     world.set_block(16, 0, 0, "minecraft:stone", None);
 
-    let p0 = world.get_section_padded_array(IVec3::new(0, 0, 0));
-    let p1 = world.get_section_padded_array(IVec3::new(1, 0, 0));
+    let p0 = mtk_voxel::get_section_padded_array(&world, IVec3::new(0, 0, 0));
+    let p1 = mtk_voxel::get_section_padded_array(&world, IVec3::new(1, 0, 0));
 
     let culler = FaceCuller::default();
     let config = MesherConfig {
@@ -99,7 +100,7 @@ fn test_mesher_custom_attributes() {
     world.set_bounds(0, 0, 0, 16, 16, 16);
     world.set_block(0, 0, 0, "minecraft:stone", None);
 
-    let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::new(0, 0, 0));
     let culler = FaceCuller::default();
     let config = MesherConfig {
         enable_greedy_meshing: false,
@@ -219,11 +220,11 @@ fn test_alternate_blocks_variant_sampling() {
         vec![1, 1, 1, 1],
     ));
 
-    let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::new(0, 0, 0));
     let culler = FaceCuller::default();
     let config = MesherConfig {
         origin_centered: false,
-        weld_mode: mtk_voxel::WeldMode::None,
+        weld_mode: mtk_voxel_storage::WeldMode::None,
         enable_alternate_blocks: true,
         ..Default::default()
     };
@@ -244,7 +245,7 @@ fn test_alternate_blocks_variant_sampling() {
     // When enable_alternate_blocks is FALSE, only primary variant (dirt_var_0) must be sampled
     let disabled_config = MesherConfig {
         origin_centered: false,
-        weld_mode: mtk_voxel::WeldMode::None,
+        weld_mode: mtk_voxel_storage::WeldMode::None,
         enable_alternate_blocks: false,
         ..Default::default()
     };
@@ -272,13 +273,13 @@ fn test_plant_position_offsets() {
     world.set_block(3, 6, 7, "minecraft:poppy", None);
     world.set_block(8, 5, 2, "minecraft:poppy", None);
 
-    let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::new(0, 0, 0));
     let culler = FaceCuller::default();
 
     // 1. With plant offsets enabled
     let config_enabled = MesherConfig {
         origin_centered: false,
-        weld_mode: mtk_voxel::WeldMode::None,
+        weld_mode: mtk_voxel_storage::WeldMode::None,
         enable_random_offsets: true,
         ..Default::default()
     };
@@ -313,7 +314,7 @@ fn test_plant_position_offsets() {
     // 2. With plant offsets disabled
     let config_disabled = MesherConfig {
         origin_centered: false,
-        weld_mode: mtk_voxel::WeldMode::None,
+        weld_mode: mtk_voxel_storage::WeldMode::None,
         enable_random_offsets: false,
         ..Default::default()
     };

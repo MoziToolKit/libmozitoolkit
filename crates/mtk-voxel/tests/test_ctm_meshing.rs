@@ -1,8 +1,10 @@
 use glam::IVec3;
+use mtk_ctm::{CtmRule, CtmSolver};
 use mtk_cull::FaceCuller;
-use mtk_resource::{CtmRule, CtmSolver, ResourceLocation};
+use mtk_resource::ResourceLocation;
 use mtk_texture::{AtlasAddressMap, AtlasChunkMeta, AtlasSpriteLocation, SpriteKind};
-use mtk_voxel::{MesherConfig, ModelSource, SectionMesher, VoxelStorage};
+use mtk_voxel::{MesherConfig, ModelSource, SectionMesher};
+use mtk_voxel_storage::VoxelStorage;
 use std::sync::Arc;
 
 mod common;
@@ -16,7 +18,7 @@ fn test_ctm_horizontal_meshing_with_atlas() {
     world.set_block(2, 1, 1, "minecraft:bookshelf", None);
     world.set_block(3, 1, 1, "minecraft:bookshelf", None);
 
-    let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::new(0, 0, 0));
     let culler = FaceCuller::default();
 
     // Create CTM rule for horizontal connection
@@ -106,7 +108,7 @@ fn test_ctm_full_47_tile_resolution() {
         }
     }
 
-    let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::new(0, 0, 0));
     let culler = FaceCuller::default();
 
     let ctm_props = r#"
@@ -136,7 +138,7 @@ fn test_ctm_meshing_without_atlas() {
     world.set_block(2, 1, 1, "minecraft:bookshelf", None);
     world.set_block(3, 1, 1, "minecraft:bookshelf", None);
 
-    let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::new(0, 0, 0));
     let culler = FaceCuller::default();
 
     let ctm_props = r#"
@@ -184,7 +186,7 @@ fn unrelated_ctm_rules_leave_the_mesh_unchanged() {
         }
     }
 
-    let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::new(0, 0, 0));
     let culler = FaceCuller::default();
 
     let rule = CtmRule::parse_properties(
@@ -220,7 +222,7 @@ fn test_ctm_compact_emits_quadrant_subquads_only_on_connected_faces() {
     world.set_block(2, 2, 2, "minecraft:glass", None);
     world.set_block(3, 2, 2, "minecraft:glass", None);
 
-    let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::new(0, 0, 0));
     let culler = FaceCuller::default();
     let rule = CtmRule::parse_properties(
         "optifine/ctm/compact/glass.properties",
@@ -254,7 +256,7 @@ fn test_ctm_biome_filter_and_tint_block_override_in_mesher() {
     world.set_block(2, 2, 2, "minecraft:stone", Some("minecraft:desert"));
     world.set_block(6, 2, 2, "minecraft:stone", Some("minecraft:plains"));
 
-    let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::new(0, 0, 0));
     let culler = FaceCuller::default();
     let rule = CtmRule::parse_properties(
         "optifine/ctm/desert_stone.properties",
@@ -299,7 +301,7 @@ fn test_ctm_overlay_emits_extra_offset_quads_on_top_of_base_face() {
     world.set_block(2, 2, 2, "minecraft:dirt", Some("minecraft:plains"));
     world.set_block(3, 2, 2, "minecraft:grass_block", Some("minecraft:plains"));
 
-    let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::new(0, 0, 0));
     let culler = FaceCuller::default();
     let rule = CtmRule::parse_properties(
         "optifine/ctm/overlay/grass.properties",
@@ -388,7 +390,7 @@ fn test_ctm_compact_partial_slab_emits_two_halves_not_four_quadrants() {
         ..Default::default()
     };
 
-    let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::new(0, 0, 0));
     let culler = FaceCuller::default();
     let mesh = SectionMesher::mesh_section(
         &padded,
@@ -431,7 +433,7 @@ fn test_multipass_overlay_matches_post_ctm_repeat_sprite() {
     )
     .unwrap();
 
-    let padded = world.get_section_padded_array(IVec3::new(0, 0, 0));
+    let padded = mtk_voxel::get_section_padded_array(&world, IVec3::new(0, 0, 0));
     let culler = FaceCuller::default();
     let config = MesherConfig {
         ctm_solver: Some(Arc::new(CtmSolver::new(vec![repeat_rule, overlay_rule]))),

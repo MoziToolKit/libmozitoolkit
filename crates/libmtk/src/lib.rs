@@ -48,7 +48,7 @@ pub enum MtkError {
     Model(#[from] mtk_model::ModelError),
 
     #[error("Voxel error: {0}")]
-    Voxel(#[from] mtk_voxel::VoxelError),
+    Voxel(#[from] mtk_voxel_storage::VoxelError),
 
     #[error("Texture error: {0}")]
     Texture(#[from] mtk_texture::TextureError),
