@@ -47,8 +47,11 @@
 
 Java 端对应类路径为 `com.mozi1924.yefira.encoder.NativeSync`。
 
-### 2.1 基础与哈希运算
+### 2.1 基础、ABI 握手与哈希运算
 ```java
+// JNI ABI 签名握手（加载后立即校验，不匹配即拒绝加载避免 JVM SIGSEGV）
+public static native String nativeGetAbiSignature();
+
 // 权威 xxHash64 计算
 public static native long nativeXxHash64(byte[] data, long seed);
 ```
@@ -159,10 +162,12 @@ public static native ServerEvent[] nativeServerPollEvents(long handle);
 | `natives/windows-x64/` | Windows (x86_64) | `mtk_jni.dll` |
 | `natives/windows-arm64/` | Windows (ARM64) | `mtk_jni.dll` |
 
-`NativeSync` 在模组启动时，按以下优先级智能定位并加载动态库：
-1. 系统显式属性指定：`-Dmtk.jni.path=/path/to/libmtk_jni.dylib`
-2. 本地开发工作区相对路径自动嗅探（`target/release/`）
-3. 模组 Jar 内部嵌套资源解压至临时目录加载
+`NativeSync` 在模组启动时，按以下优先级定位动态库，并在加载后立即调用 `nativeGetAbiSignature()` 校验 ABI 一致性（若缺失符号或签名不匹配则拒绝启用并记录明确错误，防止跨版本签名错配导致 JVM `SIGSEGV`）：
+1. 系统显式属性指定：`-Dmtk.jni.path=/path/to/libmtk_jni.dylib`（Gradle 开发测试与服务端运行任务会自动注入兄弟工作区产物；缺失或 ABI 错配时立即失败）
+2. 显式开发覆盖：`-Dyefira.useDevNative=true` 时探测工作区相对路径 `target/release/`
+3. 模组 Jar 内部嵌套资源 `/natives/<platform>/<lib>` 解压至临时目录加载（确保打包产物优先使用自身匹配的原生库）
+4. 本地开发工作区相对路径回退（仅当 Jar 未内置 `/natives/` 时启用）
+5. 回退 `java.library.path` (`System.loadLibrary("mtk_jni")`)
 
 ---
 
