@@ -5,10 +5,10 @@ use std::sync::Arc;
 
 use glam::IVec3;
 use js_sys::{Array, Reflect, Uint8Array};
-use libmtk::AssetCacheReader;
 use mtk_block_entity_textures::BlockEntityTextures;
 use mtk_material::{BiomeResolver, VanillaColormaps};
 use mtk_model::BakedModelDatabase;
+use mtk_package::AssetCacheReader;
 use mtk_resource::CtmSolver;
 use mtk_save::{LevelData, RegionBytes, SaveLoader};
 use mtk_texture::{

@@ -49,7 +49,14 @@ ALLOWED_ROOT_EXPORTS = {
     "mtk-texture": set(),
     "mtk-material": set(),
     "mtk-save": set(),
-    "mtk-package": set(),
+    "mtk-package": {
+        "mtk-core",
+        "mtk-material",
+        "mtk-model",
+        "mtk-resource",
+        "mtk-texture",
+        "mtk-voxel",
+    },
     "libmtk": set(),
     "mtk-host-memory": set(),
     "mtk-blender-dna": set(),
@@ -461,7 +468,14 @@ _INTERNAL_DEP_WHITELIST = {
     "mtk-core": set(),
     # L0/L1 primitives.
     "mtk-cull": {"mtk-core"},
-    "mtk-package": set(),
+    "mtk-package": {
+        "mtk-core",
+        "mtk-material",
+        "mtk-model",
+        "mtk-resource",
+        "mtk-texture",
+        "mtk-voxel",
+    },
     "mtk-resource": {"mtk-core"},
     "mtk-texture": {"mtk-core", "mtk-resource"},
     "mtk-material": {"mtk-core", "mtk-resource", "mtk-texture"},
@@ -518,6 +532,7 @@ _INTERNAL_DEP_WHITELIST = {
         "mtk-cull",
         "mtk-material",
         "mtk-model",
+        "mtk-package",
         "mtk-resource",
         "mtk-save",
         "mtk-texture",
@@ -761,7 +776,7 @@ def check_version_contracts() -> list[str]:
                     f"../yefira/scripts/verify_runtime.py PROTOCOL_VERSION={rt_proto}"
                 )
 
-    manifest_rs = LIB_ROOT / "crates/libmtk/src/package/manifest.rs"
+    manifest_rs = LIB_ROOT / "crates/mtk-package/src/schema/manifest.rs"
     asset_cache_ver = _read_rust_const_int(manifest_rs, "ASSET_CACHE_FORMAT_VERSION")
     scene_pkg_ver = _read_rust_const_int(manifest_rs, "SCENE_PACKAGE_FORMAT_VERSION")
     doc_const_targets = {

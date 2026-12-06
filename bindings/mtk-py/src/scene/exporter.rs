@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
-use libmtk::{export_scene_package_from_cache, MtkError, SceneCacheExportOptions};
+use mtk_package::{export_scene_package_from_cache, PackageError, SceneCacheExportOptions};
 
 use super::metadata::PySceneMetadata;
 use crate::point_cloud::PyVoxelPointCloud;
@@ -62,8 +62,9 @@ pub fn export_scene_package<'py>(
             )
         })
         .map_err(|e| match e {
-            MtkError::Validation(msg) => pyo3::exceptions::PyValueError::new_err(msg),
-            MtkError::Voxel(err) => pyo3::exceptions::PyValueError::new_err(err.to_string()),
+            PackageError::Validation(msg) => pyo3::exceptions::PyValueError::new_err(msg),
+            PackageError::Voxel(err) => pyo3::exceptions::PyValueError::new_err(err.to_string()),
+            PackageError::Io(err) => pyo3::exceptions::PyIOError::new_err(err.to_string()),
             other => pyo3::exceptions::PyRuntimeError::new_err(other.to_string()),
         })?;
 

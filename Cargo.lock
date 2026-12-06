@@ -710,7 +710,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "xxhash-rust",
 ]
 
 [[package]]
@@ -813,12 +812,12 @@ dependencies = [
  "clap",
  "glam",
  "image",
- "libmtk",
  "mtk-block-entity-textures",
  "mtk-core",
  "mtk-cull",
  "mtk-material",
  "mtk-model",
+ "mtk-package",
  "mtk-resource",
  "mtk-save",
  "mtk-texture",
@@ -913,12 +912,21 @@ name = "mtk-package"
 version = "2.0.0"
 dependencies = [
  "crc32fast",
+ "image",
  "memmap2",
+ "mtk-core",
+ "mtk-material",
+ "mtk-model",
+ "mtk-resource",
+ "mtk-texture",
+ "mtk-voxel",
+ "postcard",
  "ruzstd",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "xxhash-rust",
  "zstd",
 ]
 

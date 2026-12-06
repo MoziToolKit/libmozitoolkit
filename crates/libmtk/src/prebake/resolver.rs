@@ -7,8 +7,9 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use mtk_package::AssetCacheReader;
+
 use super::lock::{acquire_cache_lock, CACHE_LOCK_FILE_NAME};
-use super::reader::AssetCacheReader;
 use crate::MtkError;
 
 fn mtime(path: &Path) -> SystemTime {

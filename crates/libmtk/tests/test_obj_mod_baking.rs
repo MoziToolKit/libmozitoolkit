@@ -3,8 +3,9 @@ use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
-use libmtk::{precompile_all_assets, AssetCacheReader, PrecompileConfig};
+use libmtk::{precompile_all_assets, PrecompileConfig};
 use mtk_cull::FaceCuller;
+use mtk_package::AssetCacheReader;
 use mtk_resource::{DirectoryPack, MemoryPack, ResourcePackStack, ZipPack};
 use mtk_voxel::{MesherConfig, SectionMesher, VoxelStorage};
 

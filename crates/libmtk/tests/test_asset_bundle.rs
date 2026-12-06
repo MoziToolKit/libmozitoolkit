@@ -5,8 +5,10 @@
 
 use std::fs;
 
-use libmtk::{
-    export_scene_package, precompile_all_assets, AssetBundle, PrecompileConfig, SceneExportRequest,
+use libmtk::{precompile_all_assets, PrecompileConfig};
+use mtk_package::{
+    export_scene_package, AssetBundle, CtmMode, SceneExportRequest, SceneExporterConfig,
+    ASSET_CACHE_FORMAT_VERSION, SCENE_PACKAGE_FORMAT_VERSION,
 };
 use mtk_resource::ResourcePackStack;
 use mtk_texture::RgbaBuffer;
@@ -88,10 +90,7 @@ fn cache_and_scene_packages_expose_the_same_assets() {
     };
     let precompiled = precompile_all_assets(&stack, &cache_dir, &config).expect("precompile");
     let cache = AssetBundle::open(&precompiled.package_path).expect("open cache");
-    assert_eq!(
-        cache.manifest().format_version,
-        libmtk::ASSET_CACHE_FORMAT_VERSION
-    );
+    assert_eq!(cache.manifest().format_version, ASSET_CACHE_FORMAT_VERSION);
     assert!(cache.models.is_some(), "cache must carry models");
     assert!(
         cache.atlas_mapping.is_some(),
@@ -133,10 +132,10 @@ fn cache_and_scene_packages_expose_the_same_assets() {
             source_models: &models,
             source_atlas_map: &atlas_map,
             atlas_source: &mut atlas_source,
-            config: &libmtk::SceneExporterConfig::default(),
+            config: &SceneExporterConfig::default(),
             dynamic_entity_atlases: None,
             dynamic_entity_slots: None,
-            ctm_mode: libmtk::CtmMode::Disabled,
+            ctm_mode: CtmMode::Disabled,
         },
     )
     .expect("export scene");
@@ -144,7 +143,7 @@ fn cache_and_scene_packages_expose_the_same_assets() {
     let scene = AssetBundle::open(&scene_path).expect("open scene");
     assert_eq!(
         scene.manifest().format_version,
-        libmtk::SCENE_PACKAGE_FORMAT_VERSION
+        SCENE_PACKAGE_FORMAT_VERSION
     );
     assert!(
         scene.manifest().voxel_count > 0,

@@ -67,8 +67,8 @@
 
 ### 规则 6：资产缓存 (.mtkcache) 与场景交换包 (.mtkscene) 规范
 
-- **全量资产预烘焙**：Atlas 拼接、PBR 对齐与 Model Baking 由 `libmtk::prebake` 统一无头处理（版本由 `crates/libmtk/src/package/manifest.rs::ASSET_CACHE_FORMAT_VERSION` 唯一控制）。
-- **场景交换中间格式**：`.mtkscene` 由 `libmtk::scene` 统一编解码（版本由 `crates/libmtk/src/package/manifest.rs::SCENE_PACKAGE_FORMAT_VERSION` 唯一控制），包含：
+- **全量资产预烘焙**：Atlas 拼接、PBR 对齐与 Model Baking 由 `libmtk::prebake` 统一无头处理（版本由 `crates/mtk-package/src/schema/manifest.rs::ASSET_CACHE_FORMAT_VERSION` 唯一控制）。
+- **场景交换中间格式**：`.mtkscene` 读写、校验与导出由 `mtk-package` 统一编解码（版本由 `crates/mtk-package/src/schema/manifest.rs::SCENE_PACKAGE_FORMAT_VERSION` 唯一控制），包含：
   1. 稀疏体素紧凑流 (`crates/mtk-voxel/src/storage/sparse.rs`)；
   2. 动态裁剪重装箱的自包含 Mini-Atlas（多通道 PBR 裁剪与 UV 并行重映射）；
   3. Tree-Shaken 方块模型库，实现脱离原版权威资产的便携场景独立分发与网格重构。
@@ -191,9 +191,9 @@ PYTHONPATH=../MoziToolKit/dev/lib uv run --directory ../MoziToolKit pytest ../li
 | 契约维度 | 唯一事实源 (SSOT) | 必须同步的对端 / 检查点 | 何时递增 |
 | :--- | :--- | :--- | :--- |
 | **包 / Wheel 基础版本 & 滚动时间戳** | `Cargo.toml` `[workspace.package].version` + `tools/wheel_version.py` | `bindings/mtk-py/pyproject.toml`、`adapters/blender/mtk-blender-dna-py/pyproject.toml`；打包态由 `../MoziToolKit/build.py` 写入 `build_info.json`（`.dev<unix_ts>` 精确锁死） | 发版 / 滚动 CI 自动打 `.dev<unix_ts>` |
-| **容器帧头版本** | `crates/mtk-package/src/header.rs` (`CURRENT_VERSION_MAJOR` / `MINOR`) | `.mtkcache` / `.mtkscene` 读写器 | 容器 64B Header / TOC 二进制结构变化 |
-| **资产缓存载荷版本** | `crates/libmtk/src/package/manifest.rs` (`ASSET_CACHE_FORMAT_VERSION`) | `libmtk::ASSET_CACHE_FORMAT_VERSION`（禁止再派生别名） | `.mtkcache` 烘焙产物语义或布局变化 |
-| **场景交换包载荷版本** | `crates/libmtk/src/package/manifest.rs` (`SCENE_PACKAGE_FORMAT_VERSION`) | `libmtk::SCENE_PACKAGE_FORMAT_VERSION` | `.mtkscene` 稀疏体素/模型/Atlas 载荷变化 |
+| **容器帧头版本** | `crates/mtk-package/src/container/header.rs` (`CURRENT_VERSION_MAJOR` / `MINOR`) | `.mtkcache` / `.mtkscene` 读写器 | 容器 64B Header / TOC 二进制结构变化 |
+| **资产缓存载荷版本** | `crates/mtk-package/src/schema/manifest.rs` (`ASSET_CACHE_FORMAT_VERSION`) | `mtk_package::ASSET_CACHE_FORMAT_VERSION`（禁止再派生别名） | `.mtkcache` 烘焙产物语义或布局变化 |
+| **场景交换包载荷版本** | `crates/mtk-package/src/schema/manifest.rs` (`SCENE_PACKAGE_FORMAT_VERSION`) | `mtk_package::SCENE_PACKAGE_FORMAT_VERSION` | `.mtkscene` 稀疏体素/模型/Atlas 载荷变化 |
 | **Live Sync 线协议版本** | `crates/mtk-sync/src/protocol/constants.rs` (`PROTOCOL_VERSION`) | `../yefira/.../WebSocketIntegrationTest.java`、`../yefira/scripts/verify_runtime.py` | WebSocket 二进制帧头 / Opcode / 载荷变化 |
 | **Python 核心 API 合同** | `bindings/mtk-py/src/lib.rs` (`API_VERSION`) | `../MoziToolKit/bridge/engine.py` (`REQUIRED_API_VERSION`) | `libmtk_py` 导出符号或签名不兼容变更（本地开发态防呆） |
 | **Python DNA 适配器 API 合同** | `adapters/blender/mtk-blender-dna-py/src/lib.rs` (`API_VERSION`) | `../MoziToolKit/bridge/engine.py` (`REQUIRED_DNA_API_VERSION`) | `libmtk_blender_dna` 导出符号或签名不兼容变更 |
@@ -215,8 +215,8 @@ libmozitoolkit/
 │   ├── mtk-texture/    -> 矩形装箱 Stitcher、多类别 PBR 图集与 Overlay 烘焙
 │   ├── mtk-material/   -> 66 生物群系调色板引擎、规范 PBR 预解码、并行 UV
 │   ├── mtk-save/       -> Anvil MCA、NBT、存档空间切片
-│   ├── mtk-package/    -> .mtkcache 资产包与 .mtkscene 场景包编解码
-│   ├── libmtk/         -> 极简应用编排层 (Prebake, Scene Interchange)
+│   ├── mtk-package/    -> 统一二进制容器、Schema、.mtkcache 读取器与 .mtkscene 读写/裁剪导出
+│   ├── libmtk/         -> 极简应用编排层 (Prebake 预编译、Save 流式加载、Scene 网格化、Render 批处理)
 │   └── mtk-testkit/    -> 测试用资产解析器与内置 fixtures
 ├── bindings/
 │   ├── mtk-py/         -> 宿主无关 PyO3 Python 绑定 (libmtk_py)

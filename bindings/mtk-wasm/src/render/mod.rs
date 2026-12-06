@@ -3,8 +3,9 @@
 //! Thin `#[wasm_bindgen]` wrapper over `libmtk::build_render_scene`, exposing
 //! zero-copy linear memory pointers for Three.js `BufferAttribute` construction.
 
-use libmtk::{PackageManifest, RenderBatch};
+use libmtk::RenderBatch;
 use mtk_core::{MeshData, WeldMode};
+use mtk_package::PackageManifest;
 use mtk_texture::{AtlasAddressMap, AtlasChunkMeta};
 use serde::Serialize;
 use wasm_bindgen::prelude::*;

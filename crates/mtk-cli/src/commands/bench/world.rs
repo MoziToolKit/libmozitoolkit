@@ -35,7 +35,7 @@ pub(super) fn run_bench_world(args: BenchWorldArgs) -> Result<(), Box<dyn std::e
     println!("============================================================");
 
     // 1. Open the real asset cache. Every payload is used exactly as the host uses it.
-    let reader = libmtk::AssetCacheReader::open(&args.cache)?;
+    let reader = mtk_package::AssetCacheReader::open(&args.cache)?;
     let manifest = reader.manifest()?;
     let contents = reader.contents();
 

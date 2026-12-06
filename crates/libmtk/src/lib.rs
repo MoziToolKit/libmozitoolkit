@@ -2,44 +2,41 @@
 //! # libmtk
 //!
 //! **Application layer** of the libmozitoolkit core engine. This crate owns the
-//! headless asset precompilation pipeline:
+//! headless orchestration pipelines:
 //!
-//! - [`prebake`]: end-to-end headless asset precompilation into a single `.mtkcache` container
-//!   (atlas stitching, biome resolver extraction, model database baking, manifest).
+//! - [`prebake`]: end-to-end headless asset precompilation into `.mtkcache` containers
+//!   and cache-directory locking/readiness resolution;
+//! - [`save`]: Anvil save loading and rolling region meshing;
+//! - [`scene`]: `.mtkscene` loading and meshing;
+//! - [`render`]: GPU-ready render batch conversion.
 //!
-//! Domain primitives (`MeshData`, `BakedModel`, `FaceCuller`, `SectionMesher`, ...) live in the
-//! individual `mtk-*` crates. This crate deliberately does **not** re-export them: bindings and
-//! tools depend on the domain crate matching the layer they use, so the dependency graph stays
-//! honest. See `docs/ARCHITECTURE.md` for the layering contract.
+//! Binary container, schema (`PackageManifest`, `PackageContents`, `AssetBundle`, `chunks`),
+//! `AssetCacheReader`, `ScenePackageReader`, and `.mtkscene` export live in `mtk-package`.
+//! Domain primitives live in individual `mtk-*` crates. This crate deliberately does **not**
+//! re-export them: bindings and tools depend on the crate matching the layer they use, so the
+//! dependency graph stays honest. See `docs/ARCHITECTURE.md` for the layering contract.
 
 use thiserror::Error;
 
-mod package;
 mod prebake;
 mod render;
 #[cfg(feature = "save")]
 mod save;
 mod scene;
 
-pub use package::{chunks, PackageContents};
-pub use package::{AssetBundle, PackageManifest, SceneCapabilities, SCENE_PACKAGE_FORMAT_VERSION};
 pub use prebake::{
     acquire_cache_lock, cache_dir_stats, cache_lock_status, clear_cache_dir,
-    evaluate_stack_readiness, fingerprint_str_to_bytes16, newest_cache_package, prebake_all_models,
-    precompile_all_assets, precompile_all_assets_with_progress, resolve_active_cache_package,
-    AssetCacheReader, CacheDirStats, CacheLockGuard, CacheLockMode, CacheLockStatus,
-    PrecompileConfig, PrecompileResult, StackReadiness, ASSET_CACHE_FORMAT_VERSION,
+    evaluate_stack_readiness, newest_cache_package, prebake_all_models, precompile_all_assets,
+    precompile_all_assets_with_progress, resolve_active_cache_package, CacheDirStats,
+    CacheLockGuard, CacheLockMode, CacheLockStatus, PrecompileConfig, PrecompileResult,
+    StackReadiness,
 };
 pub use render::{build_render_scene, RenderBatch, RenderScene};
 #[cfg(feature = "save")]
 pub use save::{
     load_and_mesh_save, start_save_region_stream, SaveMeshRequest, SaveMeshResult, SaveRegionStream,
 };
-pub use scene::{
-    export_scene_package, export_scene_package_from_cache, load_and_mesh_scene_package, CtmMode,
-    LoadedScene, SceneAtlasSource, SceneBundle, SceneCacheExportOptions, SceneExportRequest,
-    SceneExportResult, SceneExporterConfig, SceneLoadOptions, ScenePackageReader, ValidationReport,
-};
+pub use scene::{load_and_mesh_scene_package, LoadedScene, SceneLoadOptions};
 
 /// Unified error type for all `libmtk` application-layer operations.
 ///
@@ -66,7 +63,7 @@ pub enum MtkError {
     #[error("Save error: {0}")]
     Save(#[from] mtk_save::SaveError),
 
-    #[error("Package container error: {0}")]
+    #[error("Package error: {0}")]
     Package(#[from] mtk_package::PackageError),
 
     #[error("I/O error: {0}")]
@@ -77,15 +74,6 @@ pub enum MtkError {
 
     #[error("Postcard error: {0}")]
     Postcard(#[from] postcard::Error),
-
-    #[error("Invalid package profile for scene: expected SceneInterchange, found {0:?}")]
-    InvalidSceneProfile(mtk_package::PackageProfile),
-
-    #[error("Unsupported scene package format version: found {found}")]
-    UnsupportedSceneFormatVersion { found: u32 },
-
-    #[error("Unsupported asset cache format version: found {found}")]
-    UnsupportedCacheFormatVersion { found: u32 },
 
     #[error("Thread pool error: {0}")]
     ThreadPool(String),

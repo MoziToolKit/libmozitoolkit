@@ -3,7 +3,7 @@
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
-use libmtk::PackageManifest;
+use mtk_package::PackageManifest;
 
 /// Python wrapper for Scene Interchange metadata (`META` chunk).
 #[pyclass(name = "SceneMetadata")]

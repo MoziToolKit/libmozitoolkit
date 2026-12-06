@@ -8,7 +8,7 @@ use pyo3::types::PyDict;
 /// per-asset global caches in Python.
 #[pyclass(name = "AssetCache")]
 pub struct PyAssetCache {
-    pub(crate) inner: libmtk::AssetCacheReader,
+    pub(crate) inner: mtk_package::AssetCacheReader,
     package_path: String,
     models_cache: std::sync::OnceLock<Py<crate::model::PyBakedModelDatabase>>,
     atlas_cache: std::sync::OnceLock<Py<crate::texture::PyBakedAtlas>>,
@@ -22,7 +22,7 @@ impl PyAssetCache {
     /// Opens an asset cache `.mtkcache` file using memory mapping.
     #[staticmethod]
     pub fn open(path: &str) -> PyResult<Self> {
-        let reader = libmtk::AssetCacheReader::open(path)
+        let reader = mtk_package::AssetCacheReader::open(path)
             .map_err(|e| pyo3::exceptions::PyIOError::new_err(e.to_string()))?;
         Ok(Self {
             inner: reader,

@@ -5,9 +5,8 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use glam::IVec3;
-use libmtk::{
-    precompile_all_assets, start_save_region_stream, AssetBundle, PrecompileConfig, SaveMeshRequest,
-};
+use libmtk::{precompile_all_assets, start_save_region_stream, PrecompileConfig, SaveMeshRequest};
+use mtk_package::AssetBundle;
 use mtk_resource::{DirectoryPack, ResourcePackStack, ZipPack};
 use mtk_save::SaveLoader;
 use mtk_testkit::save_world;

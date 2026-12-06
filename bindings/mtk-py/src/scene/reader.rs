@@ -3,7 +3,7 @@
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyMemoryView};
 
-use libmtk::ScenePackageReader;
+use mtk_package::ScenePackageReader;
 use mtk_voxel::{CoordinateSystem, MesherConfig};
 
 use super::metadata::PySceneMetadata;
@@ -226,7 +226,13 @@ pub fn load_and_mesh_scene_package<'py>(
         .detach(|| libmtk::load_and_mesh_scene_package(path, opts))
         .map_err(|e| match e {
             libmtk::MtkError::Io(err) => pyo3::exceptions::PyIOError::new_err(err.to_string()),
-            libmtk::MtkError::Validation(msg) => pyo3::exceptions::PyValueError::new_err(msg),
+            libmtk::MtkError::Package(mtk_package::PackageError::Io(err)) => {
+                pyo3::exceptions::PyIOError::new_err(err.to_string())
+            }
+            libmtk::MtkError::Validation(msg)
+            | libmtk::MtkError::Package(mtk_package::PackageError::Validation(msg)) => {
+                pyo3::exceptions::PyValueError::new_err(msg)
+            }
             other => pyo3::exceptions::PyRuntimeError::new_err(other.to_string()),
         })?;
 

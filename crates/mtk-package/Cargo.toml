@@ -6,11 +6,19 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 readme = "README.md"
-description = "High-performance unified binary package container and codec for MoziToolKit."
+description = "Unified binary package container, schema, cache reader, and .mtkscene interchange codec/exporter for MoziToolKit."
 
 [dependencies]
+mtk-core = { workspace = true }
+mtk-material = { workspace = true }
+mtk-model = { workspace = true }
+mtk-resource = { workspace = true }
+mtk-texture = { workspace = true }
+mtk-voxel = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+postcard = { workspace = true }
+xxhash-rust = { workspace = true }
 thiserror = { workspace = true }
 crc32fast = { workspace = true }
 memmap2 = { workspace = true, optional = true }
@@ -26,6 +34,7 @@ default = ["mmap"]
 mmap = ["dep:memmap2"]
 
 [dev-dependencies]
+image = { workspace = true }
 tempfile = "3.10"
 
 [lints]

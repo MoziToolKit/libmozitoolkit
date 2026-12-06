@@ -2,16 +2,28 @@
 
 //! # mtk-package
 //!
-//! Unified binary package container codec for MoziToolKit (`.mtkcache`, `.mtkscene`).
+//! Unified binary package container, shared payload schema, `.mtkcache` reader,
+//! and `.mtkscene` interchange codec/exporter for MoziToolKit.
 
-mod codec;
+mod cache;
+mod container;
 mod error;
-mod header;
-mod reader;
-mod toc;
-mod writer;
+mod scene;
+mod schema;
 
-pub use error::PackageError;
-pub use header::{PackageHeader, PackageProfile, CURRENT_VERSION_MAJOR};
-pub use reader::MtkPackageReader;
-pub use writer::{ChunkWriteOptions, MtkPackageFileWriter, MtkPackageWriter};
+pub use cache::{fingerprint_str_to_bytes16, AssetCacheReader};
+pub use container::{
+    ChunkWriteOptions, MtkPackageFileWriter, MtkPackageReader, MtkPackageWriter, PackageHeader,
+    PackageProfile, CURRENT_VERSION_MAJOR,
+};
+pub use error::{PackageError, PackageResult};
+pub use scene::{
+    export_scene_package, export_scene_package_from_cache, AtlasLayerSource, BiomeAssetSource,
+    CtmAssetSource, CtmMode, EntityAssetSource, SceneAtlasSource, SceneBundle,
+    SceneCacheExportOptions, SceneExportRequest, SceneExportResult, SceneExporterConfig,
+    ScenePackageReader, SceneSourceCapabilities, ValidationReport,
+};
+pub use schema::{
+    chunks, AssetBundle, PackageContents, PackageManifest, SceneCapabilities,
+    ASSET_CACHE_FORMAT_VERSION, SCENE_PACKAGE_FORMAT_VERSION,
+};

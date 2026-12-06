@@ -8,7 +8,6 @@ mod items;
 mod lock;
 mod models;
 mod preload;
-mod reader;
 mod resolver;
 
 pub use engine::{
@@ -18,7 +17,6 @@ pub use lock::{
     acquire_cache_lock, cache_lock_status, CacheLockGuard, CacheLockMode, CacheLockStatus,
 };
 pub use models::prebake_all_models;
-pub use reader::{fingerprint_str_to_bytes16, AssetCacheReader, ASSET_CACHE_FORMAT_VERSION};
 
 pub use resolver::{
     cache_dir_stats, clear_cache_dir, evaluate_stack_readiness, newest_cache_package,

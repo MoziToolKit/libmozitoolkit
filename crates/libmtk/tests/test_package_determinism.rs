@@ -4,7 +4,8 @@
 //! `HashMap` iteration order is randomized per map instance, so any map that is serialized in
 //! place makes those artefacts differ between runs even though the inputs are identical.
 
-use libmtk::{precompile_all_assets, AssetCacheReader, PrecompileConfig};
+use libmtk::{precompile_all_assets, PrecompileConfig};
+use mtk_package::AssetCacheReader;
 use mtk_resource::{MemoryPack, ResourcePackStack};
 use std::fs;
 use std::path::{Path, PathBuf};

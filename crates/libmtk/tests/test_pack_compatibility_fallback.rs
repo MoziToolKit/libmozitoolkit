@@ -1,4 +1,5 @@
-use libmtk::{precompile_all_assets, AssetCacheReader, PrecompileConfig};
+use libmtk::{precompile_all_assets, PrecompileConfig};
+use mtk_package::AssetCacheReader;
 use mtk_resource::{MemoryPack, ResourcePackStack};
 
 fn tiny_png() -> Vec<u8> {

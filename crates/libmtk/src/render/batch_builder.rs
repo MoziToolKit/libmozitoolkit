@@ -4,7 +4,7 @@ use mtk_core::quantize_normal;
 use mtk_texture::{dynamic_chunk_texture_id, AtlasChunkMeta, DEFAULT_DYNAMIC_ENTITIES_CHUNK_ID};
 
 use super::RenderBatch;
-use crate::chunks;
+use mtk_package::chunks;
 
 #[inline]
 fn norm_f32_bits(v: f32) -> u32 {

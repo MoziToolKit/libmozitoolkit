@@ -1,5 +1,6 @@
-use libmtk::{
-    precompile_all_assets, AssetCacheReader, PrecompileConfig, ASSET_CACHE_FORMAT_VERSION,
+use libmtk::{precompile_all_assets, PrecompileConfig};
+use mtk_package::{
+    fingerprint_str_to_bytes16, AssetCacheReader, PackageManifest, ASSET_CACHE_FORMAT_VERSION,
 };
 use mtk_resource::{MemoryPack, ResourcePackStack};
 use std::fs;
@@ -130,10 +131,10 @@ fn test_precompile_all_assets_end_to_end() {
 #[test]
 fn cache_manifest_validation_checks_the_format_version() {
     let fp = "mtk_fp_0123456789abcdef";
-    let current = libmtk::PackageManifest::new_cache(fp.to_string(), 1);
+    let current = PackageManifest::new_cache(fp.to_string(), 1);
     assert!(current.is_valid_cache_for(fp));
 
-    let stale = libmtk::PackageManifest {
+    let stale = PackageManifest {
         format_version: ASSET_CACHE_FORMAT_VERSION - 1,
         ..current.clone()
     };
@@ -146,8 +147,8 @@ fn fingerprint_truncation_never_collides() {
     let a = format!("{shared_prefix}_alpha");
     let b = format!("{shared_prefix}_beta");
     assert_ne!(
-        libmtk::fingerprint_str_to_bytes16(&a),
-        libmtk::fingerprint_str_to_bytes16(&b),
+        fingerprint_str_to_bytes16(&a),
+        fingerprint_str_to_bytes16(&b),
         "16-byte truncation makes two distinct fingerprints share one cache key"
     );
 }
@@ -160,7 +161,7 @@ fn cache_header_validation_rejects_a_stale_manifest_format_version() {
     use mtk_package::{ChunkWriteOptions, MtkPackageFileWriter, PackageProfile};
 
     let fingerprint = "mtk_fp_0011223344556677";
-    let fp_bytes = libmtk::fingerprint_str_to_bytes16(fingerprint);
+    let fp_bytes = fingerprint_str_to_bytes16(fingerprint);
 
     let dir = std::env::temp_dir().join(format!("mtk_cache_fmt_{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -174,7 +175,7 @@ fn cache_header_validation_rejects_a_stale_manifest_format_version() {
             .add_json_chunk(
                 *b"META",
                 "manifest",
-                &libmtk::PackageManifest {
+                &PackageManifest {
                     format_version,
                     fingerprint: fingerprint.to_string(),
                     pack_count: 1,

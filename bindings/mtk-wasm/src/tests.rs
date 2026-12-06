@@ -3,10 +3,12 @@ use std::io::Cursor;
 
 use glam::{Vec2, Vec3};
 use image::{ImageBuffer, Rgba};
-use libmtk::{PackageManifest, SCENE_PACKAGE_FORMAT_VERSION};
 use mtk_core::Direction;
 use mtk_model::{BakedElement, BakedFace, BakedModel, BakedModelDatabase};
-use mtk_package::{ChunkWriteOptions, MtkPackageWriter, PackageProfile};
+use mtk_package::{
+    ChunkWriteOptions, MtkPackageWriter, PackageManifest, PackageProfile,
+    SCENE_PACKAGE_FORMAT_VERSION,
+};
 use mtk_resource::ResourceLocation;
 use mtk_texture::{AtlasAddressMap, AtlasChunkMeta, AtlasSpriteLocation, AtlasTextureSlot};
 use mtk_voxel::SparseVoxelPayload;
@@ -850,7 +852,7 @@ fn test_save_and_cache_parity_with_testkit() {
     )
     .expect("load_box_from_regions_into_storage");
 
-    let cache_reader = libmtk::AssetCacheReader::open(&precompile.package_path).unwrap();
+    let cache_reader = mtk_package::AssetCacheReader::open(&precompile.package_path).unwrap();
     let models = cache_reader.load_models().unwrap();
     let atlas_map = cache_reader.load_atlas_mapping().unwrap();
     let sparse = SparseVoxelPayload::from_storage(
@@ -889,17 +891,17 @@ fn test_save_and_cache_parity_with_testkit() {
 
     let scene_path = temp_dir.join("parity.mtkscene");
     let mut cache_source = cache_reader;
-    libmtk::export_scene_package(
+    mtk_package::export_scene_package(
         &scene_path,
-        libmtk::SceneExportRequest {
+        mtk_package::SceneExportRequest {
             voxels: &sparse,
             source_models: &models,
             source_atlas_map: &atlas_map,
             atlas_source: &mut cache_source,
-            config: &libmtk::SceneExporterConfig::default(),
+            config: &mtk_package::SceneExporterConfig::default(),
             dynamic_entity_atlases: (!dyn_atlases.is_empty()).then_some(&dyn_atlases),
             dynamic_entity_slots: (!dyn_slots.is_empty()).then_some(&dyn_slots),
-            ctm_mode: libmtk::CtmMode::Auto,
+            ctm_mode: mtk_package::CtmMode::Auto,
         },
     )
     .expect("export parity.mtkscene");

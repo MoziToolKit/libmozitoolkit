@@ -14,7 +14,6 @@ mtk-cull = { workspace = true }
 mtk-model = { workspace = true }
 mtk-voxel = { workspace = true }
 mtk-resource = { workspace = true }
-xxhash-rust = { workspace = true }
 mtk-texture = { workspace = true }
 mtk-material = { workspace = true }
 mtk-package = { path = "../mtk-package", version = "2.0.0", default-features = false }

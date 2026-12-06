@@ -19,8 +19,8 @@
 | **Layer 1: 体素世界与网格化** | **[`mtk-voxel`](../crates/mtk-voxel/README.md)** | 16×16×16 区块体素存储 (`SectionStorage` / `VoxelStorage`)、全量无剔除体素点云 (`VoxelPointCloud`)、稀疏列存体素流 (`SparseVoxelPayload` / `SparseVoxelColumns`)、平滑 AO 算法、物理流体曲面与原地拓扑批量修复 (`repair_mesh_fluid_uv_inplace`)、贪婪网格化、增量局部重构 (`DeltaMesher`)、统一 3D 场景引擎 (`VoxelWorld`) 与统一体素源抽象 (`VoxelSource`) | [查看 API 手册 ↗](../crates/mtk-voxel/README.md) |
 | **Layer 1: 实时网络协同** | **[`mtk-sync`](../crates/mtk-sync/README.md)** | 原生多线程 WebSocket 协同客户端 (`SyncClient`) 与权威服务端 (`LiveSyncServer`)、RFC v3.1 / v3.2 二进制协议编解码、两阶段流式增量更新与单一世界大网格 (`WorldMeshReady`) 会话管理、0ms 缓存状态恢复 (`start_with_cache`, `compute_sparse_state_hash`) | [查看 API 手册 ↗](../crates/mtk-sync/README.md) |
 | **Layer 1: 存档与空间切片** | **[`mtk-save`](../crates/mtk-save/README.md)** | 现代 Minecraft 存档加载核心：基于内置零拷贝 NBT、Anvil `.mca` 区域寻址、384 高度解包与按需空间切片流式数据源 (`VoxelSource`) | [查看 API 手册 ↗](../crates/mtk-save/README.md) |
-| **Layer 1: 二进制包容器** | **[`mtk-package`](../crates/mtk-package/README.md)** | 统一二进制包与场景交换容器：64 字节头部 CRC 校验、分块 Zstd 压缩 TOC、`memmap2` 零拷贝解析与逐块惰性解压（支持 `AssetCache` 与 `SceneInterchange` 双 Profile） | [查看 API 手册 ↗](../crates/mtk-package/README.md) |
-| **Layer 2: 应用编排层** | **[`libmtk`](../crates/libmtk/README.md)** | 提供端到端全量资产预编译管线 (`precompile_all_assets`) 与自包含场景交换容器编解码器 (`libmtk::scene`: `ScenePackageReader`, `export_scene_package`)，不重导出领域类型 | [查看 API 手册 ↗](../crates/libmtk/README.md) |
+| **Layer 1: 二进制包与场景交换** | **[`mtk-package`](../crates/mtk-package/README.md)** | 统一二进制容器、共享 Schema (`PackageManifest` / `PackageContents` / `AssetBundle`)、`.mtkcache` 读取 (`AssetCacheReader`) 与 `.mtkscene` 编解码及 Mini-Atlas 导出 (`ScenePackageReader`, `export_scene_package`) | [查看 API 手册 ↗](../crates/mtk-package/README.md) |
+| **Layer 2: 应用编排层** | **[`libmtk`](../crates/libmtk/README.md)** | 提供端到端全量资产预编译管线 (`precompile_all_assets`)、存档网格化 (`load_and_mesh_save`)、场景包加载网格化 (`load_and_mesh_scene_package`) 与渲染批处理 (`build_render_scene`)，不重导出领域类型 | [查看 API 手册 ↗](../crates/libmtk/README.md) |
 | **Layer 3: Python 绑定** | **[`mtk-py`](../bindings/mtk-py/README.md)** | **P0 核心绑定**：PyO3 驱动的 `libmtk_py` 模块，为 MoziToolKit (Blender 4.2+ 插件) 提供零拷贝 Buffer Protocol / NumPy 视图、极速批处理算子与 `.mtkscene` 场景包编解码支持 | [查看 API 手册 ↗](../bindings/mtk-py/README.md) |
 | **Layer 3: JNI 模组原生绑定** | **[`mtk-jni`](../bindings/mtk-jni/README.md)** | **P0 模组绑定**：Java Native Interface 驱动的 `libmtk_jni` 原生库，为 Minecraft 模组 (Yefira) 与 JVM 端提供零拷贝 WebSocket 协同服务端 (`LiveSyncServer`)、xxHash64 权威指纹与极速基线分块流式推送 | [查看 API 手册 ↗](../bindings/mtk-jni/README.md) |
 | **Layer 3: 独立命令行** | **[`mtk-cli`](../crates/mtk-cli/README.md)** | **P1 核心工具**：独立无头命令行终端工具 (`mtk`)，支持图集烘焙、模型导出、CTM 求解与遮挡校验 | [查看 API 手册 ↗](../crates/mtk-cli/README.md) |
@@ -134,7 +134,7 @@ pub enum MtkError {
 ---
 
 ### 2.6 资产预编译缓存格式规范 (`ASSET_CACHE_FORMAT_VERSION`)
-由 `libmtk::prebake` 产出的资产预编译缓存容器结构受各模块单一事实源版本号严格约束（`ASSET_CACHE_FORMAT_VERSION` / `SCENE_PACKAGE_FORMAT_VERSION` 定义于 `crates/libmtk/src/package/manifest.rs`，`PROTOCOL_VERSION` 定义于 `crates/mtk-sync/src/protocol/constants.rs`，Python 握手 `API_VERSION` 定义于 `bindings/mtk-py/src/lib.rs`；禁止在文档中写死瞬时数值）：
+由 `libmtk::prebake` 产出的资产预编译缓存与 `mtk-package` 场景交换容器结构受各模块单一事实源版本号严格约束（`ASSET_CACHE_FORMAT_VERSION` / `SCENE_PACKAGE_FORMAT_VERSION` 定义于 `crates/mtk-package/src/schema/manifest.rs`，`PROTOCOL_VERSION` 定义于 `crates/mtk-sync/src/protocol/constants.rs`，Python 握手 `API_VERSION` 定义于 `bindings/mtk-py/src/lib.rs`；禁止在文档中写死瞬时数值）：
 ```
 cache_output_dir/
 ├── cache_manifest.json     # 全局清单、时间戳、CRC 校验与版本号
@@ -205,8 +205,8 @@ cache_output_dir/
 
 ---
 
-### 2.11 场景交换编解码器与 Mini-Atlas 导出契约 (`libmtk::scene`)
-为支持跨机器、跨 DCC 宿主的无依赖便携场景分发，`libmtk::scene` 提供了端到端无损场景交换算子：
+### 2.11 场景交换编解码器与 Mini-Atlas 导出契约 (`mtk-package` + `libmtk::scene`)
+为支持跨机器、跨 DCC 宿主的无依赖便携场景分发，`mtk-package` 提供了端到端无损 `.mtkscene` 读写、校验与导出算子（`libmtk::load_and_mesh_scene_package` 负责解包后的体素网格化编排）：
 - **`export_scene_package(output_path, point_cloud, asset_cache, max_atlas_size=2048, mip_level=0, dynamic_entity_atlases=None, dynamic_entity_slots=None, ctm_solver=None, enable_ctm=None) -> SceneMetadata`**：
   - 提取 `VoxelPointCloud` 活跃方块状态与实体；
   - 自动剪枝并收集场景实际依赖的方块模型库 (`BakedModelDatabase`)；

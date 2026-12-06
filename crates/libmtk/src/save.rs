@@ -14,8 +14,8 @@ use mtk_voxel::{
     TextureResolveMode, VoxelStorage, VoxelWorld, VoxelWriter,
 };
 
-use crate::prebake::AssetCacheReader;
 use crate::MtkError;
+use mtk_package::AssetCacheReader;
 
 /// Request parameters for [`load_and_mesh_save`].
 pub struct SaveMeshRequest<'a> {

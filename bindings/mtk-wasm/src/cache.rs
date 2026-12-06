@@ -4,9 +4,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use js_sys::Uint8Array;
-use libmtk::{AssetCacheReader, PackageManifest};
 use mtk_material::{BiomeResolver, VanillaColormaps};
 use mtk_model::BakedModelDatabase;
+use mtk_package::{AssetCacheReader, PackageManifest};
 use mtk_resource::CtmSolver;
 use mtk_texture::{AtlasAddressMap, BannerBaker};
 use wasm_bindgen::prelude::*;

@@ -10,13 +10,15 @@ use serde::{Deserialize, Serialize};
 use atlas_stage::compile_and_write_atlases;
 use mtk_core::{ProgressCallback, ProgressReport};
 use mtk_material::BiomeResolver;
-use mtk_package::{ChunkWriteOptions, MtkPackageFileWriter, PackageProfile};
+use mtk_package::{
+    chunks, fingerprint_str_to_bytes16, ChunkWriteOptions, MtkPackageFileWriter, PackageManifest,
+    PackageProfile,
+};
 use mtk_resource::ResourcePackStack;
 
 use crate::prebake::lock::acquire_cache_lock;
 use crate::prebake::models::prebake_all_models_with_preloaded;
 use crate::prebake::preload::{collect_painting_variants, preload_model_and_obj_assets};
-use crate::prebake::reader::fingerprint_str_to_bytes16;
 use crate::MtkError;
 
 /// Configuration for unified asset precompilation.
@@ -270,7 +272,7 @@ fn precompile_all_assets_inner(
         }
         writer.write_chunk_with(
             *b"MODL",
-            crate::package::chunks::MODELS_DATABASE,
+            chunks::MODELS_DATABASE,
             &ChunkWriteOptions::raw(),
             |sink| {
                 prebaked
@@ -282,7 +284,7 @@ fn precompile_all_assets_inner(
         if !prebaked.extra_meta.is_empty() {
             writer.add_json_chunk(
                 *b"MODL",
-                crate::package::chunks::MODEL_EXTRA_META,
+                chunks::MODEL_EXTRA_META,
                 &prebaked.extra_meta,
                 &ChunkWriteOptions::zstd_fast(),
             )?;
@@ -290,7 +292,7 @@ fn precompile_all_assets_inner(
         if !item_definitions.is_empty() {
             writer.add_json_chunk(
                 *b"ITEM",
-                crate::package::chunks::ITEM_DEFINITIONS,
+                chunks::ITEM_DEFINITIONS,
                 &item_definitions,
                 &ChunkWriteOptions::zstd_fast(),
             )?;
@@ -303,7 +305,7 @@ fn precompile_all_assets_inner(
         if !painting_variants.is_empty() {
             writer.add_json_chunk(
                 *b"ENTT",
-                crate::package::chunks::PAINTING_VARIANTS,
+                chunks::PAINTING_VARIANTS,
                 &painting_variants,
                 &ChunkWriteOptions::zstd_fast(),
             )?;
@@ -342,7 +344,7 @@ fn precompile_all_assets_inner(
     })?;
 
     // 4. Save the manifest inside the package & finalize the container
-    let mut manifest = crate::PackageManifest::new_cache(fingerprint.clone(), stack.len());
+    let mut manifest = PackageManifest::new_cache(fingerprint.clone(), stack.len());
     manifest.atlas_chunks = chunk_count;
     manifest.baked_models = baked_count;
     manifest.base_world_version = stack.base_vanilla_version().and_then(|v| v.world_version);

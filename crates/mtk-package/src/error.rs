@@ -67,4 +67,37 @@ pub enum PackageError {
 
     #[error("Package writer has already been finalized")]
     WriterClosed,
+
+    #[error("Model error: {0}")]
+    Model(#[from] mtk_model::ModelError),
+
+    #[error("Voxel error: {0}")]
+    Voxel(#[from] mtk_voxel::VoxelError),
+
+    #[error("Texture error: {0}")]
+    Texture(#[from] mtk_texture::TextureError),
+
+    #[error("Resource error: {0}")]
+    Resource(#[from] mtk_resource::ResourceError),
+
+    #[error("Material error: {0}")]
+    Material(#[from] mtk_material::MaterialError),
+
+    #[error("JSON serialization error: {0}")]
+    Json(#[from] serde_json::Error),
+
+    #[error("Postcard error: {0}")]
+    Postcard(#[from] postcard::Error),
+
+    #[error("Invalid package profile for scene: expected SceneInterchange, found {0:?}")]
+    InvalidSceneProfile(crate::PackageProfile),
+
+    #[error("Unsupported scene package format version: found {found}")]
+    UnsupportedSceneFormatVersion { found: u32 },
+
+    #[error("Unsupported asset cache format version: found {found}")]
+    UnsupportedCacheFormatVersion { found: u32 },
+
+    #[error("{0}")]
+    Validation(String),
 }

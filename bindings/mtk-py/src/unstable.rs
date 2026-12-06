@@ -22,7 +22,7 @@ pub fn create_test_cache_package(
     ctm_rules_json: Option<&str>,
 ) -> PyResult<String> {
     let p = std::path::Path::new(path);
-    let fp_bytes = libmtk::fingerprint_str_to_bytes16(fingerprint);
+    let fp_bytes = mtk_package::fingerprint_str_to_bytes16(fingerprint);
     let mut writer = mtk_package::MtkPackageFileWriter::create(
         p,
         mtk_package::PackageProfile::AssetCache,
@@ -30,7 +30,7 @@ pub fn create_test_cache_package(
     )
     .map_err(|e| pyo3::exceptions::PyIOError::new_err(e.to_string()))?;
 
-    let mut manifest = libmtk::PackageManifest::new_cache(fingerprint.to_string(), 1);
+    let mut manifest = mtk_package::PackageManifest::new_cache(fingerprint.to_string(), 1);
     manifest.created_at_epoch_secs = created_at;
     manifest.atlas_chunks = 1;
     manifest.baked_models = 50;
