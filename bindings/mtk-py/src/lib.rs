@@ -79,10 +79,13 @@ pub(crate) fn shared_face_culler() -> mtk_cull::FaceCuller {
         .clone()
 }
 
-/// Returns the native core package semantic version string.
+/// Package version string injected at build time from `MTK_PACKAGE_VERSION` or `pyproject.toml`.
+pub const PKG_VERSION: &str = env!("MTK_PACKAGE_VERSION");
+
+/// Returns the native core package version string.
 #[pyfunction]
 pub fn version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
+    PKG_VERSION
 }
 
 /// Returns the integer API contract version expected by the Blender glue layer.
@@ -193,7 +196,7 @@ fn libmtk_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     // 12. Metadata
     m.add_function(wrap_pyfunction!(version, m)?)?;
-    m.add("__version__", env!("CARGO_PKG_VERSION"))?;
+    m.add("__version__", PKG_VERSION)?;
     m.add_function(wrap_pyfunction!(api_version, m)?)?;
 
     // 12. Unstable and experimental APIs

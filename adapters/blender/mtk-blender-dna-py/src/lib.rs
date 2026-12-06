@@ -185,10 +185,13 @@ pub fn as_memoryview_u8<'py>(
     )
 }
 
-/// Returns the standalone adapter package semantic version string.
+/// Package version string injected at build time from `MTK_PACKAGE_VERSION` or `pyproject.toml`.
+pub const PKG_VERSION: &str = env!("MTK_PACKAGE_VERSION");
+
+/// Returns the standalone adapter package version string.
 #[pyfunction]
 pub fn version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
+    PKG_VERSION
 }
 
 /// Returns the standalone adapter API version.
@@ -208,7 +211,7 @@ fn libmtk_blender_dna(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(as_memoryview_u32, m)?)?;
     m.add_function(wrap_pyfunction!(as_memoryview_u8, m)?)?;
     m.add_function(wrap_pyfunction!(version, m)?)?;
-    m.add("__version__", env!("CARGO_PKG_VERSION"))?;
+    m.add("__version__", PKG_VERSION)?;
     m.add_function(wrap_pyfunction!(api_version, m)?)?;
     Ok(())
 }

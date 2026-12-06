@@ -13,6 +13,8 @@ import shutil
 import subprocess
 import sys
 
+from wheel_version import apply_wheel_version, compute_wheel_version, restore_wheel_files
+
 # Windows consoles/pipes default to the legacy ANSI code page, which cannot
 # encode the emoji progress output. Force UTF-8 so build logs never crash.
 for _stream in (sys.stdout, sys.stderr):
@@ -179,11 +181,22 @@ def main():
         action="store_true",
         help="Automatically copy built wheels to MoziToolKit/wheels/",
     )
+    parser.add_argument(
+        "--channel",
+        choices=("dev", "release"),
+        default=None,
+        help="Optional wheel version channel ('dev' stamps <base>.dev<unix_ts>, 'release' enforces <base>)",
+    )
+    parser.add_argument(
+        "--timestamp",
+        type=int,
+        default=None,
+        help="Override unix timestamp when --channel dev is used",
+    )
 
     args = parser.parse_args()
 
     target_triple = TARGET_ALIASES.get(args.target, args.target) if args.target else None
-
 
     repo_root = Path(__file__).resolve().parent.parent
     mozi_wheels_dir = repo_root.parent / "MoziToolKit" / "wheels"
@@ -192,11 +205,25 @@ def main():
     if args.copy_to_mozitoolkit and out_path is None:
         out_path = mozi_wheels_dir
 
-    built = build_wheels(
-        out_dir=out_path,
-        release=not args.debug,
-        target=target_triple,
-    )
+    originals = None
+    if args.channel:
+        wheel_ver = compute_wheel_version(
+            args.channel,
+            timestamp=args.timestamp,
+            repo_root=repo_root,
+        )
+        print(f"🏷️  Using {args.channel} wheel version: {wheel_ver}")
+        originals = apply_wheel_version(wheel_ver, repo_root=repo_root)
+
+    try:
+        built = build_wheels(
+            out_dir=out_path,
+            release=not args.debug,
+            target=target_triple,
+        )
+    finally:
+        if originals is not None:
+            restore_wheel_files(originals)
 
     if args.copy_to_mozitoolkit and out_path != mozi_wheels_dir:
         mozi_wheels_dir.mkdir(parents=True, exist_ok=True)

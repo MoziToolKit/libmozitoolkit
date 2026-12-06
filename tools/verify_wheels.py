@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 import sys
+import zipfile
 
 # Windows pipes default to the legacy ANSI code page, which cannot encode the
 # checkmark in the summary line.
@@ -35,6 +36,28 @@ DEFAULT_PLATFORMS = (
     "macos-x64",
     "macos-arm64",
 )
+
+
+def wheel_version(filename: str) -> str:
+    """Return the version component parsed from a wheel filename."""
+    if not filename.endswith(".whl"):
+        raise ValueError(f"not a wheel: {filename}")
+    parts = filename[: -len(".whl")].split("-")
+    if len(parts) < 5:
+        raise ValueError(f"malformed wheel filename: {filename}")
+    return parts[1]
+
+
+def wheel_metadata_version(wheel_path: Path) -> str | None:
+    """Read the `Version:` field from `*.dist-info/METADATA` inside a wheel."""
+    with zipfile.ZipFile(wheel_path, "r") as zf:
+        for name in zf.namelist():
+            if name.endswith(".dist-info/METADATA") and name.count("/") == 1:
+                text = zf.read(name).decode("utf-8", errors="replace")
+                for line in text.splitlines():
+                    if line.startswith("Version:"):
+                        return line.split(":", 1)[1].strip()
+    return None
 
 
 def wheel_tags(filename: str) -> tuple[str, str, list[str]]:
@@ -110,6 +133,11 @@ def main() -> int:
         default=0,
         help="Fail if any matching wheel exceeds this size (0 = unlimited)",
     )
+    parser.add_argument(
+        "--expected-version",
+        default="",
+        help="Fail if any matching wheel does not match this PEP 440 version",
+    )
     args = parser.parse_args()
 
     platforms = [item.strip() for item in args.platforms.split(",") if item.strip()]
@@ -146,9 +174,21 @@ def main() -> int:
 
         try:
             python_tag, abi_tag, tags = wheel_tags(wheel.name)
+            file_ver = wheel_version(wheel.name)
         except ValueError as exc:
             errors.append(str(exc))
             continue
+
+        if args.expected_version:
+            if file_ver != args.expected_version:
+                errors.append(
+                    f"{wheel.name}: filename version {file_ver!r} != expected {args.expected_version!r}"
+                )
+            meta_ver = wheel_metadata_version(wheel)
+            if meta_ver != args.expected_version:
+                errors.append(
+                    f"{wheel.name}: METADATA version {meta_ver!r} != expected {args.expected_version!r}"
+                )
 
         if not args.allow_non_abi3 and abi_tag != "abi3":
             errors.append(

@@ -29,8 +29,66 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  prepare:
+    name: Resolve Release & Wheel Version
+    runs-on: ubuntu-latest
+    outputs:
+      channel: ${{ steps.meta.outputs.channel }}
+      wheel_version: ${{ steps.meta.outputs.wheel_version }}
+      target_tag: ${{ steps.meta.outputs.target_tag }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Determine Release Target & Wheel Version
+        id: meta
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            if [ "${{ inputs.release_type }}" = "official" ] || ([ "${{ inputs.release_type }}" = "auto" ] && [ -n "${{ inputs.tag_name }}" ]); then
+              TARGET_TAG="${{ inputs.tag_name }}"
+              if [ -z "$TARGET_TAG" ]; then
+                echo "::error::tag_name is required for official release"
+                exit 1
+              fi
+              CHANNEL="release"
+              IS_PRERELEASE="false"
+            else
+              TARGET_TAG="ci-latest"
+              CHANNEL="dev"
+              IS_PRERELEASE="true"
+            fi
+          elif [ "${{ github.ref_type }}" = "tag" ]; then
+            TARGET_TAG="${{ github.ref_name }}"
+            CHANNEL="release"
+            IS_PRERELEASE="false"
+          else
+            TARGET_TAG="ci-latest"
+            CHANNEL="dev"
+            IS_PRERELEASE="true"
+          fi
+
+          UNIX_TS="$(date +%s)"
+          WHEEL_VERSION="$(python3 tools/wheel_version.py resolve --channel "$CHANNEL" --timestamp "$UNIX_TS")"
+          if [ "$CHANNEL" = "release" ] && [ "$TARGET_TAG" != "v${WHEEL_VERSION}" ]; then
+            echo "::error::Official release tag '$TARGET_TAG' does not match Cargo.toml workspace version 'v${WHEEL_VERSION}'"
+            exit 1
+          fi
+
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
+          echo "wheel_version=$WHEEL_VERSION" >> "$GITHUB_OUTPUT"
+          echo "target_tag=$TARGET_TAG" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "Channel: $CHANNEL | Wheel Version: $WHEEL_VERSION | Target Tag: $TARGET_TAG (Pre-release: $IS_PRERELEASE)"
+
   build-wheels:
     name: Wheel (${{ matrix.platform_id }})
+    needs: [prepare]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -67,6 +125,9 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+
+      - name: Apply wheel version (${{ needs.prepare.outputs.wheel_version }})
+        run: python3 tools/wheel_version.py apply --version "${{ needs.prepare.outputs.wheel_version }}"
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -144,7 +205,7 @@ jobs:
 
   publish-wheels:
     name: Publish Wheels & WASM to Release
-    needs: [build-wheels, build-wasm]
+    needs: [prepare, build-wheels, build-wasm]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -170,8 +231,8 @@ jobs:
           ls -lh dist/
           # Per-platform check (not just a file count): exactly one abi3 wheel
           # for each of the six supported targets, for both distributions.
-          python3 tools/verify_wheels.py dist --prefix libmtk_py
-          python3 tools/verify_wheels.py dist --prefix libmtk_blender_dna --max-size-bytes 1500000
+          python3 tools/verify_wheels.py dist --prefix libmtk_py --expected-version "${{ needs.prepare.outputs.wheel_version }}"
+          python3 tools/verify_wheels.py dist --prefix libmtk_blender_dna --max-size-bytes 1500000 --expected-version "${{ needs.prepare.outputs.wheel_version }}"
           wasm_count=$(find dist -maxdepth 1 -name 'mtk-wasm-web-*.tar.gz' | wc -l)
           if [ "$wasm_count" -ne 1 ]; then
             echo "::error::Expected exactly 1 mtk-wasm-web tarball, found $wasm_count"
@@ -185,38 +246,10 @@ jobs:
           echo "=== SHA256SUMS.txt ==="
           cat SHA256SUMS.txt
 
-      - name: Determine Release Target
-        id: release_meta
-        run: |
-          set -euo pipefail
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            if [ "${{ inputs.release_type }}" = "official" ] || ([ "${{ inputs.release_type }}" = "auto" ] && [ -n "${{ inputs.tag_name }}" ]); then
-              TARGET_TAG="${{ inputs.tag_name }}"
-              if [ -z "$TARGET_TAG" ]; then
-                echo "::error::tag_name is required for official release"
-                exit 1
-              fi
-              IS_PRERELEASE="false"
-            else
-              TARGET_TAG="ci-latest"
-              IS_PRERELEASE="true"
-            fi
-          elif [ "${{ github.ref_type }}" = "tag" ]; then
-            TARGET_TAG="${{ github.ref_name }}"
-            IS_PRERELEASE="false"
-          else
-            TARGET_TAG="ci-latest"
-            IS_PRERELEASE="true"
-          fi
-
-          echo "tag=$TARGET_TAG" >> "$GITHUB_OUTPUT"
-          echo "is_prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
-          echo "Target Release Tag: $TARGET_TAG (Pre-release: $IS_PRERELEASE)"
-
       - name: Prune stale wheel assets
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.release_meta.outputs.tag }}
+          TAG: ${{ needs.prepare.outputs.target_tag }}
         run: |
           set -euo pipefail
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
@@ -243,8 +276,8 @@ jobs:
       - name: Publish to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.release_meta.outputs.tag }}
-          IS_PRERELEASE: ${{ steps.release_meta.outputs.is_prerelease }}
+          TAG: ${{ needs.prepare.outputs.target_tag }}
+          IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
         run: |
           set -euo pipefail
           if [ "$TAG" = "ci-latest" ]; then
