@@ -121,7 +121,7 @@ rg -n '^pub (use|mod)' crates/*/src/lib.rs bindings/*/src/lib.rs adapters/*/src/
 - Python 侧：稳定顶层无生产消费者 → 删除；仅测试/工具使用 → 下沉 `unstable.testing` 或删除；仅 Rust 内部使用 → 不注册到 `#[pymodule]`。
 - 文档侧：删除符号的同时删除 README / API 文档 / 示例 / 测试中的引用。禁止留下“已废弃但可用”的说明。
 
-### 规则 10：文档同步与 CI 完整门禁
+### 规则 10：文档同步与推送前 CI 完整门禁 (Mandatory Pre-Push Gate)
 
 **文档同步是 API 定义的一部分**。任何 API / 格式 / 配置变更必须在同一提交更新：
 
@@ -133,28 +133,32 @@ rg -n '^pub (use|mod)' crates/*/src/lib.rs bindings/*/src/lib.rs adapters/*/src/
 
 文档中不得出现已删除符号、旧参数名、旧版本兼容说明。CI 前用 `rg` 检查变更符号是否仍残留在文档/示例中。
 
-提交前必须保证以下本地门禁全绿（与 GitHub Actions CI 完全对齐，零 Warning，全量真实资产覆盖）：
+**推送前硬性门禁铁律 (Hard Pre-Push Gate — 参考 `.github/workflows/ci.yml`)**：
+在执行任何 `git push`（向远端推送任何分支或 tag）之前，**必须无条件在本地跑完以下与 `.github/workflows/ci.yml` 完全对齐的全部门禁并全部通过（零 Warning、零 Error、零资产跳过）**。任何一项未跑或失败时，**严禁执行 `git push`**：
 
 ```bash
-# 1. 格式化与架构准则静态守卫检查 (严格拦截未经批准的 pub 模块等规则违规)
+# 1. 格式化、架构准则静态守卫与 Viewer JS 语法检查 (对应 CI `lint` job)
 cargo fmt --all -- --check
-python tools/ci_guardrails.py
+python3 tools/ci_guardrails.py
+for f in bindings/mtk-wasm/examples/viewer/*.js; do node --check "$f"; done
 
-# 2. 静态分析 (-D warnings 严格拦截)
+# 2. 全工作区 Clippy 严格静态分析 (-D warnings 严格拦截，对应 CI `lint` job)
 cargo clippy --workspace --all-targets -- -D warnings
 
-# 3. WebAssembly 交叉编译检查（仅在保留 mtk-wasm 时执行）
+# 3. WebAssembly 交叉编译与 smoke 检查 (对应 CI `wasm` job)
 cargo check -p mtk-wasm --target wasm32-unknown-unknown
 
-# 4. DNA 独立性门禁 (mtk-blender-dna 严禁反向引入核心 crate)
+# 4. DNA 独立性门禁 (mtk-blender-dna 严禁反向引入核心 crate，对应 CI `wheel-smoke` job)
 cargo tree -p mtk-blender-dna | grep -Eq 'mtk-(core|voxel|material|model|texture|resource)' && exit 1 || true
 
-# 5. 全工作区单元与集成测试 (自动消费 ../mc 或 ../Minecraft_Source, ../26.2-Fabric.jar, ../SPBR-21.zip, ../mtk-save-world)
-#    MTK_REQUIRE_REAL_ASSETS=1 把「缺资产导致跳过」变成失败，禁止在跳过状态下交付
+# 5. 全工作区单元与集成测试 (对应 CI `test` job)
+#    自动消费 ../mc, ../26.2-Fabric.jar, ../SPBR-21.zip, ../mtk-save-world；
+#    MTK_REQUIRE_REAL_ASSETS=1 把「缺资产导致跳过」变成失败，禁止在跳过状态下交付或推送
 MTK_REQUIRE_REAL_ASSETS=1 cargo test --workspace --no-fail-fast
 
-# 6. Python 绑定测试 (复用 MoziToolKit 的 uv 虚拟环境与 dev/lib)
+# 6. 原生绑定编译 (PyO3 + DNA + JNI) 与 Python 绑定测试 (对应 CI `wheel-smoke` + `test-windows`)
 cargo build-all-py
+cargo build-jni
 PYTHONPATH=../MoziToolKit/dev/lib uv run --directory ../MoziToolKit pytest ../libmozitoolkit/bindings/mtk-py/tests/ -q
 PYTHONPATH=../MoziToolKit/dev/lib uv run --directory ../MoziToolKit pytest ../libmozitoolkit/adapters/blender/mtk-blender-dna-py/tests/ -q
 ```

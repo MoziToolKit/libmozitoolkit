@@ -263,11 +263,9 @@ impl BlockEntityData {
                     *base_color = resolved_color.to_string();
                 }
             }
-            Self::Skull { kind, profile, .. } => {
-                if profile.is_none() {
-                    if let Some(resolved_kind) = SkullKind::from_block_name(state_str) {
-                        *kind = resolved_kind;
-                    }
+            Self::Skull { kind, profile, .. } if profile.is_none() => {
+                if let Some(resolved_kind) = SkullKind::from_block_name(state_str) {
+                    *kind = resolved_kind;
                 }
             }
             _ => {}
