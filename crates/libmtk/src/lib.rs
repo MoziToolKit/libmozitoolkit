@@ -22,10 +22,7 @@ mod save;
 mod scene;
 
 pub use package::{chunks, PackageContents};
-pub use package::{
-    AssetBundle, PackageManifest, SceneCapabilities,
-    ASSET_CACHE_FORMAT_VERSION as CACHE_FORMAT_VERSION, SCENE_PACKAGE_FORMAT_VERSION,
-};
+pub use package::{AssetBundle, PackageManifest, SceneCapabilities, SCENE_PACKAGE_FORMAT_VERSION};
 pub use prebake::{
     acquire_cache_lock, cache_dir_stats, cache_lock_status, clear_cache_dir,
     evaluate_stack_readiness, fingerprint_str_to_bytes16, newest_cache_package, prebake_all_models,

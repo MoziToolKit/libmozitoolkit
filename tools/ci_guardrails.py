@@ -17,10 +17,16 @@ Enforces the Golden Rules in `libmozitoolkit/GEMINI.md`:
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 from pathlib import Path
 import re
 import sys
+
+try:
+    import tomllib
+except ImportError:  # pragma: no cover - CI uses Python 3.11+
+    tomllib = None  # type: ignore[assignment]
 
 LIB_ROOT = Path(__file__).resolve().parents[1]
 
@@ -607,6 +613,185 @@ def check_internal_dependency_layering() -> list[str]:
     return errors
 
 
+def _read_toml_version(path: Path, section_keys: tuple[str, ...]) -> str | None:
+    text = path.read_text(encoding="utf-8")
+    if tomllib is not None:
+        node: object = tomllib.loads(text)
+        for key in section_keys:
+            if not isinstance(node, dict):
+                return None
+            node = node.get(key)
+        return str(node).strip() if node is not None else None
+    header = ".".join(section_keys[:-1])
+    m = re.search(
+        rf"^\[{re.escape(header)}\][^\[]*?^{re.escape(section_keys[-1])}\s*=\s*\"([^\"]+)\"",
+        text,
+        flags=re.MULTILINE | re.DOTALL,
+    )
+    return m.group(1).strip() if m else None
+
+
+def _read_rust_const_int(path: Path, name: str) -> int | None:
+    text = path.read_text(encoding="utf-8")
+    m = re.search(
+        rf"^\s*(?:pub(?:\(crate\))?\s+)?const\s+{re.escape(name)}\s*:\s*(?:u8|u16|u32|u64|usize)\s*=\s*(0x[0-9a-fA-F_]+|\d[\d_]*)\s*;",
+        text,
+        flags=re.MULTILINE,
+    )
+    return int(m.group(1), 0) if m else None
+
+
+def _read_rust_const_str(path: Path, name: str) -> str | None:
+    text = path.read_text(encoding="utf-8")
+    m = re.search(
+        rf'^\s*(?:pub(?:\(crate\))?\s+)?const\s+{re.escape(name)}\s*:\s*&str\s*=\s*"([^"]+)"\s*;',
+        text,
+        flags=re.MULTILINE,
+    )
+    return m.group(1) if m else None
+
+
+def _read_py_assign_int(path: Path, name: str) -> int | None:
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id == name:
+                    return int(node.value.value)
+    return None
+
+
+def check_version_contracts() -> list[str]:
+    """Enforces single-source-of-truth version alignment intra-repo and across sibling consumers."""
+    errors: list[str] = []
+
+    cargo_toml = LIB_ROOT / "Cargo.toml"
+    base_ver = _read_toml_version(cargo_toml, ("workspace", "package", "version"))
+    if not base_ver:
+        errors.append("Cargo.toml: missing [workspace.package].version")
+    else:
+        for rel in (
+            "bindings/mtk-py/pyproject.toml",
+            "adapters/blender/mtk-blender-dna-py/pyproject.toml",
+        ):
+            pyproject = LIB_ROOT / rel
+            if not pyproject.exists():
+                continue
+            pkg_ver = _read_toml_version(pyproject, ("project", "version"))
+            if pkg_ver != base_ver and not (
+                pkg_ver is not None and re.fullmatch(rf"{re.escape(base_ver)}\.dev\d+", pkg_ver)
+            ):
+                errors.append(
+                    f"{rel}: [project].version ({pkg_ver!r}) does not match Cargo.toml ({base_ver!r})"
+                )
+
+    libmtk_rs = LIB_ROOT / "crates/libmtk/src/lib.rs"
+    if libmtk_rs.exists() and re.search(
+        r"\bCACHE_FORMAT_VERSION\b", libmtk_rs.read_text(encoding="utf-8")
+    ):
+        errors.append(
+            "crates/libmtk/src/lib.rs: duplicate alias `CACHE_FORMAT_VERSION` must not exist; "
+            "use `ASSET_CACHE_FORMAT_VERSION` only"
+        )
+
+    py_api = _read_rust_const_int(LIB_ROOT / "bindings/mtk-py/src/lib.rs", "API_VERSION")
+    dna_api = _read_rust_const_int(
+        LIB_ROOT / "adapters/blender/mtk-blender-dna-py/src/lib.rs", "API_VERSION"
+    )
+    jni_abi = _read_rust_const_str(LIB_ROOT / "bindings/mtk-jni/src/lib.rs", "ABI_SIGNATURE")
+    proto_ver = _read_rust_const_int(
+        LIB_ROOT / "crates/mtk-sync/src/protocol/constants.rs", "PROTOCOL_VERSION"
+    )
+
+    mozi_engine = LIB_ROOT.parent / "MoziToolKit/bridge/engine.py"
+    if mozi_engine.is_file():
+        req_py = _read_py_assign_int(mozi_engine, "REQUIRED_API_VERSION")
+        req_dna = _read_py_assign_int(mozi_engine, "REQUIRED_DNA_API_VERSION")
+        if py_api is not None and req_py != py_api:
+            errors.append(
+                f"Version mismatch: bindings/mtk-py API_VERSION={py_api} != "
+                f"../MoziToolKit/bridge/engine.py REQUIRED_API_VERSION={req_py}"
+            )
+        if dna_api is not None and req_dna != dna_api:
+            errors.append(
+                f"Version mismatch: mtk-blender-dna-py API_VERSION={dna_api} != "
+                f"../MoziToolKit/bridge/engine.py REQUIRED_DNA_API_VERSION={req_dna}"
+            )
+
+    yefira_root = LIB_ROOT.parent / "yefira"
+    if yefira_root.is_dir():
+        native_sync = (
+            yefira_root
+            / "common-core/src/main/java/com/mozi1924/yefira/encoder/NativeSync.java"
+        )
+        if native_sync.is_file() and jni_abi is not None:
+            m = re.search(
+                r'EXPECTED_ABI_SIGNATURE\s*=\s*"([^"]+)"',
+                native_sync.read_text(encoding="utf-8"),
+            )
+            expected_abi = m.group(1) if m else None
+            if expected_abi != jni_abi:
+                errors.append(
+                    f"Version mismatch: bindings/mtk-jni ABI_SIGNATURE={jni_abi!r} != "
+                    f"../yefira NativeSync.EXPECTED_ABI_SIGNATURE={expected_abi!r}"
+                )
+
+        ws_test = (
+            yefira_root
+            / "common-core/src/test/java/com/mozi1924/yefira/WebSocketIntegrationTest.java"
+        )
+        if ws_test.is_file() and proto_ver is not None:
+            m = re.search(
+                r"PROTOCOL_VERSION\s*=\s*(0x[0-9a-fA-F]+|\d+)\s*;",
+                ws_test.read_text(encoding="utf-8"),
+            )
+            java_proto = int(m.group(1), 0) if m else None
+            if java_proto != proto_ver:
+                errors.append(
+                    f"Version mismatch: mtk-sync PROTOCOL_VERSION={proto_ver} != "
+                    f"../yefira WebSocketIntegrationTest.PROTOCOL_VERSION={java_proto}"
+                )
+
+        verify_rt = yefira_root / "scripts/verify_runtime.py"
+        if verify_rt.is_file() and proto_ver is not None:
+            rt_proto = _read_py_assign_int(verify_rt, "PROTOCOL_VERSION")
+            if rt_proto != proto_ver:
+                errors.append(
+                    f"Version mismatch: mtk-sync PROTOCOL_VERSION={proto_ver} != "
+                    f"../yefira/scripts/verify_runtime.py PROTOCOL_VERSION={rt_proto}"
+                )
+
+    manifest_rs = LIB_ROOT / "crates/libmtk/src/package/manifest.rs"
+    asset_cache_ver = _read_rust_const_int(manifest_rs, "ASSET_CACHE_FORMAT_VERSION")
+    scene_pkg_ver = _read_rust_const_int(manifest_rs, "SCENE_PACKAGE_FORMAT_VERSION")
+    doc_const_targets = {
+        "ASSET_CACHE_FORMAT_VERSION": asset_cache_ver,
+        "SCENE_PACKAGE_FORMAT_VERSION": scene_pkg_ver,
+        "PROTOCOL_VERSION": proto_ver,
+        "API_VERSION": py_api,
+    }
+    for doc in (
+        LIB_ROOT / "GEMINI.md",
+        LIB_ROOT / "README.md",
+        LIB_ROOT / "docs/API_REFERENCE.md",
+        LIB_ROOT / "bindings/mtk-py/README.md",
+    ):
+        if not doc.is_file():
+            continue
+        rel = doc.relative_to(LIB_ROOT).as_posix()
+        for lineno, line in enumerate(doc.read_text(encoding="utf-8").splitlines(), 1):
+            for key, expected in doc_const_targets.items():
+                if expected is None:
+                    continue
+                m = re.search(rf"\b{key}\s*=\s*(0x[0-9a-fA-F]+|\d+)\b", line)
+                if m and int(m.group(1), 0) != expected:
+                    errors.append(
+                        f"{rel}:{lineno}: stale doc version `{key} = {m.group(1)}` (SSOT is {expected})"
+                    )
+
+    return errors
+
+
 def check_docs_drift() -> list[str]:
     errors: list[str] = []
     doc_files = [
@@ -645,6 +830,7 @@ def main() -> int:
     errors.extend(check_threaded_bindings_detach())
     errors.extend(check_internal_dependency_layering())
     errors.extend(check_core_crates_do_not_read_host_env())
+    errors.extend(check_version_contracts())
     errors.extend(check_docs_drift())
 
     if args.json:

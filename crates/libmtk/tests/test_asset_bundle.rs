@@ -90,7 +90,7 @@ fn cache_and_scene_packages_expose_the_same_assets() {
     let cache = AssetBundle::open(&precompiled.package_path).expect("open cache");
     assert_eq!(
         cache.manifest().format_version,
-        libmtk::CACHE_FORMAT_VERSION
+        libmtk::ASSET_CACHE_FORMAT_VERSION
     );
     assert!(cache.models.is_some(), "cache must carry models");
     assert!(

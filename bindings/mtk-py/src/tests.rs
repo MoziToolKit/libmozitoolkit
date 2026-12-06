@@ -186,7 +186,8 @@ fn test_python_live_sync_session_and_protocol() {
 
 #[test]
 fn test_python_api_version() {
-    assert_eq!(api_version(), 10);
+    const _: () = assert!(API_VERSION > 0);
+    assert_eq!(api_version(), API_VERSION);
 }
 
 #[test]

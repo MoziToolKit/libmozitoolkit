@@ -67,8 +67,8 @@
 
 ### 规则 6：资产缓存 (.mtkcache) 与场景交换包 (.mtkscene) 规范
 
-- **全量资产预烘焙**：Atlas 拼接、PBR 对齐与 Model Baking 由 `libmtk::prebake` 统一无头处理（`ASSET_CACHE_FORMAT_VERSION = 20`）。
-- **场景交换中间格式**：`.mtkscene` 由 `libmtk::scene` 统一编解码（`SCENE_PACKAGE_FORMAT_VERSION = 11`），包含：
+- **全量资产预烘焙**：Atlas 拼接、PBR 对齐与 Model Baking 由 `libmtk::prebake` 统一无头处理（版本由 `crates/libmtk/src/package/manifest.rs::ASSET_CACHE_FORMAT_VERSION` 唯一控制）。
+- **场景交换中间格式**：`.mtkscene` 由 `libmtk::scene` 统一编解码（版本由 `crates/libmtk/src/package/manifest.rs::SCENE_PACKAGE_FORMAT_VERSION` 唯一控制），包含：
   1. 稀疏体素紧凑流 (`crates/mtk-voxel/src/storage/sparse.rs`)；
   2. 动态裁剪重装箱的自包含 Mini-Atlas（多通道 PBR 裁剪与 UV 并行重映射）；
   3. Tree-Shaken 方块模型库，实现脱离原版权威资产的便携场景独立分发与网格重构。
@@ -182,6 +182,22 @@ PYTHONPATH=../MoziToolKit/dev/lib uv run --directory ../MoziToolKit pytest ../li
 - **测试与底层算子隔离**：
   - 单方块细粒度烘焙、协议 Mock 编码器、底层几何切分等测试专属或底层细节算子，统一收敛至 `unstable.testing` 子模块，严禁污染顶层生产命名空间；
   - 仅被测试使用的稳定顶层 API 视为违规，必须下沉或删除。
+
+### 规则 12：版本契约单一事实源与同步守卫 (Version SSOT Registry)
+
+- **禁止在文档或测试中硬编码实时递增的版本数字**：所有版本号各自只在唯一的权威文件定义；测试必须引用本侧常量或断言类型/行为一致性。
+- **修改任意契约版本后，必须立即执行 `python3 tools/ci_guardrails.py`**（0.1 秒静态校验仓内与跨邻近仓库 `../MoziToolKit`、`../yefira` 对齐状态，禁止等到 CI 或测试运行时才发现不匹配）：
+
+| 契约维度 | 唯一事实源 (SSOT) | 必须同步的对端 / 检查点 | 何时递增 |
+| :--- | :--- | :--- | :--- |
+| **包 / Wheel 基础版本 & 滚动时间戳** | `Cargo.toml` `[workspace.package].version` + `tools/wheel_version.py` | `bindings/mtk-py/pyproject.toml`、`adapters/blender/mtk-blender-dna-py/pyproject.toml`；打包态由 `../MoziToolKit/build.py` 写入 `build_info.json`（`.dev<unix_ts>` 精确锁死） | 发版 / 滚动 CI 自动打 `.dev<unix_ts>` |
+| **容器帧头版本** | `crates/mtk-package/src/header.rs` (`CURRENT_VERSION_MAJOR` / `MINOR`) | `.mtkcache` / `.mtkscene` 读写器 | 容器 64B Header / TOC 二进制结构变化 |
+| **资产缓存载荷版本** | `crates/libmtk/src/package/manifest.rs` (`ASSET_CACHE_FORMAT_VERSION`) | `libmtk::ASSET_CACHE_FORMAT_VERSION`（禁止再派生别名） | `.mtkcache` 烘焙产物语义或布局变化 |
+| **场景交换包载荷版本** | `crates/libmtk/src/package/manifest.rs` (`SCENE_PACKAGE_FORMAT_VERSION`) | `libmtk::SCENE_PACKAGE_FORMAT_VERSION` | `.mtkscene` 稀疏体素/模型/Atlas 载荷变化 |
+| **Live Sync 线协议版本** | `crates/mtk-sync/src/protocol/constants.rs` (`PROTOCOL_VERSION`) | `../yefira/.../WebSocketIntegrationTest.java`、`../yefira/scripts/verify_runtime.py` | WebSocket 二进制帧头 / Opcode / 载荷变化 |
+| **Python 核心 API 合同** | `bindings/mtk-py/src/lib.rs` (`API_VERSION`) | `../MoziToolKit/bridge/engine.py` (`REQUIRED_API_VERSION`) | `libmtk_py` 导出符号或签名不兼容变更（本地开发态防呆） |
+| **Python DNA 适配器 API 合同** | `adapters/blender/mtk-blender-dna-py/src/lib.rs` (`API_VERSION`) | `../MoziToolKit/bridge/engine.py` (`REQUIRED_DNA_API_VERSION`) | `libmtk_blender_dna` 导出符号或签名不兼容变更 |
+| **JNI 原生 ABI 签名** | `bindings/mtk-jni/src/lib.rs` (`ABI_SIGNATURE`) | `../yefira/common-core/.../NativeSync.java` (`EXPECTED_ABI_SIGNATURE`) | `NativeSync` JNI 签名或结构体内存布局变化 |
 
 ---
 
