@@ -95,6 +95,7 @@ fn test_dimension_discovery_supports_dim_and_modern_layouts() {
 /// Regions are decoded in parallel, so the same selection must produce byte-identical storage
 /// regardless of how many worker threads rayon happens to use.
 #[test]
+#[cfg(feature = "parallel")]
 fn parallel_region_decoding_is_scheduling_independent() {
     let Some(test_save_path) = save_world() else {
         mtk_testkit::skip("no Minecraft save world available (set MTK_TEST_SAVE)");

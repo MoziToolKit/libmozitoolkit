@@ -74,11 +74,13 @@ pub fn reapply_uniform_biome_tint_flat(
 
     #[cfg(feature = "parallel")]
     {
-        packed_out
-            .par_chunks_mut(4)
-            .zip(colors_out.par_chunks_mut(4))
-            .enumerate()
-            .for_each(|(i, (packed, color))| write_face(i, packed, color));
+        mtk_core::threading::install(|| {
+            packed_out
+                .par_chunks_mut(4)
+                .zip(colors_out.par_chunks_mut(4))
+                .enumerate()
+                .for_each(|(i, (packed, color))| write_face(i, packed, color));
+        });
     }
 
     #[cfg(not(feature = "parallel"))]
@@ -195,7 +197,8 @@ pub fn compute_mesh_biome_attributes_paletted_flat(
     };
 
     #[cfg(feature = "parallel")]
-    let results: Vec<([f32; 4], [f32; 4])> = (0..face_count).into_par_iter().map(compute).collect();
+    let results: Vec<([f32; 4], [f32; 4])> =
+        mtk_core::threading::install(|| (0..face_count).into_par_iter().map(compute).collect());
 
     #[cfg(not(feature = "parallel"))]
     let results: Vec<([f32; 4], [f32; 4])> = (0..face_count).map(compute).collect();

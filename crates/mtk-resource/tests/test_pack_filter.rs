@@ -180,6 +180,7 @@ fn regex_and_namespace_patterns_work() {
 }
 
 /// Archives carry the same metadata.
+#[cfg(feature = "zip")]
 #[test]
 fn archives_apply_their_filter_too() {
     use std::io::Write;

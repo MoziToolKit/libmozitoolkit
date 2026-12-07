@@ -63,6 +63,7 @@ fn test_section_snapshot_ingestion() {
 }
 
 #[test]
+#[cfg(feature = "serde")]
 fn test_manifest_metadata_export_import() {
     let mut world = VoxelStorage::new();
     world.set_bounds(0, 0, 0, 32, 16, 16);

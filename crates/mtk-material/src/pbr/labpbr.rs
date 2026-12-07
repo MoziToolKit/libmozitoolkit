@@ -150,16 +150,18 @@ pub(crate) fn decode_labpbr13(
             };
 
         #[cfg(feature = "parallel")]
-        n_src
-            .pixels
-            .par_chunks_exact(row_stride)
-            .zip(s_src.pixels.par_chunks_exact(row_stride))
-            .zip(n_dst.par_chunks_exact_mut(row_stride))
-            .zip(orm_pixels.par_chunks_exact_mut(row_stride))
-            .zip(a_dst.par_chunks_exact_mut(row_stride))
-            .for_each(|((((n_in, s_in), n_out), o_out), a_out)| {
-                process_row(n_in, s_in, n_out, o_out, a_out);
-            });
+        mtk_core::threading::install(|| {
+            n_src
+                .pixels
+                .par_chunks_exact(row_stride)
+                .zip(s_src.pixels.par_chunks_exact(row_stride))
+                .zip(n_dst.par_chunks_exact_mut(row_stride))
+                .zip(orm_pixels.par_chunks_exact_mut(row_stride))
+                .zip(a_dst.par_chunks_exact_mut(row_stride))
+                .for_each(|((((n_in, s_in), n_out), o_out), a_out)| {
+                    process_row(n_in, s_in, n_out, o_out, a_out);
+                });
+        });
 
         #[cfg(not(feature = "parallel"))]
         n_src
@@ -207,14 +209,16 @@ pub(crate) fn decode_labpbr13(
         };
 
         #[cfg(feature = "parallel")]
-        n_src
-            .pixels
-            .par_chunks_exact(row_stride)
-            .zip(n_dst.par_chunks_exact_mut(row_stride))
-            .zip(orm_pixels.par_chunks_exact_mut(row_stride))
-            .for_each(|((n_in, n_out), o_out)| {
-                process_row(n_in, n_out, o_out);
-            });
+        mtk_core::threading::install(|| {
+            n_src
+                .pixels
+                .par_chunks_exact(row_stride)
+                .zip(n_dst.par_chunks_exact_mut(row_stride))
+                .zip(orm_pixels.par_chunks_exact_mut(row_stride))
+                .for_each(|((n_in, n_out), o_out)| {
+                    process_row(n_in, n_out, o_out);
+                });
+        });
 
         #[cfg(not(feature = "parallel"))]
         n_src
@@ -254,14 +258,16 @@ pub(crate) fn decode_labpbr13(
         };
 
         #[cfg(feature = "parallel")]
-        s_src
-            .pixels
-            .par_chunks_exact(row_stride)
-            .zip(orm_pixels.par_chunks_exact_mut(row_stride))
-            .zip(a_dst.par_chunks_exact_mut(row_stride))
-            .for_each(|((s_in, o_out), a_out)| {
-                process_row(s_in, o_out, a_out);
-            });
+        mtk_core::threading::install(|| {
+            s_src
+                .pixels
+                .par_chunks_exact(row_stride)
+                .zip(orm_pixels.par_chunks_exact_mut(row_stride))
+                .zip(a_dst.par_chunks_exact_mut(row_stride))
+                .for_each(|((s_in, o_out), a_out)| {
+                    process_row(s_in, o_out, a_out);
+                });
+        });
 
         #[cfg(not(feature = "parallel"))]
         s_src

@@ -15,15 +15,15 @@ libmtk = { path = "../../crates/libmtk", version = "2.0.0", default-features = f
 mtk-block-entity-textures = { path = "../../crates/mtk-block-entity-textures", version = "2.0.0", default-features = false }
 mtk-core = { workspace = true }
 mtk-cull = { workspace = true }
-mtk-material = { workspace = true }
-mtk-model = { workspace = true }
+mtk-material = { path = "../../crates/mtk-material", version = "2.0.0", default-features = false }
+mtk-model = { path = "../../crates/mtk-model", version = "2.0.0", default-features = false }
 mtk-package = { path = "../../crates/mtk-package", version = "2.0.0", default-features = false }
-mtk-resource = { workspace = true }
+mtk-resource = { path = "../../crates/mtk-resource", version = "2.0.0", default-features = false }
 mtk-ctm = { workspace = true }
 mtk-save = { path = "../../crates/mtk-save", version = "2.0.0", default-features = false, features = ["serde"] }
-mtk-texture = { workspace = true }
+mtk-texture = { path = "../../crates/mtk-texture", version = "2.0.0", default-features = false }
 mtk-voxel-storage = { workspace = true }
-mtk-voxel = { workspace = true }
+mtk-voxel = { path = "../../crates/mtk-voxel", version = "2.0.0", default-features = false, features = ["serde"] }
 glam = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -42,11 +42,13 @@ parallel = [
     "mtk-voxel/parallel",
     "mtk-model/parallel",
     "mtk-material/parallel",
+    "mtk-resource/parallel",
     "mtk-save/parallel",
 ]
 
 [dev-dependencies]
 mtk-testkit = { path = "../../crates/mtk-testkit" }
+mtk-resource = { path = "../../crates/mtk-resource", version = "2.0.0", default-features = false, features = ["zip"] }
 flate2 = { workspace = true }
 glam = { workspace = true }
 postcard = { workspace = true }

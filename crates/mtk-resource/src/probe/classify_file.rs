@@ -1,10 +1,14 @@
+#[cfg(feature = "zip")]
 use std::fs::File;
+#[cfg(feature = "zip")]
 use std::io::Read;
 use std::path::Path;
 
+use super::PackProbe;
+#[cfg(feature = "zip")]
 use super::{
     extract_fabric_mod_details, extract_pack_mcmeta_details, finalize, strip_wrapper_root,
-    summarize_assets_from_paths, PackProbe, Signals, KIND_DATA_PACK, KIND_MOD, KIND_MODPACK,
+    summarize_assets_from_paths, Signals, KIND_DATA_PACK, KIND_MOD, KIND_MODPACK,
     KIND_RESOURCE_PACK, KIND_VANILLA_CLIENT, KIND_VANILLA_SERVER, META_LIMIT,
     MOJANG_SIGNATURE_PREFIX,
 };

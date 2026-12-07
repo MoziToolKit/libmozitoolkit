@@ -5,6 +5,7 @@
 //! place makes those artefacts differ between runs even though the inputs are identical.
 
 use libmtk::{precompile_all_assets, PrecompileConfig};
+#[cfg(feature = "zip")]
 use mtk_package::AssetCacheReader;
 use mtk_resource::{MemoryPack, ResourcePackStack};
 use std::fs;
@@ -153,6 +154,7 @@ fn identical_stacks_produce_identical_package_payloads() {
 
 /// The real pack stack exercises paths the synthetic fixture cannot: 18k baked models, the
 /// vanilla biome mapping and baked banner patterns. Only `created_at_epoch_secs` may differ.
+#[cfg(feature = "zip")]
 #[test]
 fn a_real_pack_stack_bakes_deterministically() {
     let Some(jar) = mtk_testkit::fabric_jar() else {

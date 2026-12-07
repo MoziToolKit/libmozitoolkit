@@ -11,13 +11,13 @@ description = "Unified facade library for MoziToolKit core functionality."
 [dependencies]
 mtk-core = { workspace = true }
 mtk-cull = { workspace = true }
-mtk-model = { workspace = true }
+mtk-model = { path = "../mtk-model", version = "2.0.0", default-features = false }
 mtk-voxel-storage = { workspace = true }
-mtk-voxel = { workspace = true }
-mtk-resource = { workspace = true }
+mtk-voxel = { path = "../mtk-voxel", version = "2.0.0", default-features = false, features = ["serde"] }
+mtk-resource = { path = "../mtk-resource", version = "2.0.0", default-features = false }
 mtk-ctm = { workspace = true }
-mtk-texture = { workspace = true }
-mtk-material = { workspace = true }
+mtk-texture = { path = "../mtk-texture", version = "2.0.0", default-features = false }
+mtk-material = { path = "../mtk-material", version = "2.0.0", default-features = false }
 mtk-package = { path = "../mtk-package", version = "2.0.0", default-features = false }
 mtk-save = { path = "../mtk-save", version = "2.0.0", optional = true, default-features = false }
 serde = { workspace = true }
@@ -28,7 +28,8 @@ rayon = { workspace = true, optional = true }
 thiserror = { workspace = true }
 
 [features]
-default = ["parallel", "save", "mmap"]
+default = ["parallel", "save", "mmap", "zip"]
+zip = ["mtk-resource/zip"]
 mmap = [
     "mtk-package/mmap",
 ]
@@ -36,6 +37,7 @@ parallel = [
     "mtk-core/parallel",
     "mtk-model/parallel",
     "mtk-voxel/parallel",
+    "mtk-resource/parallel",
     "mtk-texture/parallel",
     "mtk-material/parallel",
     "mtk-save?/parallel",

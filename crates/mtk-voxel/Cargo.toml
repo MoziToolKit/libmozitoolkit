@@ -11,12 +11,12 @@ description = "Section and World-level voxel storage, fluid surface calculation,
 [dependencies]
 mtk-core = { workspace = true }
 mtk-cull = { workspace = true }
-mtk-model = { workspace = true }
+mtk-model = { path = "../mtk-model", version = "2.0.0", default-features = false }
 mtk-voxel-storage = { workspace = true }
-mtk-resource = { workspace = true }
+mtk-resource = { path = "../mtk-resource", version = "2.0.0", default-features = false }
 mtk-ctm = { workspace = true }
-mtk-texture = { workspace = true }
-mtk-material = { workspace = true }
+mtk-texture = { path = "../mtk-texture", version = "2.0.0", default-features = false }
+mtk-material = { path = "../mtk-material", version = "2.0.0", default-features = false }
 glam = { workspace = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
@@ -26,7 +26,7 @@ rayon = { workspace = true, optional = true }
 
 [features]
 default = ["parallel", "serde"]
-parallel = ["dep:rayon", "mtk-model/parallel", "mtk-texture/parallel"]
+parallel = ["dep:rayon", "mtk-core/parallel", "mtk-material/parallel", "mtk-model/parallel", "mtk-resource/parallel", "mtk-texture/parallel"]
 serde = ["dep:serde", "dep:serde_json", "mtk-core/serde", "mtk-cull/serde", "mtk-voxel-storage/serde"]
 
 [dev-dependencies]

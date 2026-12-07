@@ -222,6 +222,7 @@ fn test_incremental_seam_welding_with_unaligned_selection_bounds() {
 }
 
 #[test]
+#[cfg(feature = "serde")]
 fn test_voxel_world_manifest_export_import() {
     let mut world = VoxelWorld::new(None, None, None);
     world.set_bounds(0, 0, 0, 16, 16, 16);

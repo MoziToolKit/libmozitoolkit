@@ -6,8 +6,11 @@
 //! `CompositePackResources` (`reverse(overlays) + primary`), so the last declared applicable
 //! overlay wins over earlier ones and over the pack root.
 
-use mtk_resource::{DirectoryPack, MemoryPack, ResourcePack, ResourcePackStack, ZipPack};
+#[cfg(feature = "zip")]
+use mtk_resource::ZipPack;
+use mtk_resource::{DirectoryPack, MemoryPack, ResourcePack, ResourcePackStack};
 use std::fs;
+#[cfg(feature = "zip")]
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -207,6 +210,7 @@ fn overlay_content_changes_the_fingerprint() {
     );
 }
 
+#[cfg(feature = "zip")]
 #[test]
 fn archives_support_overlays_too() {
     let dir = temp_dir("zip");

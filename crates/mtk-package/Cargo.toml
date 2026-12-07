@@ -10,11 +10,11 @@ description = "Unified binary package container, schema, cache reader, and .mtks
 
 [dependencies]
 mtk-core = { workspace = true }
-mtk-material = { workspace = true }
-mtk-model = { workspace = true }
-mtk-resource = { workspace = true }
+mtk-material = { path = "../mtk-material", version = "2.0.0", default-features = false }
+mtk-model = { path = "../mtk-model", version = "2.0.0", default-features = false }
+mtk-resource = { path = "../mtk-resource", version = "2.0.0", default-features = false }
 mtk-ctm = { workspace = true }
-mtk-texture = { workspace = true }
+mtk-texture = { path = "../mtk-texture", version = "2.0.0", default-features = false }
 mtk-voxel-storage = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

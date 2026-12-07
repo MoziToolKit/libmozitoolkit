@@ -10,7 +10,7 @@ description = "Section, sparse, and world-level voxel containers, point-cloud in
 
 [dependencies]
 mtk-core = { workspace = true }
-mtk-model = { workspace = true }
+mtk-model = { path = "../mtk-model", version = "2.0.0", default-features = false }
 glam = { workspace = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
@@ -25,6 +25,14 @@ serde = ["dep:serde", "dep:serde_json", "mtk-core/serde"]
 postcard = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+[[test]]
+name = "test_malformed_payload"
+required-features = ["serde"]
+
+[[test]]
+name = "test_sparse"
+required-features = ["serde"]
 
 [lints]
 workspace = true

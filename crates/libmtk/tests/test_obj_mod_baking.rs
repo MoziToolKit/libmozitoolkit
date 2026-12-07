@@ -1,3 +1,4 @@
+#[cfg(feature = "zip")]
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
@@ -6,7 +7,9 @@ use std::sync::Arc;
 use libmtk::{precompile_all_assets, PrecompileConfig};
 use mtk_cull::FaceCuller;
 use mtk_package::AssetCacheReader;
-use mtk_resource::{DirectoryPack, MemoryPack, ResourcePackStack, ZipPack};
+#[cfg(feature = "zip")]
+use mtk_resource::{DirectoryPack, ZipPack};
+use mtk_resource::{MemoryPack, ResourcePackStack};
 use mtk_voxel::{MesherConfig, SectionMesher};
 use mtk_voxel_storage::VoxelStorage;
 
@@ -203,6 +206,7 @@ map_Kd testmod:entity/widget
     let _ = fs::remove_dir_all(&temp_cache_dir);
 }
 
+#[cfg(feature = "zip")]
 #[test]
 fn test_real_obj_mod_jars_if_present() {
     let Some(mod_samples_dir) = mtk_testkit::mod_samples_dir() else {

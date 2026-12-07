@@ -106,6 +106,7 @@ fn path_fingerprint_matches_the_loaded_stack() {
 /// Archives are identified by the archive's own size and mtime. The path-only fast path must
 /// agree with a stack that loaded the same file, otherwise the host would resolve a cache built
 /// from different bytes.
+#[cfg(feature = "zip")]
 #[test]
 fn path_fingerprint_matches_the_loaded_archive_stack() {
     use std::io::Write;

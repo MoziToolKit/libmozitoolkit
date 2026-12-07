@@ -161,7 +161,7 @@ jobs:
       - name: Assert DNA leaf dependencies
         run: |
           cargo tree -p mtk-blender-dna
-          if cargo tree -p mtk-blender-dna | grep -Eq 'mtk-(core|voxel|material|model|texture|resource)'; then
+          if cargo tree -p mtk-blender-dna | grep -Eq 'mtk-(core|ctm|voxel|voxel-storage|material|model|texture|resource)'; then
             echo "::error::mtk-blender-dna must not depend on core crates"
             exit 1
           fi

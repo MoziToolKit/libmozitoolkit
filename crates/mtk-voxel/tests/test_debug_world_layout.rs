@@ -6,9 +6,11 @@
 //! point at an unpacked client. Asserting the *layout* rules is both version-independent and
 //! actually executed.
 
+#[cfg(feature = "serde")]
+use mtk_voxel::create_debug_world_from_dir;
 use mtk_voxel::{
-    create_debug_world_from_dir, create_debug_world_from_model_db,
-    create_debug_world_from_pack_stack, create_debug_world_from_states, DEBUG_WORLD_Y,
+    create_debug_world_from_model_db, create_debug_world_from_pack_stack,
+    create_debug_world_from_states, DEBUG_WORLD_Y,
 };
 use mtk_voxel_storage::VoxelError;
 
@@ -100,6 +102,7 @@ fn generation_is_deterministic() {
 
 /// The real client blockstate set produces the same rules at scale (no hash: the list changes
 /// between game versions, the layout does not).
+#[cfg(feature = "serde")]
 #[test]
 fn the_real_blockstate_set_follows_the_same_layout() {
     let Some(root) = mtk_testkit::real_assets_root() else {
@@ -187,10 +190,14 @@ fn test_debug_world_gates_reject_missing_assets() {
 
     let empty_stack = mtk_resource::ResourcePackStack::new();
     let res_stack = create_debug_world_from_pack_stack(&empty_stack);
-    assert!(matches!(
-        res_stack,
-        Err(VoxelError::MissingVanillaBasePack(_))
-    ));
+    if cfg!(feature = "serde") {
+        assert!(matches!(
+            res_stack,
+            Err(VoxelError::MissingVanillaBasePack(_))
+        ));
+    } else {
+        assert!(matches!(res_stack, Err(VoxelError::MissingAssets(_))));
+    }
 
     let empty_db = mtk_model::BakedModelDatabase::new();
     let res_db = create_debug_world_from_model_db(&empty_db);

@@ -11,8 +11,8 @@ description = "Headless Minecraft BlockState parser and Model JSON data structur
 [dependencies]
 mtk-core = { workspace = true }
 mtk-cull = { workspace = true }
-mtk-material = { workspace = true }
-mtk-resource = { workspace = true }
+mtk-material = { path = "../mtk-material", version = "2.0.0", default-features = false }
+mtk-resource = { path = "../mtk-resource", version = "2.0.0", default-features = false }
 glam = { workspace = true }
 image = { workspace = true }
 serde = { workspace = true }
@@ -30,7 +30,7 @@ ruzstd = { workspace = true }
 
 [features]
 default = ["parallel"]
-parallel = ["dep:rayon"]
+parallel = ["dep:rayon", "mtk-core/parallel", "mtk-resource/parallel"]
 
 [dev-dependencies]
 mtk-testkit = { workspace = true }

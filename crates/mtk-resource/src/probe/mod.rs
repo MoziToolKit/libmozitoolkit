@@ -1,8 +1,9 @@
 use std::collections::HashMap;
+#[cfg(feature = "zip")]
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
 mod classify_dir;
@@ -23,6 +24,7 @@ pub const META_LIMIT: u64 = 64 * 1024;
 pub const MIN_SCORE: i32 = 15;
 pub const MIN_CONFIDENCE: f64 = 0.15;
 
+#[cfg(feature = "zip")]
 const METADATA_PROBES: [&str; 6] = [
     "pack.mcmeta",
     "version.json",
@@ -32,6 +34,7 @@ const METADATA_PROBES: [&str; 6] = [
     "META-INF/neoforge.mods.toml",
 ];
 
+#[cfg(feature = "zip")]
 const MOJANG_SIGNATURE_PREFIX: &str = "META-INF/MOJANGCS.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -106,6 +109,7 @@ impl Signals {
     }
 }
 
+#[cfg(feature = "zip")]
 pub(crate) fn strip_wrapper_root(names: &[String]) -> (String, Vec<String>) {
     let files: Vec<&str> = names
         .iter()
@@ -293,13 +297,13 @@ pub fn probe_pack(path: &Path) -> PackProbe {
     }
 }
 
-/// Probes a batch of pack/JAR paths in parallel using Rayon.
+/// Probes a batch of pack/JAR paths using the workspace thread policy.
 pub fn probe_packs_batch(paths: &[PathBuf]) -> Vec<PackProbe> {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(feature = "parallel")]
     {
-        paths.par_iter().map(|p| probe_pack(p)).collect()
+        mtk_core::threading::install(|| paths.par_iter().map(|p| probe_pack(p)).collect())
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(not(feature = "parallel"))]
     {
         paths.iter().map(|p| probe_pack(p)).collect()
     }
@@ -359,11 +363,11 @@ pub fn path_provides_vanilla_client(path: &Path) -> bool {
             return false;
         }
         let probe = probe_pack(path);
-        if probe.kind == KIND_VANILLA_CLIENT {
-            return true;
-        }
         #[cfg(feature = "zip")]
         {
+            if probe.kind == KIND_VANILLA_CLIENT {
+                return true;
+            }
             let file = match File::open(path) {
                 Ok(f) => f,
                 Err(_) => return false,
@@ -396,7 +400,7 @@ pub fn path_provides_vanilla_client(path: &Path) -> bool {
         }
         #[cfg(not(feature = "zip"))]
         {
-            false
+            probe.kind == KIND_VANILLA_CLIENT
         }
     } else {
         false

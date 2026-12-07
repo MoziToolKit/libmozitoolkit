@@ -32,19 +32,22 @@ where
     #[cfg(feature = "parallel")]
     {
         use rayon::prelude::*;
-        let results = states
-            .par_iter()
-            .map(|state_ref| {
-                let state_str = state_ref.as_ref();
-                let mut local_baker = ModelBaker::new();
-                let res = (|| -> Result<BakedModel, ModelError> {
-                    let bs = BlockState::parse(state_str)?;
-                    let bs_def = state_loader(&bs.name);
-                    local_baker.bake_blockstate(state_str, bs_def.as_ref(), |id| model_loader(id))
-                })();
-                (state_str.to_string(), res)
-            })
-            .collect();
+        let results = mtk_core::threading::install(|| {
+            states
+                .par_iter()
+                .map(|state_ref| {
+                    let state_str = state_ref.as_ref();
+                    let mut local_baker = ModelBaker::new();
+                    let res = (|| -> Result<BakedModel, ModelError> {
+                        let bs = BlockState::parse(state_str)?;
+                        let bs_def = state_loader(&bs.name);
+                        local_baker
+                            .bake_blockstate(state_str, bs_def.as_ref(), |id| model_loader(id))
+                    })();
+                    (state_str.to_string(), res)
+                })
+                .collect()
+        });
         Ok(results)
     }
 
@@ -121,12 +124,11 @@ impl ModelBaker {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "parallel"))]
 mod tests {
     use super::*;
 
     #[test]
-    #[cfg(feature = "parallel")]
     fn test_bake_batch_parallel() {
         let model_json = r##"{
             "textures": { "all": "minecraft:block/stone" },

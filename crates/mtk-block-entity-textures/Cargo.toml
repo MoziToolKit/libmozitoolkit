@@ -9,11 +9,11 @@ description = "Runtime textures for block entities (player skulls, banners) for 
 
 [dependencies]
 mtk-core = { workspace = true }
-mtk-model = { workspace = true }
-mtk-resource = { workspace = true, features = ["net"] }
-mtk-texture = { workspace = true }
+mtk-model = { path = "../mtk-model", version = "2.0.0", default-features = false }
+mtk-resource = { path = "../mtk-resource", version = "2.0.0", default-features = false, features = ["net"] }
+mtk-texture = { path = "../mtk-texture", version = "2.0.0", default-features = false }
 mtk-voxel-storage = { workspace = true }
-mtk-voxel = { workspace = true }
+mtk-voxel = { path = "../mtk-voxel", version = "2.0.0", default-features = false }
 glam = { workspace = true }
 xxhash-rust = { workspace = true, features = ["xxh64"] }
 rayon = { workspace = true, optional = true }

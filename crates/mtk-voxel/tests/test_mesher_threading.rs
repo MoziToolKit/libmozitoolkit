@@ -77,7 +77,7 @@ fn mesher_reports_progress_and_may_do_so_from_worker_threads() {
     );
 
     // The contract, not an accident: with a multi-thread pool, some reports come from workers.
-    if mtk_core::threading::resolved_threads() > 1 {
+    if cfg!(feature = "parallel") && mtk_core::threading::resolved_threads() > 1 {
         assert!(
             off_thread.load(Ordering::Relaxed) > 0,
             "mesher progress must be allowed to arrive from rayon workers; hosts have to marshal"

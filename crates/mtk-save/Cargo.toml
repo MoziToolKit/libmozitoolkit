@@ -14,8 +14,8 @@ serde = { workspace = true, optional = true }
 serde_json = { workspace = true }
 rayon = { workspace = true, optional = true }
 mtk-core = { workspace = true }
-mtk-model = { workspace = true }
-mtk-voxel-storage = { workspace = true }
+mtk-model = { path = "../mtk-model", version = "2.0.0", default-features = false }
+mtk-voxel-storage = { path = "../mtk-voxel-storage", version = "2.0.0", default-features = false }
 
 [features]
 default = ["parallel"]

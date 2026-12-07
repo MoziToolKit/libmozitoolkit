@@ -18,16 +18,17 @@ thiserror = { workspace = true }
 xxhash-rust = { workspace = true }
 sha2 = { workspace = true }
 zip = { workspace = true, optional = true }
+rayon = { workspace = true, optional = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ureq = { workspace = true, optional = true }
-rayon = { workspace = true }
 
 [features]
 # `net` is opt-in: only the skin-fetching hosts need ureq/rustls, and every domain crate used to
 # link it transitively through the default feature set.
-default = ["zip"]
+default = ["zip", "parallel"]
 zip = ["dep:zip"]
 net = ["dep:ureq"]
+parallel = ["dep:rayon", "mtk-core/parallel"]
 
 [dev-dependencies]
 mtk-testkit = { workspace = true }
@@ -35,3 +36,7 @@ tempfile = "3.10"
 
 [lints]
 workspace = true
+
+[[test]]
+name = "test_pack_source_security"
+required-features = ["zip"]

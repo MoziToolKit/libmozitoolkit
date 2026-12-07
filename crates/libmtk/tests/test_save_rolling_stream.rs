@@ -1,3 +1,5 @@
+#![cfg(all(feature = "save", feature = "zip"))]
+
 //! Parity and rolling-context verification for `libmtk::start_save_region_stream`.
 
 use std::collections::HashMap;

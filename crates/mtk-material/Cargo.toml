@@ -10,9 +10,9 @@ rust-version.workspace = true
 
 [dependencies]
 mtk-core = { workspace = true }
-mtk-resource = { workspace = true }
+mtk-resource = { path = "../mtk-resource", version = "2.0.0", default-features = false }
 mtk-ctm = { workspace = true }
-mtk-texture = { workspace = true }
+mtk-texture = { path = "../mtk-texture", version = "2.0.0", default-features = false }
 image = { workspace = true }
 glam = { workspace = true }
 serde = { workspace = true }
@@ -22,7 +22,7 @@ rayon = { workspace = true, optional = true }
 
 [features]
 default = ["parallel"]
-parallel = ["dep:rayon", "mtk-texture/parallel"]
+parallel = ["dep:rayon", "mtk-core/parallel", "mtk-resource/parallel", "mtk-texture/parallel"]
 
 [dev-dependencies]
 mtk-testkit = { workspace = true }

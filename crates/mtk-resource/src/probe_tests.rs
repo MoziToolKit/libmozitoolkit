@@ -1,8 +1,11 @@
 use super::*;
+#[cfg(feature = "zip")]
 use std::fs;
+#[cfg(feature = "zip")]
 use std::io::Write;
 
 #[test]
+#[cfg(feature = "zip")]
 fn test_empty_archive() {
     let tmp = tempfile::tempdir().unwrap();
     let zip_path = tmp.path().join("empty.zip");
@@ -16,6 +19,7 @@ fn test_empty_archive() {
 }
 
 #[test]
+#[cfg(feature = "zip")]
 fn test_corrupt_archive() {
     let tmp = tempfile::tempdir().unwrap();
     let zip_path = tmp.path().join("corrupt.jar");
@@ -26,6 +30,7 @@ fn test_corrupt_archive() {
 }
 
 #[test]
+#[cfg(feature = "zip")]
 fn test_resource_pack_zip() {
     let tmp = tempfile::tempdir().unwrap();
     let zip_path = tmp.path().join("pack.zip");
@@ -58,6 +63,7 @@ fn test_resource_pack_zip() {
 }
 
 #[test]
+#[cfg(feature = "zip")]
 fn test_functional_mod_has_no_renderable_assets() {
     let tmp = tempfile::tempdir().unwrap();
     let zip_path = tmp.path().join("sodium.jar");
@@ -90,6 +96,7 @@ fn test_functional_mod_has_no_renderable_assets() {
 }
 
 #[test]
+#[cfg(feature = "zip")]
 fn test_block_mod_has_renderable_assets() {
     let tmp = tempfile::tempdir().unwrap();
     let zip_path = tmp.path().join("waystones.jar");

@@ -10,7 +10,7 @@ description = "Connected Textures Mod (OptiFine / Continuity / Chisel / Fusion) 
 
 [dependencies]
 mtk-core = { workspace = true }
-mtk-resource = { workspace = true }
+mtk-resource = { path = "../mtk-resource", version = "2.0.0", default-features = false }
 glam = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -445,6 +445,7 @@ fn real_vanilla_item_models_keep_display_transforms() {
     }
 }
 
+#[cfg(feature = "zip")]
 #[test]
 fn spbr_animated_item_texture_bakes_single_frame_0() {
     let Some(spbr_zip) = mtk_testkit::resource_pack_zip() else {

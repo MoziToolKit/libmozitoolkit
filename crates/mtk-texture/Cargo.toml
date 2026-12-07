@@ -10,7 +10,7 @@ description = "Vanilla-style binary partitioning Stitcher, parallel image proces
 
 [dependencies]
 mtk-core = { workspace = true }
-mtk-resource = { workspace = true }
+mtk-resource = { path = "../mtk-resource", version = "2.0.0", default-features = false }
 mtk-ctm = { workspace = true }
 image = { workspace = true }
 glam = { workspace = true }
@@ -24,7 +24,7 @@ mtk-testkit = { workspace = true }
 
 [features]
 default = ["parallel"]
-parallel = ["dep:rayon"]
+parallel = ["dep:rayon", "mtk-core/parallel", "mtk-resource/parallel"]
 
 [lints]
 workspace = true
