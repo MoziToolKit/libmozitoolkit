@@ -368,6 +368,21 @@ class TestLibMtkPy(unittest.TestCase):
             self.assertIn("minecraft:item/giant_anim", res.warnings[0])
             self.assertIn("TestOversizedPack", res.warnings[0])
 
+    def test_scene_package_reader_reads_v11_fixture(self):
+        from pathlib import Path
+
+        fixture_path = (
+            Path(__file__).resolve().parents[3]
+            / "crates/mtk-package/tests/fixtures/scene_v11.mtkscene"
+        )
+        reader = libmtk_py.ScenePackageReader.open(str(fixture_path))
+        self.assertEqual(reader.metadata.format_version, 11)
+        self.assertEqual(reader.metadata.voxel_count, 2)
+        bundle = reader.unpack()
+        self.assertEqual(bundle["metadata"]["format_version"], 11)
+        self.assertEqual(len(bundle["point_cloud"]), 2)
+        self.assertIsNotNone(bundle["models"].get_mesh("minecraft:stone"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -92,12 +92,29 @@ pub enum PackageError {
     #[error("Invalid package profile for scene: expected SceneInterchange, found {0:?}")]
     InvalidSceneProfile(crate::PackageProfile),
 
-    #[error("Unsupported scene package format version: found {found}")]
-    UnsupportedSceneFormatVersion { found: u32 },
+    #[error(
+        "Unsupported scene package format version: found v{found} (supported read range: v{min_supported}..=v{max_supported})"
+    )]
+    UnsupportedSceneFormatVersion {
+        found: u32,
+        min_supported: u32,
+        max_supported: u32,
+    },
 
     #[error("Unsupported asset cache format version: found {found}")]
     UnsupportedCacheFormatVersion { found: u32 },
 
     #[error("{0}")]
     Validation(String),
+}
+
+impl PackageError {
+    /// Builds an `UnsupportedSceneFormatVersion` error stamped with the active read compatibility range.
+    pub(crate) fn unsupported_scene_version(found: u32) -> Self {
+        Self::UnsupportedSceneFormatVersion {
+            found,
+            min_supported: crate::schema::MIN_SUPPORTED_SCENE_FORMAT_VERSION,
+            max_supported: crate::schema::SCENE_PACKAGE_FORMAT_VERSION,
+        }
+    }
 }

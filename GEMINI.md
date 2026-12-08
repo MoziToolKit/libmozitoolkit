@@ -20,7 +20,7 @@
   - 为相对路径 `../MoziToolKit` (Blender Addon) 提供 `libmtk_py` (`bindings/mtk-py`) 与 `libmtk_blender_dna` (`adapters/blender/mtk-blender-dna-py`)；
   - 为相对路径 `../yefira` (Minecraft 服务端模组) 提供 `libmtk_jni` (`bindings/mtk-jni`) 原生 JNI 绑定与 RFC v3.1/v3.2 权威实时协同服务端引擎 (`LiveSyncServer`)；
   - 与 `../yefira` 共享 RFC v3.1 / v3.2 协议二进制体素编解码标准与 xxHash64 权威指纹 SSOT。
-- **无兼容承诺**：本仓库的 Python API、Rust API、二进制格式与配置结构均按“源码级同步升级”处理。接口变更时直接修改消费者，不保留旧入口。
+- **无兼容承诺（内部接口与派生缓存）**：本仓库的 Python API、Rust API、`.mtkcache` 派生缓存、`yefira` 线协议与配置结构均按“源码级同步升级”处理；唯一例外是面向用户归档/分发的 `.mtkscene` 场景交换格式（见规则 1 与规则 6 的只读向下兼容契约）。接口变更时直接修改消费者，不保留旧入口。
 
 ---
 
@@ -28,9 +28,9 @@
 
 ### 规则 1：零兼容、零废弃、零 shim (No Compatibility, No Deprecation, No Shim)
 
-- **禁止兼容层**：严禁 `legacy_*` / `compat_*` / `*_old` / `*_v2` / `*_deprecated` 命名，严禁 `#[deprecated]`，严禁旧参数名转发，严禁“先保留、下版本再删”。
+- **禁止兼容层（内部 API 与缓存）**：内部代码严禁 `legacy_*` / `compat_*` / `*_old` / `*_v2` / `*_deprecated` 命名，严禁 `#[deprecated]`，严禁旧参数名转发，严禁“先保留、下版本再删”。（唯一受控例外：`.mtkscene` 场景交换包的公测只读格式兼容适配器，必须严格隔离在 `crates/mtk-package/src/scene/` 内部，不得泄漏到 `SceneBundle`、绑定层或下游宿主。）
 - **禁止运行时能力探测**：绑定层与适配层严禁用 `hasattr()`、`try/except TypeError`、版本号分支去兼容不同原生模块版本。模块版本不匹配就抛错，要求重新构建/安装匹配产物。
-- **禁止历史格式双读**：资产缓存、场景包、协议、配置只支持当前版本。旧格式直接拒绝并给出明确错误，不写迁移读取分支。
+- **禁止历史格式双读（`.mtkscene` 除外）**：`.mtkcache` 资产缓存、协议、配置只支持当前版本，旧格式直接拒绝并给出明确错误；仅 `.mtkscene` 对 `[MIN_SUPPORTED_SCENE_FORMAT_VERSION ..= SCENE_PACKAGE_FORMAT_VERSION]` 提供只读向下兼容（且永远只写入当前版本）。
 - **API 变更即一次性破坏**：新增/修改 API 时，同一提交内完成：核心实现、绑定、`../MoziToolKit` 调用方、测试、文档。旧符号物理删除，不保留迁移期。
 - **允许的运行时防御**：外部资源缺失、文件损坏、网络中断等运行期错误可以优雅返回 `Result` / 空结果 / 明确异常；但不得把它伪装成旧 API/旧格式兼容层。
 
@@ -72,7 +72,8 @@
   1. 稀疏体素紧凑流 (`crates/mtk-voxel-storage/src/sparse/mod.rs`)；
   2. 动态裁剪重装箱的自包含 Mini-Atlas（多通道 PBR 裁剪与 UV 并行重映射）；
   3. Tree-Shaken 方块模型库，实现脱离原版权威资产的便携场景独立分发与网格重构。
-- 格式版本只增不改。旧版本包直接拒绝；不写旧字段兼容读取、不写字段回退默认值、不写“读到旧包自动迁移”。
+- `.mtkcache` 格式版本只增不改：旧版本缓存直接拒绝并提示重编译，不写旧字段兼容读取或自动迁移。
+- **`.mtkscene` 公测只读向下兼容**：自公测基线版本（`MIN_SUPPORTED_SCENE_FORMAT_VERSION`）起，读取器 (`ScenePackageReader` / `AssetBundle`) 接受 `[MIN_SUPPORTED_SCENE_FORMAT_VERSION ..= SCENE_PACKAGE_FORMAT_VERSION]` 区间并统一归一化为当前 `SceneBundle`（保留原始 `metadata.format_version` 供诊断/UI 识别）；写入/导出端始终只写入 `SCENE_PACKAGE_FORMAT_VERSION`，**禁止写入旧版本**。演进新特性时优先采用新增独立可选 Chunk 或带 `#[serde(default)]` 的 JSON Chunk；仅在核心二进制 `postcard` 结构不可避免变更时，在 `crates/mtk-package/src/scene/` 内部保留受控的旧版反序列化转换器并附带真实二进制 fixture 回归测试。
 
 ### 规则 7：双轮子体系与构建特性门禁
 
@@ -193,7 +194,7 @@ PYTHONPATH=../MoziToolKit/dev/lib uv run --directory ../MoziToolKit pytest ../li
 | **包 / Wheel 基础版本 & 滚动时间戳** | `Cargo.toml` `[workspace.package].version` + `tools/wheel_version.py` | `bindings/mtk-py/pyproject.toml`、`adapters/blender/mtk-blender-dna-py/pyproject.toml`；打包态由 `../MoziToolKit/build.py` 写入 `build_info.json`（`.dev<unix_ts>` 精确锁死） | 发版 / 滚动 CI 自动打 `.dev<unix_ts>` |
 | **容器帧头版本** | `crates/mtk-package/src/container/header.rs` (`CURRENT_VERSION_MAJOR` / `MINOR`) | `.mtkcache` / `.mtkscene` 读写器 | 容器 64B Header / TOC 二进制结构变化 |
 | **资产缓存载荷版本** | `crates/mtk-package/src/schema/manifest.rs` (`ASSET_CACHE_FORMAT_VERSION`) | `mtk_package::ASSET_CACHE_FORMAT_VERSION`（禁止再派生别名） | `.mtkcache` 烘焙产物语义或布局变化 |
-| **场景交换包载荷版本** | `crates/mtk-package/src/schema/manifest.rs` (`SCENE_PACKAGE_FORMAT_VERSION`) | `mtk_package::SCENE_PACKAGE_FORMAT_VERSION` | `.mtkscene` 稀疏体素/模型/Atlas 载荷变化 |
+| **场景交换包载荷版本** | `crates/mtk-package/src/schema/manifest.rs` (`MIN_SUPPORTED_SCENE_FORMAT_VERSION`, `SCENE_PACKAGE_FORMAT_VERSION`) | `mtk_package::{MIN_SUPPORTED_SCENE_FORMAT_VERSION, SCENE_PACKAGE_FORMAT_VERSION}` | `.mtkscene` 稀疏体素/模型/Atlas 载荷变化（读取支持 `[MIN..=CURRENT]`，写入恒为 `CURRENT`） |
 | **Live Sync 线协议版本** | `crates/mtk-sync/src/protocol/constants.rs` (`PROTOCOL_VERSION`) | `../yefira/.../WebSocketIntegrationTest.java`、`../yefira/scripts/verify_runtime.py` | WebSocket 二进制帧头 / Opcode / 载荷变化 |
 | **Python 核心 API 合同** | `bindings/mtk-py/src/lib.rs` (`API_VERSION`) | `../MoziToolKit/bridge/engine.py` (`REQUIRED_API_VERSION`) | `libmtk_py` 导出符号或签名不兼容变更（本地开发态防呆） |
 | **Python DNA 适配器 API 合同** | `adapters/blender/mtk-blender-dna-py/src/lib.rs` (`API_VERSION`) | `../MoziToolKit/bridge/engine.py` (`REQUIRED_DNA_API_VERSION`) | `libmtk_blender_dna` 导出符号或签名不兼容变更 |

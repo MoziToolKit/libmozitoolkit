@@ -2,8 +2,9 @@ use std::collections::HashMap;
 
 use mtk_model::BakedModelDatabase;
 use mtk_package::{
-    ChunkWriteOptions, MtkPackageFileWriter, PackageError, PackageManifest, PackageProfile,
-    ScenePackageReader,
+    AssetBundle, ChunkWriteOptions, MtkPackageFileWriter, PackageError, PackageManifest,
+    PackageProfile, ScenePackageReader, MIN_SUPPORTED_SCENE_FORMAT_VERSION,
+    SCENE_PACKAGE_FORMAT_VERSION,
 };
 use mtk_texture::AtlasAddressMap;
 
@@ -38,7 +39,37 @@ fn test_scene_package_gates_profile_and_version() {
         other => panic!("Expected InvalidSceneProfile, got {:?}", other),
     }
 
-    // 2. Write with wrong format_version (e.g. 99)
+    // 2. Write below minimum supported format_version (e.g. v10)
+    metadata.format_version = MIN_SUPPORTED_SCENE_FORMAT_VERSION - 1;
+    let mut writer =
+        MtkPackageFileWriter::create(&temp_path, PackageProfile::SceneInterchange, [0u8; 16])
+            .expect("Create writer");
+    writer
+        .add_json_chunk(*b"META", "manifest", &metadata, &ChunkWriteOptions::raw())
+        .unwrap();
+    writer.finish().unwrap();
+
+    let err = match ScenePackageReader::open_file(&temp_path) {
+        Ok(_) => panic!("Expected error for legacy pre-beta version, got Ok"),
+        Err(e) => e,
+    };
+    match err {
+        PackageError::UnsupportedSceneFormatVersion {
+            found,
+            min_supported,
+            max_supported,
+        } => {
+            assert_eq!(found, MIN_SUPPORTED_SCENE_FORMAT_VERSION - 1);
+            assert_eq!(min_supported, MIN_SUPPORTED_SCENE_FORMAT_VERSION);
+            assert_eq!(max_supported, SCENE_PACKAGE_FORMAT_VERSION);
+        }
+        other => panic!(
+            "Expected UnsupportedSceneFormatVersion for legacy pre-beta version, got {:?}",
+            other
+        ),
+    }
+
+    // 3. Write above maximum supported format_version (e.g. 99)
     metadata.format_version = 99;
     let mut writer =
         MtkPackageFileWriter::create(&temp_path, PackageProfile::SceneInterchange, [0u8; 16])
@@ -53,12 +84,28 @@ fn test_scene_package_gates_profile_and_version() {
         Err(e) => e,
     };
     match err {
-        PackageError::UnsupportedSceneFormatVersion { found: 99 } => {}
+        PackageError::UnsupportedSceneFormatVersion {
+            found: 99,
+            min_supported,
+            max_supported,
+        } => {
+            assert_eq!(min_supported, MIN_SUPPORTED_SCENE_FORMAT_VERSION);
+            assert_eq!(max_supported, SCENE_PACKAGE_FORMAT_VERSION);
+        }
         other => panic!(
             "Expected UnsupportedSceneFormatVersion(99), got {:?}",
             other
         ),
     }
+
+    let bundle_err = match AssetBundle::open(&temp_path) {
+        Ok(_) => panic!("Expected AssetBundle::open to reject v99"),
+        Err(e) => e,
+    };
+    assert!(matches!(
+        bundle_err,
+        PackageError::UnsupportedSceneFormatVersion { found: 99, .. }
+    ));
 
     let _ = std::fs::remove_file(&temp_path);
 }
@@ -349,5 +396,49 @@ fn test_validate_dynamic_entity_slots_valid() {
     );
     assert!(report.errors.is_empty());
 
+    let _ = std::fs::remove_file(&temp_path);
+}
+
+#[test]
+fn test_scene_package_reads_frozen_v11_golden_fixture() {
+    const V11_BYTES: &[u8] = include_bytes!("fixtures/scene_v11.mtkscene");
+
+    let reader = ScenePackageReader::from_bytes(V11_BYTES.to_vec())
+        .expect("Public Beta v11 golden .mtkscene fixture must remain readable");
+    assert_eq!(reader.metadata().format_version, 11);
+    assert_eq!(reader.metadata().voxel_count, 2);
+    assert_eq!(reader.metadata().unique_states_count, 1);
+    assert_eq!(reader.metadata().unique_biomes_count, 1);
+
+    let validation = reader.validate().expect("validate v11 fixture");
+    assert!(
+        validation.is_valid,
+        "v11 golden fixture validation errors: {:?}",
+        validation.errors
+    );
+
+    let bundle = reader.unpack().expect("unpack v11 fixture");
+    assert_eq!(bundle.metadata.format_version, 11);
+    assert_eq!(bundle.sparse_voxels.len(), 2);
+    let models = bundle.models.as_ref().expect("models present");
+    assert!(models.get("minecraft:stone").is_some());
+    assert!(bundle.atlas_mapping.is_some());
+    assert_eq!(bundle.texture_names.len(), 4);
+
+    // Also verify AssetBundle::open reads the v11 fixture identically
+    let temp_path = std::env::temp_dir().join(format!(
+        "test_v11_fixture_{}_{}.mtkscene",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::write(&temp_path, V11_BYTES).expect("write temp v11 fixture");
+    let asset_bundle = AssetBundle::open(&temp_path).expect("AssetBundle::open v11 fixture");
+    assert_eq!(asset_bundle.manifest().format_version, 11);
+    assert!(asset_bundle.models.is_some());
+    assert!(asset_bundle.atlas_mapping.is_some());
+    assert_eq!(asset_bundle.texture_names.len(), 4);
     let _ = std::fs::remove_file(&temp_path);
 }

@@ -7,7 +7,7 @@
 ## 1. 模块架构
 
 - **`container/`**：64 字节固定头部 (`b"MTKP"`)、块级 Zstd 压缩 TOC、`memmap2` 零拷贝读取器 (`MtkPackageReader`) 与原子写入器 (`MtkPackageWriter` / `MtkPackageFileWriter`)。
-- **`schema/`**：`.mtkcache` 与 `.mtkscene` 共享的 Chunk ID 契约 (`chunks::*`)、`PackageManifest`、`SceneCapabilities`、`PackageContents` 与 `AssetBundle`、`ASSET_CACHE_FORMAT_VERSION` / `SCENE_PACKAGE_FORMAT_VERSION`。
+- **`schema/`**：`.mtkcache` 与 `.mtkscene` 共享的 Chunk ID 契约 (`chunks::*`)、`PackageManifest`、`SceneCapabilities`、`PackageContents` 与 `AssetBundle`、`ASSET_CACHE_FORMAT_VERSION` / `MIN_SUPPORTED_SCENE_FORMAT_VERSION` / `SCENE_PACKAGE_FORMAT_VERSION`（其中 `.mtkscene` 对 `[MIN_SUPPORTED_SCENE_FORMAT_VERSION..=SCENE_PACKAGE_FORMAT_VERSION]` 提供只读向下兼容，写入恒为 `SCENE_PACKAGE_FORMAT_VERSION`）。
 - **`cache/`**：`.mtkcache` 专责只读读取器 (`AssetCacheReader`) 与 16 字节指纹推导 (`fingerprint_str_to_bytes16`)。
 - **`scene/`**：`.mtkscene` 读取校验 (`ScenePackageReader`, `SceneBundle`, `ValidationReport`) 与 Mini-Atlas 裁剪/模型 Tree-Shaking 导出管线 (`export_scene_package`, `export_scene_package_from_cache`)。
 

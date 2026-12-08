@@ -33,6 +33,13 @@ use serde::{Deserialize, Serialize};
 /// v10: chest up/down faces carry the corrected v orientation; copper/ender sheet selection.
 pub const ASSET_CACHE_FORMAT_VERSION: u32 = 21;
 
+/// Minimum payload revision of a scene interchange package accepted for read-only import.
+///
+/// Starting from the Public Beta baseline (`v11`), `.mtkscene` files in
+/// `MIN_SUPPORTED_SCENE_FORMAT_VERSION..=SCENE_PACKAGE_FORMAT_VERSION` remain readable even as
+/// `SCENE_PACKAGE_FORMAT_VERSION` advances. Writers always emit `SCENE_PACKAGE_FORMAT_VERSION`.
+pub const MIN_SUPPORTED_SCENE_FORMAT_VERSION: u32 = 11;
+
 /// Payload revision of a scene interchange package.
 ///
 /// v11: bundles tree-shaken `entities/painting_variants`, crops 128×128 dynamic filled-map sprites
@@ -185,9 +192,10 @@ impl PackageManifest {
         self.format_version == ASSET_CACHE_FORMAT_VERSION && self.fingerprint == fingerprint
     }
 
-    /// Whether this manifest is a scene package this build can read.
+    /// Whether this manifest is a scene package within the supported read-only compatibility range.
     pub fn is_valid_scene(&self) -> bool {
-        self.format_version == SCENE_PACKAGE_FORMAT_VERSION
+        (MIN_SUPPORTED_SCENE_FORMAT_VERSION..=SCENE_PACKAGE_FORMAT_VERSION)
+            .contains(&self.format_version)
     }
 }
 
@@ -208,8 +216,28 @@ mod tests {
         assert!(!cache.is_valid_scene());
 
         let scene = PackageManifest::new_scene([0, 0, 0, 1, 1, 1], 1);
+        assert_eq!(scene.format_version, SCENE_PACKAGE_FORMAT_VERSION);
         assert!(scene.is_valid_scene());
         assert!(!scene.is_valid_cache_for("mtk_fp_0011223344556677"));
+    }
+
+    #[test]
+    #[allow(clippy::assertions_on_constants)]
+    fn scene_version_range_accepts_min_to_current_and_rejects_outside() {
+        assert!(MIN_SUPPORTED_SCENE_FORMAT_VERSION <= SCENE_PACKAGE_FORMAT_VERSION);
+
+        let mut scene = PackageManifest::new_scene([0, 0, 0, 1, 1, 1], 1);
+        scene.format_version = MIN_SUPPORTED_SCENE_FORMAT_VERSION;
+        assert!(scene.is_valid_scene());
+
+        scene.format_version = SCENE_PACKAGE_FORMAT_VERSION;
+        assert!(scene.is_valid_scene());
+
+        scene.format_version = MIN_SUPPORTED_SCENE_FORMAT_VERSION.saturating_sub(1);
+        assert!(!scene.is_valid_scene());
+
+        scene.format_version = SCENE_PACKAGE_FORMAT_VERSION + 1;
+        assert!(!scene.is_valid_scene());
     }
 
     #[test]

@@ -930,3 +930,18 @@ fn test_save_and_cache_parity_with_testkit() {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn wasm_scene_package_reads_frozen_v11_fixture() {
+    const V11_BYTES: &[u8] =
+        include_bytes!("../../../crates/mtk-package/tests/fixtures/scene_v11.mtkscene");
+    let pkg = WasmScenePackage::from_bytes(V11_BYTES).expect("WASM open v11 golden fixture");
+    let meta: serde_json::Value =
+        serde_json::from_str(&pkg.metadata_json().expect("metadata_json")).expect("parse metadata");
+    assert_eq!(meta["manifest"]["format_version"].as_u64(), Some(11));
+    assert_eq!(meta["manifest"]["voxel_count"].as_u64(), Some(2));
+    let render = pkg
+        .build_render_scene(None)
+        .expect("build render scene from v11 fixture");
+    assert!(render.total_triangles() > 0);
+}

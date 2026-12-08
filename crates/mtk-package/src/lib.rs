@@ -25,5 +25,5 @@ pub use scene::{
 };
 pub use schema::{
     chunks, AssetBundle, PackageContents, PackageManifest, SceneCapabilities,
-    ASSET_CACHE_FORMAT_VERSION, SCENE_PACKAGE_FORMAT_VERSION,
+    ASSET_CACHE_FORMAT_VERSION, MIN_SUPPORTED_SCENE_FORMAT_VERSION, SCENE_PACKAGE_FORMAT_VERSION,
 };

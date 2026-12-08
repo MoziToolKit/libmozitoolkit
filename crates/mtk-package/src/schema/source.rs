@@ -103,9 +103,9 @@ impl AssetBundle {
             }
             PackageProfile::SceneInterchange => {
                 if !manifest.is_valid_scene() {
-                    return Err(PackageError::UnsupportedSceneFormatVersion {
-                        found: manifest.format_version,
-                    });
+                    return Err(PackageError::unsupported_scene_version(
+                        manifest.format_version,
+                    ));
                 }
             }
         }

@@ -93,10 +93,10 @@ impl ScenePackageReader {
         }
 
         let metadata: PackageManifest = reader.read_chunk_json("manifest")?;
-        if metadata.format_version != crate::schema::SCENE_PACKAGE_FORMAT_VERSION {
-            return Err(PackageError::UnsupportedSceneFormatVersion {
-                found: metadata.format_version,
-            });
+        if !metadata.is_valid_scene() {
+            return Err(PackageError::unsupported_scene_version(
+                metadata.format_version,
+            ));
         }
 
         Ok(Self { reader, metadata })

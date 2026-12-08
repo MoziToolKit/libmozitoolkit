@@ -23,7 +23,8 @@ pub mod manifest;
 pub mod source;
 
 pub use manifest::{
-    PackageManifest, SceneCapabilities, ASSET_CACHE_FORMAT_VERSION, SCENE_PACKAGE_FORMAT_VERSION,
+    PackageManifest, SceneCapabilities, ASSET_CACHE_FORMAT_VERSION,
+    MIN_SUPPORTED_SCENE_FORMAT_VERSION, SCENE_PACKAGE_FORMAT_VERSION,
 };
 pub use source::AssetBundle;
 
