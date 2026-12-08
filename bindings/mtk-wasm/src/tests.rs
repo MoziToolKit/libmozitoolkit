@@ -484,7 +484,128 @@ fn test_scene_package_viewer_roundtrip_and_batches() {
     assert_eq!(batch.uvs_len(), v_count * 2);
     assert_eq!(batch.colors_len(), v_count * 4);
     assert_eq!(batch.tint_weights_len(), v_count * 2);
+    assert_eq!(batch.uv_transforms_len(), v_count * 4);
     assert_eq!(batch.indices_len(), batch.triangle_count() * 3);
+}
+
+#[test]
+fn test_render_batch_preserves_uv_transforms_and_splits_mismatched_weld_keys() {
+    use mtk_core::attribute_constants::{ATTR_AO, ATTR_UV_TRANSFORM};
+    use mtk_core::{
+        AttributeData, AttributeDomain, FaceAttributes, MeshAttribute, MeshData, Quad, WeldMode,
+    };
+
+    let mut mesh = MeshData::new();
+    let attrs = FaceAttributes::default();
+    // Two coplanar adjacent quads sharing vertices (1, 0, 0) and (1, 1, 0) with identical UVs,
+    // one unmerged ([1, 1, 0, 0]) and one greedy-merged ([0.25, 0.5, 0.25, 0.25]).
+    mesh.append_quad(
+        &Quad {
+            vertices: [
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(1.0, 0.0, 0.0),
+                Vec3::new(1.0, 1.0, 0.0),
+                Vec3::new(0.0, 1.0, 0.0),
+            ],
+            normal: Vec3::Z,
+            uvs: [
+                Vec2::new(0.0, 0.0),
+                Vec2::new(1.0, 0.0),
+                Vec2::new(1.0, 1.0),
+                Vec2::new(0.0, 1.0),
+            ],
+        },
+        &attrs,
+    );
+    mesh.append_quad(
+        &Quad {
+            vertices: [
+                Vec3::new(1.0, 0.0, 0.0),
+                Vec3::new(3.0, 0.0, 0.0),
+                Vec3::new(3.0, 1.0, 0.0),
+                Vec3::new(1.0, 1.0, 0.0),
+            ],
+            normal: Vec3::Z,
+            uvs: [
+                Vec2::new(1.0, 0.0),
+                Vec2::new(2.0, 0.0),
+                Vec2::new(2.0, 1.0),
+                Vec2::new(1.0, 1.0),
+            ],
+        },
+        &attrs,
+    );
+    mesh.add_custom_attribute(MeshAttribute::new(
+        ATTR_AO,
+        AttributeDomain::Corner,
+        AttributeData::Float(vec![1.0; 8]),
+    ));
+    mesh.add_custom_attribute(MeshAttribute::new(
+        ATTR_UV_TRANSFORM,
+        AttributeDomain::Face,
+        AttributeData::Float4(vec![[1.0, 1.0, 0.0, 0.0], [0.25, 0.5, 0.25, 0.25]]),
+    ));
+
+    let mut welded = crate::render::build_render_scene(&mesh, None, WeldMode::PerVertex);
+    let batch = welded.take_batch(0).unwrap();
+    assert_eq!(
+        batch.vertex_count(),
+        8,
+        "shared vertices with different mtk_uv_transform must not weld together"
+    );
+
+    let tf =
+        unsafe { std::slice::from_raw_parts(batch.uv_transforms_ptr(), batch.uv_transforms_len()) };
+    assert_eq!(&tf[0..4], &[1.0, 1.0, 0.0, 0.0]);
+    assert_eq!(&tf[16..20], &[0.25, 0.5, 0.25, 0.25]);
+}
+
+#[test]
+fn test_wasm_greedy_meshing_produces_tiled_uvs_and_uv_transforms() {
+    let bytes = build_test_mtkscene(true);
+    let pkg = WasmScenePackage::from_bytes(&bytes).expect("open scene bytes");
+
+    let cfg = WasmMesherConfig::new();
+    assert!(cfg.enable_greedy_meshing());
+    let mut greedy_scene = pkg
+        .build_render_scene(Some(cfg))
+        .expect("build greedy scene");
+    let greedy_batch = greedy_scene.take_batch(0).unwrap();
+
+    let mut non_greedy_cfg = WasmMesherConfig::new();
+    non_greedy_cfg.set_enable_greedy_meshing(false);
+    assert!(!non_greedy_cfg.enable_greedy_meshing());
+    let mut full_scene = pkg
+        .build_render_scene(Some(non_greedy_cfg))
+        .expect("build non-greedy scene");
+
+    assert!(
+        greedy_scene.total_triangles() < full_scene.total_triangles(),
+        "greedy meshing should collapse adjacent stone faces ({} vs {})",
+        greedy_scene.total_triangles(),
+        full_scene.total_triangles()
+    );
+
+    let uv_tf = unsafe {
+        std::slice::from_raw_parts(
+            greedy_batch.uv_transforms_ptr(),
+            greedy_batch.uv_transforms_len(),
+        )
+    };
+    let uvs = unsafe { std::slice::from_raw_parts(greedy_batch.uvs_ptr(), greedy_batch.uvs_len()) };
+    let (uv_tf_chunks, uv_tf_rem) = uv_tf.as_chunks::<4>();
+    assert!(uv_tf_rem.is_empty());
+    let has_tiled_transform = uv_tf_chunks.iter().any(|c| c[2] > 1e-6 && c[3] > 1e-6);
+    let has_bypass_transform = uv_tf_chunks
+        .iter()
+        .any(|c| (c[2]).abs() < 1e-6 && (c[3]).abs() < 1e-6);
+    let has_tiled_uv = uvs.iter().any(|&v| v > 1.5);
+    assert!(
+        has_tiled_transform && has_bypass_transform && has_tiled_uv,
+        "greedy batch must expose both non-zero uv_transforms, bypass [1,1,0,0] for 1x1 faces, and local tiled UVs > 1.0"
+    );
+
+    let _ = full_scene.take_batch(0).unwrap();
 }
 
 fn push_nbt_tag_header(buf: &mut Vec<u8>, tag_type: u8, name: &str) {

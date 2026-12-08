@@ -20,6 +20,7 @@ pub struct WasmMesherConfig {
     enable_ctm: bool,
     enable_animated_textures: bool,
     smooth_biome_blend: bool,
+    enable_greedy_meshing: bool,
     origin_centered: bool,
     weld_mode: WeldMode,
     exclude_hidden_volume: bool,
@@ -39,6 +40,7 @@ impl Default for WasmMesherConfig {
             enable_ctm: true,
             enable_animated_textures: true,
             smooth_biome_blend: true,
+            enable_greedy_meshing: true,
             origin_centered: true,
             weld_mode: WeldMode::PerVertex,
             exclude_hidden_volume: true,
@@ -103,6 +105,15 @@ impl WasmMesherConfig {
     #[wasm_bindgen(setter)]
     pub fn set_smooth_biome_blend(&mut self, value: bool) {
         self.smooth_biome_blend = value;
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn enable_greedy_meshing(&self) -> bool {
+        self.enable_greedy_meshing
+    }
+    #[wasm_bindgen(setter)]
+    pub fn set_enable_greedy_meshing(&mut self, value: bool) {
+        self.enable_greedy_meshing = value;
     }
 
     #[wasm_bindgen(getter)]
@@ -290,7 +301,7 @@ impl WasmMesherConfig {
             enable_animated_textures: self.enable_animated_textures,
             unknown_block_strategy: self.unknown_block_strategy,
             smooth_biome_blend: self.smooth_biome_blend,
-            enable_greedy_meshing: true,
+            enable_greedy_meshing: self.enable_greedy_meshing,
         }
     }
 

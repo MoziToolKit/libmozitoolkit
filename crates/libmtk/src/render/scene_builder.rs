@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use mtk_core::attribute_constants::{
     ATTR_ANIM_FRAME_SIZE, ATTR_ANIM_TIMING, ATTR_AO, ATTR_ATLAS_CHUNK_ID, ATTR_BIOME_TINT_COLOR,
-    ATTR_BIOME_TINT_DATA,
+    ATTR_BIOME_TINT_DATA, ATTR_UV_TRANSFORM,
 };
 use mtk_core::{AttributeData, MeshData, UvLayout, WeldMode};
 use mtk_texture::AtlasAddressMap;
@@ -72,6 +72,7 @@ struct FaceAttrRefs<'a> {
     chunk_ids: Option<&'a [i32]>,
     tint_colors: Option<&'a [[f32; 4]]>,
     tint_data: Option<&'a [[f32; 4]]>,
+    uv_transforms: Option<&'a [[f32; 4]]>,
     ao_values: Option<&'a [f32]>,
     anim_timings: Option<&'a [[f32; 3]]>,
     anim_frame_sizes: Option<&'a [[f32; 3]]>,
@@ -100,6 +101,12 @@ impl<'a> FaceAttrRefs<'a> {
                     AttributeData::Float4(v) => Some(v.as_slice()),
                     _ => None,
                 }),
+            uv_transforms: mesh.get_custom_attribute(ATTR_UV_TRANSFORM).and_then(
+                |attr| match &attr.data {
+                    AttributeData::Float4(v) => Some(v.as_slice()),
+                    _ => None,
+                },
+            ),
             ao_values: mesh
                 .get_custom_attribute(ATTR_AO)
                 .and_then(|attr| match &attr.data {
@@ -139,12 +146,21 @@ impl<'a> FaceAttrRefs<'a> {
     }
 
     #[inline]
+    fn uv_transform(&self, face_idx: usize) -> [f32; 4] {
+        self.uv_transforms
+            .and_then(|arr| arr.get(face_idx).copied())
+            .unwrap_or([1.0, 1.0, 0.0, 0.0])
+    }
+
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
     fn push_corner(
         &self,
         builder: &mut BatchBuilder,
         v_idx: usize,
         corner_idx: usize,
         tint_w: [f32; 2],
+        uv_tf: [f32; 4],
         anim_t: Option<[f32; 3]>,
         anim_s: Option<[f32; 3]>,
     ) -> u32 {
@@ -164,7 +180,7 @@ impl<'a> FaceAttrRefs<'a> {
             v_idx,
             corner_idx,
         );
-        builder.push_vertex(pos, norm, uv, color, tint_w, anim_t, anim_s)
+        builder.push_vertex(pos, norm, uv, color, tint_w, uv_tf, anim_t, anim_s)
     }
 }
 
@@ -189,6 +205,7 @@ pub fn build_render_scene(
         for f in 0..quad_count {
             let chunk_id = attrs.chunk_id(f);
             let tint_w = attrs.tint_weights(f);
+            let uv_tf = attrs.uv_transform(f);
             let anim_t = attrs.anim_timings.and_then(|arr| arr.get(f).copied());
             let anim_s = attrs.anim_frame_sizes.and_then(|arr| arr.get(f).copied());
 
@@ -209,6 +226,7 @@ pub fn build_render_scene(
                     v_idx_u32 as usize,
                     q_base + c,
                     tint_w,
+                    uv_tf,
                     anim_t,
                     anim_s,
                 );
@@ -225,6 +243,7 @@ pub fn build_render_scene(
         for f in 0..tri_count {
             let chunk_id = attrs.chunk_id(f);
             let tint_w = attrs.tint_weights(f);
+            let uv_tf = attrs.uv_transform(f);
             let anim_t = attrs.anim_timings.and_then(|arr| arr.get(f).copied());
             let anim_s = attrs.anim_frame_sizes.and_then(|arr| arr.get(f).copied());
 
@@ -236,7 +255,8 @@ pub fn build_render_scene(
             for c in 0..3 {
                 let corner_idx = t_base + c;
                 let v_idx = mesh.indices[corner_idx] as usize;
-                let out_idx = attrs.push_corner(builder, v_idx, corner_idx, tint_w, anim_t, anim_s);
+                let out_idx =
+                    attrs.push_corner(builder, v_idx, corner_idx, tint_w, uv_tf, anim_t, anim_s);
                 builder.indices.push(out_idx);
             }
         }

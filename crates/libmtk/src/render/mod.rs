@@ -25,6 +25,8 @@ pub struct RenderBatch {
     pub colors: Vec<f32>,
     /// `[base_tint_factor, overlay_tint_factor]` per vertex.
     pub tint_weights: Vec<f32>,
+    /// Greedy-mesh atlas UV window `[u_min, v_min, u_size, v_size]` per vertex (`[1, 1, 0, 0]` = direct atlas UV).
+    pub uv_transforms: Vec<f32>,
     pub indices: Vec<u32>,
     /// Optional per-vertex `[total_frames, frametime, interpolate]` (3 floats per vertex).
     pub anim_timings: Vec<f32>,

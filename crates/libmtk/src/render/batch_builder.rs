@@ -22,6 +22,7 @@ struct GpuVertexKey {
     uv: [u32; 2],
     color: [u32; 4],
     tint_weight: [u32; 2],
+    uv_transform: [u32; 4],
     anim_timing: Option<[u32; 3]>,
     anim_frame_size: Option<[u32; 3]>,
 }
@@ -34,6 +35,7 @@ impl GpuVertexKey {
         uv: [f32; 2],
         color: [f32; 4],
         tint_weight: [f32; 2],
+        uv_transform: [f32; 4],
         anim_timing: Option<[f32; 3]>,
         anim_frame_size: Option<[f32; 3]>,
     ) -> Self {
@@ -53,6 +55,12 @@ impl GpuVertexKey {
                 norm_f32_bits(color[3]),
             ],
             tint_weight: [norm_f32_bits(tint_weight[0]), norm_f32_bits(tint_weight[1])],
+            uv_transform: [
+                norm_f32_bits(uv_transform[0]),
+                norm_f32_bits(uv_transform[1]),
+                norm_f32_bits(uv_transform[2]),
+                norm_f32_bits(uv_transform[3]),
+            ],
             anim_timing: anim_timing.map(|t| {
                 [
                     norm_f32_bits(t[0]),
@@ -77,6 +85,7 @@ pub(super) struct BatchBuilder {
     uvs: Vec<f32>,
     colors: Vec<f32>,
     tint_weights: Vec<f32>,
+    uv_transforms: Vec<f32>,
     pub(super) indices: Vec<u32>,
     anim_timings: Vec<f32>,
     anim_frame_sizes: Vec<f32>,
@@ -93,6 +102,7 @@ impl BatchBuilder {
             uvs: Vec::new(),
             colors: Vec::new(),
             tint_weights: Vec::new(),
+            uv_transforms: Vec::new(),
             indices: Vec::new(),
             anim_timings: Vec::new(),
             anim_frame_sizes: Vec::new(),
@@ -110,6 +120,7 @@ impl BatchBuilder {
         uv: [f32; 2],
         color: [f32; 4],
         tint_weight: [f32; 2],
+        uv_transform: [f32; 4],
         anim_timing: Option<[f32; 3]>,
         anim_frame_size: Option<[f32; 3]>,
     ) -> u32 {
@@ -120,6 +131,7 @@ impl BatchBuilder {
                 uv,
                 color,
                 tint_weight,
+                uv_transform,
                 anim_timing,
                 anim_frame_size,
             );
@@ -134,6 +146,7 @@ impl BatchBuilder {
                 uv,
                 color,
                 tint_weight,
+                uv_transform,
                 anim_timing,
                 anim_frame_size,
             );
@@ -147,6 +160,7 @@ impl BatchBuilder {
             uv,
             color,
             tint_weight,
+            uv_transform,
             anim_timing,
             anim_frame_size,
         );
@@ -161,6 +175,7 @@ impl BatchBuilder {
         uv: [f32; 2],
         color: [f32; 4],
         tint_weight: [f32; 2],
+        uv_transform: [f32; 4],
         anim_timing: Option<[f32; 3]>,
         anim_frame_size: Option<[f32; 3]>,
     ) {
@@ -169,6 +184,7 @@ impl BatchBuilder {
         self.uvs.extend_from_slice(&uv);
         self.colors.extend_from_slice(&color);
         self.tint_weights.extend_from_slice(&tint_weight);
+        self.uv_transforms.extend_from_slice(&uv_transform);
         if let Some(timing) = anim_timing {
             if timing[0] > 1.0 {
                 self.has_animated_faces = true;
@@ -203,6 +219,7 @@ impl BatchBuilder {
             uvs: self.uvs,
             colors: self.colors,
             tint_weights: self.tint_weights,
+            uv_transforms: self.uv_transforms,
             indices: self.indices,
             anim_timings: if keep_anim {
                 self.anim_timings

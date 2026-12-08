@@ -51,6 +51,7 @@ const optAo = document.getElementById('opt-ao');
 const optFluids = document.getElementById('opt-fluids');
 const optCtm = document.getElementById('opt-ctm');
 const optAnim = document.getElementById('opt-anim');
+const optGreedy = document.getElementById('opt-greedy');
 const optSkinsNet = document.getElementById('opt-skins-net');
 const optLeavesCull = document.getElementById('opt-leaves-cull');
 const optSun = document.getElementById('opt-sun');
@@ -214,6 +215,7 @@ function buildMesherConfigFromUi() {
   cfg.mesh_fluids = optFluids.checked;
   cfg.enable_ctm = optCtm.checked;
   cfg.enable_animated_textures = optAnim.checked;
+  cfg.enable_greedy_meshing = optGreedy.checked;
   cfg.leaves_cull_mode = optLeavesCull.value;
   return cfg;
 }
@@ -268,6 +270,10 @@ async function rebuildActiveScene({ refitCamera = false } = {}) {
     geom.setAttribute(
       'mtkTintWeights',
       new THREE.BufferAttribute(new Float32Array(mem, batch.tint_weights_ptr(), batch.tint_weights_len()).slice(), 2),
+    );
+    geom.setAttribute(
+      'mtkUvTransform',
+      new THREE.BufferAttribute(new Float32Array(mem, batch.uv_transforms_ptr(), batch.uv_transforms_len()).slice(), 4),
     );
     geom.setIndex(
       new THREE.BufferAttribute(new Uint32Array(mem, batch.indices_ptr(), batch.indices_len()).slice(), 1),
@@ -700,7 +706,7 @@ dropZone.addEventListener('drop', async (e) => {
   }
 });
 
-for (const el of [optAo, optFluids, optCtm, optAnim, optLeavesCull]) {
+for (const el of [optAo, optFluids, optCtm, optAnim, optGreedy, optLeavesCull]) {
   el.addEventListener('change', () => {
     rebuildActiveScene({ refitCamera: false }).catch((err) => {
       statusBadge.textContent = `重建失败: ${err}`;

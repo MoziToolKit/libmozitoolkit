@@ -125,9 +125,11 @@ export function createMtkPbrMaterial({
         `#include <common>
         attribute vec4 mtkColor;
         attribute vec2 mtkTintWeights;
+        attribute vec4 mtkUvTransform;
         varying vec4 vMtkColor;
         varying vec2 vTintWeights;
         varying vec2 vMtkUv;
+        varying vec4 vMtkUvTransform;
         ${animAttrDecl}`,
       )
       .replace(
@@ -136,6 +138,7 @@ export function createMtkPbrMaterial({
         vMtkColor = mtkColor;
         vTintWeights = mtkTintWeights;
         vMtkUv = uv;
+        vMtkUvTransform = mtkUvTransform;
         ${animAttrAssign}`,
       );
 
@@ -156,7 +159,17 @@ export function createMtkPbrMaterial({
         varying vec4 vMtkColor;
         varying vec2 vTintWeights;
         varying vec2 vMtkUv;
+        varying vec4 vMtkUvTransform;
         ${animFragHeader}
+
+        // Mirrors Blender MC_Atlas_UV_Bounds_Tiling: greedy-merged quads store local
+        // tiled UVs [0..W, 0..H] in vMtkUv and sprite bounds [u_min, v_min, u_size, v_size]
+        // in vMtkUvTransform; unmerged 1x1 / complex faces carry zero size and bypass.
+        vec2 resolveMtkAtlasUv(in vec2 rawUv, in vec4 uvTransform) {
+          float isTiled = step(1e-6, uvTransform.z) * step(1e-6, uvTransform.w);
+          vec2 tiledUv = uvTransform.xy + fract(rawUv) * uvTransform.zw;
+          return mix(rawUv, tiledUv, isTiled);
+        }
 
         void computeMtkAnimUvs(in vec2 baseUv, out vec2 currUv, out vec2 nextUv, out float blendFac) {
           ${animFragBody}
@@ -164,15 +177,22 @@ export function createMtkPbrMaterial({
       )
       .replace(
         '#include <map_fragment>',
-        `vec2 mtkCurrUv;
+        `float mtkIsTiled = step(1e-6, vMtkUvTransform.z) * step(1e-6, vMtkUvTransform.w);
+        vec2 mtkGradScale = mix(vec2(1.0), vMtkUvTransform.zw, mtkIsTiled);
+        vec2 mtkUvForGrad = vMtkUv * mtkGradScale;
+        vec2 mtkUvDx = dFdx(mtkUvForGrad);
+        vec2 mtkUvDy = dFdy(mtkUvForGrad);
+
+        vec2 mtkBaseUv = resolveMtkAtlasUv(vMtkUv, vMtkUvTransform);
+        vec2 mtkCurrUv;
         vec2 mtkNextUv;
         float mtkAnimBlend;
-        computeMtkAnimUvs(vMtkUv, mtkCurrUv, mtkNextUv, mtkAnimBlend);
+        computeMtkAnimUvs(mtkBaseUv, mtkCurrUv, mtkNextUv, mtkAnimBlend);
 
         #ifdef USE_MAP
-          vec4 baseSample = texture2D(map, mtkCurrUv);
+          vec4 baseSample = textureGrad(map, mtkCurrUv, mtkUvDx, mtkUvDy);
           if (mtkAnimBlend > 0.001) {
-            vec4 nextSample = texture2D(map, mtkNextUv);
+            vec4 nextSample = textureGrad(map, mtkNextUv, mtkUvDx, mtkUvDy);
             baseSample = mix(baseSample, nextSample, mtkAnimBlend);
           }
         #else
@@ -181,9 +201,9 @@ export function createMtkPbrMaterial({
 
         vec4 overlaySample = vec4(0.0);
         if (uHasOverlay > 0.5) {
-          overlaySample = texture2D(uOverlayMap, mtkCurrUv);
+          overlaySample = textureGrad(uOverlayMap, mtkCurrUv, mtkUvDx, mtkUvDy);
           if (mtkAnimBlend > 0.001) {
-            vec4 nextOv = texture2D(uOverlayMap, mtkNextUv);
+            vec4 nextOv = textureGrad(uOverlayMap, mtkNextUv, mtkUvDx, mtkUvDy);
             overlaySample = mix(overlaySample, nextOv, mtkAnimBlend);
           }
         }
@@ -201,9 +221,9 @@ export function createMtkPbrMaterial({
         float ormMetal = 0.0;
         float ormEmit = 0.0;
         if (uHasOrm > 0.5) {
-          vec4 ormSample = texture2D(uOrmMap, mtkCurrUv);
+          vec4 ormSample = textureGrad(uOrmMap, mtkCurrUv, mtkUvDx, mtkUvDy);
           if (mtkAnimBlend > 0.001) {
-            vec4 nextOrm = texture2D(uOrmMap, mtkNextUv);
+            vec4 nextOrm = textureGrad(uOrmMap, mtkNextUv, mtkUvDx, mtkUvDy);
             ormSample = mix(ormSample, nextOrm, mtkAnimBlend);
           }
           texAo = ormSample.r;
@@ -223,6 +243,31 @@ export function createMtkPbrMaterial({
       .replace(
         '#include <metalnessmap_fragment>',
         `float metalnessFactor = metalness * ormMetal;`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#ifdef USE_NORMALMAP_OBJECTSPACE
+          vec3 normal = textureGrad(normalMap, mtkCurrUv, mtkUvDx, mtkUvDy).xyz * 2.0 - 1.0;
+          if (mtkAnimBlend > 0.001) {
+            vec3 nextNormal = textureGrad(normalMap, mtkNextUv, mtkUvDx, mtkUvDy).xyz * 2.0 - 1.0;
+            normal = normalize(mix(normal, nextNormal, mtkAnimBlend));
+          }
+          #ifdef FLIP_SIDED
+            normal = - normal;
+          #endif
+          #ifdef DOUBLE_SIDED
+            normal = normal * faceDirection;
+          #endif
+          normal = normalize(normalMatrix * normal);
+        #elif defined(USE_NORMALMAP_TANGENTSPACE)
+          vec3 mapN = textureGrad(normalMap, mtkCurrUv, mtkUvDx, mtkUvDy).xyz * 2.0 - 1.0;
+          if (mtkAnimBlend > 0.001) {
+            vec3 nextMapN = textureGrad(normalMap, mtkNextUv, mtkUvDx, mtkUvDy).xyz * 2.0 - 1.0;
+            mapN = normalize(mix(mapN, nextMapN, mtkAnimBlend));
+          }
+          mapN.xy *= normalScale;
+          normal = normalize(tbn * mapN);
+        #endif`,
       )
       .replace(
         '#include <emissivemap_fragment>',

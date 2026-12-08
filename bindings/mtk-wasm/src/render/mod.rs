@@ -148,6 +148,15 @@ impl WasmRenderBatch {
         self.inner.tint_weights.len()
     }
 
+    /// Greedy-mesh atlas UV window `[u_min, v_min, u_size, v_size]` (4 floats per vertex; `[1, 1, 0, 0]` = direct UV).
+    pub fn uv_transforms_ptr(&self) -> *const f32 {
+        self.inner.uv_transforms.as_ptr()
+    }
+
+    pub fn uv_transforms_len(&self) -> usize {
+        self.inner.uv_transforms.len()
+    }
+
     pub fn indices_ptr(&self) -> *const u32 {
         self.inner.indices.as_ptr()
     }

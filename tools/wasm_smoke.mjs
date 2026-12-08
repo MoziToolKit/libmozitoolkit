@@ -36,6 +36,9 @@ set_hardware_concurrency(0);
 
 const cfg = new WasmMesherConfig();
 assert.equal(cfg.enable_ao, true);
+assert.equal(cfg.enable_greedy_meshing, true);
+cfg.enable_greedy_meshing = false;
+assert.equal(cfg.enable_greedy_meshing, false);
 assert.equal(cfg.coordinate_system, 'y_up');
 assert.equal(cfg.leaves_cull_mode, 'fancy');
 cfg.leaves_cull_mode = 'fast';
