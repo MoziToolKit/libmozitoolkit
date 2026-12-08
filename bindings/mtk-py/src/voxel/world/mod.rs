@@ -267,7 +267,7 @@ impl PyVoxelWorld {
     /// companion point clouds) ordered outward from `center_chunk`.
     #[pyo3(signature = (region_chunks, center_chunk=None, include_point_cloud=true, buffer_capacity=4))]
     pub fn start_region_stream(
-        &self,
+        &mut self,
         region_chunks: i32,
         center_chunk: Option<(i32, i32)>,
         include_point_cloud: bool,
@@ -436,6 +436,11 @@ impl PyVoxelWorld {
             let _ = dict.set_item(chunk_id, PyBytes::new(py, buf));
         }
         dict
+    }
+
+    /// Returns `{key: (chunk_id, slot_idx)}` mapping for resolved dynamic entity & filled-map textures.
+    pub fn get_dynamic_entity_slots(&self) -> std::collections::HashMap<String, (u16, u16)> {
+        self.inner.dynamic_entity_slots()
     }
 
     /// Sets the on-disk cache directory for downloaded player skins.

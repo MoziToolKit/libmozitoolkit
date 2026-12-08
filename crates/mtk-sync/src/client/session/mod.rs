@@ -158,7 +158,7 @@ impl LiveSyncSession {
         include_point_cloud: bool,
         buffer_capacity: usize,
     ) -> Result<mtk_voxel::RegionStreamTask, VoxelError> {
-        let w = self.world.read().unwrap_or_else(|e| e.into_inner());
+        let mut w = self.world.write().unwrap_or_else(|e| e.into_inner());
         w.start_region_stream(
             region_chunks,
             center_chunk,

@@ -196,6 +196,11 @@ impl PyLiveSyncSession {
         dict
     }
 
+    /// Returns `{key: (chunk_id, slot_idx)}` mapping for resolved dynamic entity & filled-map textures.
+    pub fn get_dynamic_entity_slots(&self) -> std::collections::HashMap<String, (u16, u16)> {
+        self.inner.dynamic_entity_slots()
+    }
+
     /// Sets the on-disk cache directory for downloaded player skins.
     pub fn set_skin_cache_dir(&mut self, cache_dir: Option<String>) {
         self.inner

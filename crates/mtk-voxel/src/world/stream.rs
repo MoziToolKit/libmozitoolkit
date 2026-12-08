@@ -614,13 +614,16 @@ impl VoxelWorld {
     /// - When `section_mesh_cache` is empty, automatically runs **rolling windowed meshing**
     ///   without pre-allocating `PaddedVoxelArray` or `MeshData` for the whole world.
     pub fn start_region_stream(
-        &self,
+        &mut self,
         region_chunks: i32,
         center_chunk: Option<(i32, i32)>,
         include_point_cloud: bool,
         buffer_capacity: usize,
     ) -> Result<RegionStreamTask, VoxelError> {
         let rc = validate_region_chunks(region_chunks)?;
+        if self.section_mesh_cache.is_empty() {
+            self.ensure_dynamic_entities_resolved();
+        }
         let non_empty = self.storage.get_all_non_empty_sections();
         let region_sections = bucket_sections_by_region(&non_empty, rc);
         let coords = order_region_coords(region_sections.keys().copied(), rc, center_chunk);

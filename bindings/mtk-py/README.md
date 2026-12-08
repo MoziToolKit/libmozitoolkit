@@ -93,7 +93,7 @@ Python 模块名：`libmtk_py`
   - `from_storage(storage, config=None, culler=None, model_db=None, num_threads=None)`
   - `create_debug_world(config=None, culler=None, model_db=None, num_threads=None, states=None, stack=None)`：至少给 `states`、`stack` 或 `model_db` 之一。
   - `rebuild_all(callback=None) -> MeshData`, `rebuild_sections_only(callback=None) -> int`, `rebuild_dirty() -> Dict`, `get_world_mesh() -> MeshData`, `sync_from_storage(storage)`, `clear_cache()`, `hot_reload(config=None, model_db=None)`, `num_threads` (getter)
-  - Region 分块装配与局部点云：`active_regions(region_chunks, center_chunk=None) -> List[Tuple[int, int]]`, `assemble_region(rx, rz, region_chunks) -> Optional[MeshData]`, `rebuild_dirty_regions(region_chunks) -> Dict[Tuple[int, int], Optional[MeshData]]`, `extract_region_point_cloud(rx, rz, region_chunks) -> VoxelPointCloud`, `replace_region_from_point_cloud(rx, rz, region_chunks, cloud) -> dict`, `matches_config(config, enable_ctm=None) -> bool`, `start_region_stream(region_chunks, center_chunk=None, include_point_cloud=True, buffer_capacity=4) -> RegionStreamTask`
+  - Region 分块装配与局部点云：`active_regions(region_chunks, center_chunk=None) -> List[Tuple[int, int]]`, `assemble_region(rx, rz, region_chunks) -> Optional[MeshData]`, `rebuild_dirty_regions(region_chunks) -> Dict[Tuple[int, int], Optional[MeshData]]`, `extract_region_point_cloud(rx, rz, region_chunks) -> VoxelPointCloud`, `replace_region_from_point_cloud(rx, rz, region_chunks, cloud) -> dict`, `matches_config(config, enable_ctm=None) -> bool`, `start_region_stream(region_chunks, center_chunk=None, include_point_cloud=True, buffer_capacity=4) -> RegionStreamTask`, `get_dynamic_entity_atlases()`, `get_dynamic_entity_slots()`
 - **`MesherConfig` (`PyMesherConfig`)**：网格化配置（AO 开关、平滑生物群系过渡 `smooth_biome_blend`、无损属性等价贪婪网格合并 `enable_greedy_meshing`（默认 `True`，覆盖立方体与平坦流体面）、流体曲面、坐标系转换、线程数、顶点焊接模式 `weld_mode="manifold" | "per_vertex" | "none"`、`allow_network` 联网门禁开关）。
 - **`LiveSyncSession` (`PyLiveSyncSession`)**：原生 WebSocket (`ws://`) 与本地 IPC (`ipc://`) 实时协同客户端。
   - `start(url="ws://127.0.0.1:21924", auto_reconnect=True, max_reconnect_attempts=5, auth_token=None)`, `stop()`
@@ -101,7 +101,7 @@ Python 模块名：`libmtk_py`
     两端令牌会各自 trim 后比较），启用 Yefira `authToken` 时必须传入。
   - `poll_events(coalesce_meshes=False)`：`True` 时只保留最新 `WORLD_MESH_READY` generation 并按 `(rx, rz)` 合并 `REGION_MESHES_READY`；事件类型包含 `STATUS_CHANGE`, `SELECTION_UPDATED`, `HANDSHAKE`, `WORLD_MESH_READY`, `REGION_MESHES_READY`, `STREAM_PROGRESS`, `STREAM_FINISHED`, `DELTA_APPLIED`, `VERIFIED`, `WARNING`, `ERROR`。
   - Region 增量模式：`set_region_chunks(region_chunks)` / `region_chunks`（`0` = 单一网格，`>= 1` = `R×R` 区块分块增量同步）、`rebuild_sections_only()`、`active_regions(region_chunks, center_chunk=None)`、`assemble_region(rx, rz, region_chunks)`、`extract_region_point_cloud(rx, rz, region_chunks)`
-  - `get_dynamic_entity_atlases()`：`{chunk_id: RGBA bytes}` 动态实体图集映射（无单数访问器）
+  - `get_dynamic_entity_atlases()`：`{chunk_id: RGBA bytes}` 动态实体图集映射（无单数访问器）；`get_dynamic_entity_slots()`：`{key: (chunk_id, slot_idx)}` 动态实体/地图槽位映射
   - `start_with_cache(url="ws://127.0.0.1:21924", auto_reconnect=True, max_reconnect_attempts=5, server_uuid="", epoch=0, sequence=0, min_pos=(0,0,0), size=(0,0,0), state_hash=0, dimension="minecraft:overworld", auth_token=None)`：携带缓存握手参数直连，服务端命中即返回 `0x00 VERIFIED_SKIP_REBUILD`，实现 0ms 零网格重建秒级直连。
   - `load_from_point_cloud(point_cloud: VoxelPointCloud)`：从 Blender 原生持久化的伴生点云恢复底层 `VoxelStorage` 拓扑，使 0ms 快速路径可无缝衔接后续增量变更。
   - `get_storage() -> VoxelStorage`：获取当前底层 `VoxelStorage` 副本。

@@ -51,7 +51,8 @@ use pyo3::prelude::*;
 ///      and `precompile_all_assets` now reject locked cache directories.
 /// v11: added `prune_cache_dir` and `max_cache_size_mb` LRU cache capacity enforcement on
 ///      `precompile_all_assets` (`PrecompileResult` gains `pruned_packages` / `pruned_bytes`).
-pub const API_VERSION: u32 = 11;
+/// v12: added `get_dynamic_entity_slots()` on `VoxelWorld` and `LiveSyncSession`.
+pub const API_VERSION: u32 = 12;
 
 pub(crate) use ctm::PyCtmSolver;
 pub(crate) use material::{

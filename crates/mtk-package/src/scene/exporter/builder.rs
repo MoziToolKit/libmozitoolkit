@@ -56,6 +56,9 @@ fn insert_sprite_aliases(map: &mut AtlasAddressMap, key: &str, loc: &AtlasSprite
         || key.starts_with("minecraft:skin/")
         || key.starts_with("player/")
         || key.starts_with("entity/player/")
+        || key.starts_with("player_")
+        || key.starts_with("uuid_")
+        || key.starts_with("cdn_")
         || (key.len() == 64 && key.chars().all(|c| c.is_ascii_hexdigit()));
 
     if is_entity_or_special {

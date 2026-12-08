@@ -371,3 +371,92 @@ fn roundtrip_filled_map_custom_painting_and_transformed_blocks_builtin_layer() {
 
     let _ = std::fs::remove_file(&tmp_path);
 }
+
+#[test]
+fn test_export_cdn_skin_resolves_via_dynamic_entity_slots() {
+    use mtk_model::PlayerProfileData;
+    use mtk_resource::skin::derive_skin_key;
+    use mtk_texture::DEFAULT_DYNAMIC_ENTITIES_CHUNK_ID;
+
+    let cdn_url = "https://cdn.example.com/skins/custom_hero.png?v=1";
+    let cdn_key = derive_skin_key(Some(cdn_url), None, None);
+    assert!(cdn_key.starts_with("cdn_"));
+
+    let mut voxels = SparseVoxelPayload::with_capacity(1);
+    let skull = BlockEntityData::new_skull(
+        mtk_model::SkullKind::Player,
+        Some(0),
+        Some(PlayerProfileData::new(
+            None,
+            None,
+            Some(cdn_url.to_string()),
+            None,
+        )),
+    );
+    voxels.push(
+        0,
+        0,
+        0,
+        "minecraft:player_head[rotation=0]",
+        "minecraft:plains",
+        Some(&skull),
+        None,
+    );
+
+    let mut dyn_atlas = vec![0u8; (DYNAMIC_ATLAS_WIDTH * DYNAMIC_ATLAS_HEIGHT * 4) as usize];
+    // Slot 1 in 0xFFF0: (col=1, row=0) -> x=64..128, y=0..64
+    for y in 0..64u32 {
+        for x in 64..128u32 {
+            let idx = ((y * DYNAMIC_ATLAS_WIDTH + x) * 4) as usize;
+            dyn_atlas[idx..idx + 4].copy_from_slice(&[32, 160, 220, 255]);
+        }
+    }
+    let mut dynamic_atlases = HashMap::new();
+    dynamic_atlases.insert(DEFAULT_DYNAMIC_ENTITIES_CHUNK_ID, dyn_atlas);
+
+    let mut dynamic_slots = HashMap::new();
+    dynamic_slots.insert(cdn_key.clone(), (DEFAULT_DYNAMIC_ENTITIES_CHUNK_ID, 1u16));
+
+    let models = BakedModelDatabase::new();
+    let atlas_map = AtlasAddressMap::new();
+    let mut source = PaintingAndAtlasMock {
+        textures: HashMap::new(),
+        painting_variants: BTreeMap::new(),
+    };
+
+    let tmp_path = std::env::temp_dir().join(format!(
+        "mtk_scene_cdn_skin_{}.mtkscene",
+        std::process::id()
+    ));
+    let config = SceneExporterConfig::default();
+    let req = SceneExportRequest {
+        voxels: &voxels,
+        source_models: &models,
+        source_atlas_map: &atlas_map,
+        atlas_source: &mut source,
+        config: &config,
+        dynamic_entity_atlases: Some(&dynamic_atlases),
+        dynamic_entity_slots: Some(&dynamic_slots),
+        ctm_mode: CtmMode::Disabled,
+    };
+
+    let export_res = export_scene_package(&tmp_path, req).expect("export cdn skin .mtkscene");
+    assert!(export_res.metadata.capabilities.has_dynamic_entities);
+
+    let reader = ScenePackageReader::open_file(&tmp_path).expect("open .mtkscene");
+    let bundle = reader.unpack().expect("unpack .mtkscene");
+    let mini_map = bundle.atlas_mapping.expect("mini-atlas mapping");
+    assert!(mini_map
+        .resolve_texture_key(&format!("minecraft:skin/{cdn_key}"))
+        .is_some());
+    assert!(mini_map.resolve_texture_key(&cdn_key).is_some());
+    let slots = bundle
+        .dynamic_entity_slots
+        .expect("dynamic_entity_slots must be preserved");
+    assert_eq!(
+        slots.get(&cdn_key),
+        Some(&(DEFAULT_DYNAMIC_ENTITIES_CHUNK_ID, 1))
+    );
+
+    let _ = std::fs::remove_file(&tmp_path);
+}
