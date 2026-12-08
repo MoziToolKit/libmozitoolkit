@@ -2,9 +2,10 @@
 """Manage PEP 440 wheel versions for libmtk_py and libmtk_blender_dna.
 
 Reads the canonical SemVer base version from Cargo.toml `[workspace.package]`
-and computes/applies either:
-  - release channel: `<base>` (e.g. `2.0.0`)
-  - dev rolling channel: `<base>.dev<unix_ts>` (e.g. `2.0.0.dev1796630000`)
+and computes/applies one of three channels:
+  - release channel: `<base>` (e.g. `2.1.0`)
+  - beta channel: `<base>b<n>` (PEP 440 prerelease corresponding to `<base>-beta.<n>`, e.g. `2.1.0b1`)
+  - dev rolling channel: `<base>.dev<unix_ts>` (e.g. `2.1.0.dev1796630000`)
 """
 
 from __future__ import annotations
@@ -54,6 +55,7 @@ def compute_wheel_version(
     channel: str,
     *,
     timestamp: int | None = None,
+    beta_number: int | None = None,
     repo_root: Path | None = None,
 ) -> str:
     root = repo_root or repo_root_default()
@@ -62,12 +64,16 @@ def compute_wheel_version(
         raise ValueError(f"Expected X.Y.Z base version in Cargo.toml, got {base!r}")
     if channel == "release":
         return base
+    if channel == "beta":
+        if beta_number is None or int(beta_number) <= 0:
+            raise ValueError(f"Beta prerelease number must be a positive integer, got {beta_number!r}")
+        return f"{base}b{int(beta_number)}"
     if channel == "dev":
         ts = int(time.time()) if timestamp is None else int(timestamp)
         if ts <= 0:
             raise ValueError(f"Unix timestamp must be positive, got {ts}")
         return f"{base}.dev{ts}"
-    raise ValueError(f"Unsupported channel: {channel!r} (expected 'dev' or 'release')")
+    raise ValueError(f"Unsupported channel: {channel!r} (expected 'dev', 'beta', or 'release')")
 
 
 def _replace_project_version(pyproject_text: str, new_version: str) -> str:
@@ -96,9 +102,9 @@ def apply_wheel_version(
     repo_root: Path | None = None,
 ) -> dict[Path, str]:
     root = repo_root or repo_root_default()
-    if not re.fullmatch(r"\d+\.\d+\.\d+(?:\.dev\d+)?", version):
+    if not re.fullmatch(r"\d+\.\d+\.\d+(?:b\d+|\.dev\d+)?", version):
         raise ValueError(
-            f"Wheel version must be 'X.Y.Z' or 'X.Y.Z.dev<unix_ts>', got {version!r}"
+            f"Wheel version must be 'X.Y.Z', 'X.Y.Zb<N>', or 'X.Y.Z.dev<unix_ts>', got {version!r}"
         )
     originals: dict[Path, str] = {}
     for rel in PYPROJECT_FILES:
@@ -121,26 +127,40 @@ def main() -> int:
     subparsers = parser.add_subparsers(dest="cmd", required=True)
 
     p_resolve = subparsers.add_parser("resolve", help="Print resolved wheel version")
-    p_resolve.add_argument("--channel", choices=("dev", "release"), required=True)
+    p_resolve.add_argument("--channel", choices=("dev", "beta", "release"), required=True)
     p_resolve.add_argument("--timestamp", type=int, default=None)
+    p_resolve.add_argument("--beta-number", type=int, default=None)
 
     p_apply = subparsers.add_parser("apply", help="Write resolved version into pyproject.toml files")
-    p_apply.add_argument("--channel", choices=("dev", "release"), default=None)
+    p_apply.add_argument("--channel", choices=("dev", "beta", "release"), default=None)
     p_apply.add_argument("--timestamp", type=int, default=None)
+    p_apply.add_argument("--beta-number", type=int, default=None)
     p_apply.add_argument("--version", default=None)
 
     args = parser.parse_args()
     root = repo_root_default()
 
     if args.cmd == "resolve":
-        print(compute_wheel_version(args.channel, timestamp=args.timestamp, repo_root=root))
+        print(
+            compute_wheel_version(
+                args.channel,
+                timestamp=args.timestamp,
+                beta_number=args.beta_number,
+                repo_root=root,
+            )
+        )
         return 0
 
     if args.cmd == "apply":
         if args.version:
             target = args.version.strip()
         elif args.channel:
-            target = compute_wheel_version(args.channel, timestamp=args.timestamp, repo_root=root)
+            target = compute_wheel_version(
+                args.channel,
+                timestamp=args.timestamp,
+                beta_number=args.beta_number,
+                repo_root=root,
+            )
         else:
             print("error: pass either --version or --channel", file=sys.stderr)
             return 2

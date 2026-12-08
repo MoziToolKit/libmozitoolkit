@@ -183,15 +183,21 @@ def main():
     )
     parser.add_argument(
         "--channel",
-        choices=("dev", "release"),
+        choices=("dev", "beta", "release"),
         default=None,
-        help="Optional wheel version channel ('dev' stamps <base>.dev<unix_ts>, 'release' enforces <base>)",
+        help="Optional wheel version channel ('dev' stamps <base>.dev<unix_ts>, 'beta' stamps <base>b<n>, 'release' enforces <base>)",
     )
     parser.add_argument(
         "--timestamp",
         type=int,
         default=None,
         help="Override unix timestamp when --channel dev is used",
+    )
+    parser.add_argument(
+        "--beta-number",
+        type=int,
+        default=None,
+        help="Positive prerelease number when --channel beta is used (e.g. 1 -> <base>b1)",
     )
 
     args = parser.parse_args()
@@ -210,6 +216,7 @@ def main():
         wheel_ver = compute_wheel_version(
             args.channel,
             timestamp=args.timestamp,
+            beta_number=args.beta_number,
             repo_root=repo_root,
         )
         print(f"🏷️  Using {args.channel} wheel version: {wheel_ver}")

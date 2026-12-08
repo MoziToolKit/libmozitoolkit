@@ -8,16 +8,17 @@ on:
   workflow_dispatch:
     inputs:
       release_type:
-        description: 'Release type (auto, rolling, or official)'
+        description: 'Release type (auto, rolling, beta, or official)'
         required: true
         default: 'auto'
         type: choice
         options:
           - auto
           - rolling
+          - beta
           - official
       tag_name:
-        description: 'Custom tag name (optional, only for official release)'
+        description: 'Custom tag name (optional, for beta e.g. v2.1.0-beta.1 or official e.g. v2.1.0)'
         required: false
         default: ''
 
@@ -49,13 +50,29 @@ jobs:
         id: meta
         run: |
           set -euo pipefail
+          BETA_NUMBER=""
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            if [ "${{ inputs.release_type }}" = "official" ] || ([ "${{ inputs.release_type }}" = "auto" ] && [ -n "${{ inputs.tag_name }}" ]); then
-              TARGET_TAG="${{ inputs.tag_name }}"
+            TARGET_TAG="${{ inputs.tag_name }}"
+            if [ "${{ inputs.release_type }}" = "official" ]; then
               if [ -z "$TARGET_TAG" ]; then
                 echo "::error::tag_name is required for official release"
                 exit 1
               fi
+              CHANNEL="release"
+              IS_PRERELEASE="false"
+            elif [ "${{ inputs.release_type }}" = "beta" ]; then
+              if [[ ! "$TARGET_TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-beta\.([1-9][0-9]*)$ ]]; then
+                echo "::error::Beta release requires tag_name matching 'vX.Y.Z-beta.N', got '$TARGET_TAG'"
+                exit 1
+              fi
+              CHANNEL="beta"
+              BETA_NUMBER="${BASH_REMATCH[2]}"
+              IS_PRERELEASE="true"
+            elif [ "${{ inputs.release_type }}" = "auto" ] && [[ "$TARGET_TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-beta\.([1-9][0-9]*)$ ]]; then
+              CHANNEL="beta"
+              BETA_NUMBER="${BASH_REMATCH[2]}"
+              IS_PRERELEASE="true"
+            elif [ "${{ inputs.release_type }}" = "auto" ] && [ -n "$TARGET_TAG" ]; then
               CHANNEL="release"
               IS_PRERELEASE="false"
             else
@@ -65,8 +82,14 @@ jobs:
             fi
           elif [ "${{ github.ref_type }}" = "tag" ]; then
             TARGET_TAG="${{ github.ref_name }}"
-            CHANNEL="release"
-            IS_PRERELEASE="false"
+            if [[ "$TARGET_TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-beta\.([1-9][0-9]*)$ ]]; then
+              CHANNEL="beta"
+              BETA_NUMBER="${BASH_REMATCH[2]}"
+              IS_PRERELEASE="true"
+            else
+              CHANNEL="release"
+              IS_PRERELEASE="false"
+            fi
           else
             TARGET_TAG="ci-latest"
             CHANNEL="dev"
@@ -74,10 +97,19 @@ jobs:
           fi
 
           UNIX_TS="$(date +%s)"
-          WHEEL_VERSION="$(python3 tools/wheel_version.py resolve --channel "$CHANNEL" --timestamp "$UNIX_TS")"
-          if [ "$CHANNEL" = "release" ] && [ "$TARGET_TAG" != "v${WHEEL_VERSION}" ]; then
-            echo "::error::Official release tag '$TARGET_TAG' does not match Cargo.toml workspace version 'v${WHEEL_VERSION}'"
-            exit 1
+          BASE_VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"].split("-", 1)[0].split("+", 1)[0])')"
+          if [ "$CHANNEL" = "beta" ]; then
+            WHEEL_VERSION="$(python3 tools/wheel_version.py resolve --channel beta --beta-number "$BETA_NUMBER")"
+            if [ "$TARGET_TAG" != "v${BASE_VERSION}-beta.${BETA_NUMBER}" ]; then
+              echo "::error::Beta tag '$TARGET_TAG' does not match Cargo.toml workspace version 'v${BASE_VERSION}-beta.${BETA_NUMBER}'"
+              exit 1
+            fi
+          else
+            WHEEL_VERSION="$(python3 tools/wheel_version.py resolve --channel "$CHANNEL" --timestamp "$UNIX_TS")"
+            if [ "$CHANNEL" = "release" ] && [ "$TARGET_TAG" != "v${WHEEL_VERSION}" ]; then
+              echo "::error::Official release tag '$TARGET_TAG' does not match Cargo.toml workspace version 'v${WHEEL_VERSION}'"
+              exit 1
+            fi
           fi
 
           echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
@@ -293,9 +325,14 @@ jobs:
               gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
             else
               echo "Creating new release $TAG..."
-              gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
-                --title "libmozitoolkit $TAG" \
+              CREATE_ARGS=(
+                --title "libmozitoolkit $TAG"
                 --generate-notes
+              )
+              if [ "$IS_PRERELEASE" = "true" ]; then
+                CREATE_ARGS+=(--prerelease)
+              fi
+              gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" "${CREATE_ARGS[@]}"
             fi
-            echo "Successfully published official release $TAG."
+            echo "Successfully published $CHANNEL release $TAG."
           fi
