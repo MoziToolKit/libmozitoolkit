@@ -401,9 +401,15 @@ fn test_validate_dynamic_entity_slots_valid() {
 
 #[test]
 fn test_scene_package_reads_frozen_v11_golden_fixture() {
-    const V11_BYTES: &[u8] = include_bytes!("fixtures/scene_v11.mtkscene");
+    let Some(fixture_path) = mtk_testkit::scene_v11_fixture() else {
+        mtk_testkit::skip(
+            "no v11 golden .mtkscene fixture available (set MTK_TEST_SCENE_V11 or place ../scene_v11.mtkscene)",
+        );
+        return;
+    };
+    let v11_bytes = std::fs::read(&fixture_path).expect("read v11 golden fixture");
 
-    let reader = ScenePackageReader::from_bytes(V11_BYTES.to_vec())
+    let reader = ScenePackageReader::from_bytes(v11_bytes.clone())
         .expect("Public Beta v11 golden .mtkscene fixture must remain readable");
     assert_eq!(reader.metadata().format_version, 11);
     assert_eq!(reader.metadata().voxel_count, 2);
@@ -434,7 +440,7 @@ fn test_scene_package_reads_frozen_v11_golden_fixture() {
             .unwrap()
             .as_nanos()
     ));
-    std::fs::write(&temp_path, V11_BYTES).expect("write temp v11 fixture");
+    std::fs::write(&temp_path, &v11_bytes).expect("write temp v11 fixture");
     let asset_bundle = AssetBundle::open(&temp_path).expect("AssetBundle::open v11 fixture");
     assert_eq!(asset_bundle.manifest().format_version, 11);
     assert!(asset_bundle.models.is_some());

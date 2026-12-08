@@ -939,6 +939,7 @@ dependencies = [
  "mtk-material",
  "mtk-model",
  "mtk-resource",
+ "mtk-testkit",
  "mtk-texture",
  "mtk-voxel-storage",
  "postcard",

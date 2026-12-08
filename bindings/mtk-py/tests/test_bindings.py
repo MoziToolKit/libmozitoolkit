@@ -369,12 +369,23 @@ class TestLibMtkPy(unittest.TestCase):
             self.assertIn("TestOversizedPack", res.warnings[0])
 
     def test_scene_package_reader_reads_v11_fixture(self):
+        import os
         from pathlib import Path
 
-        fixture_path = (
-            Path(__file__).resolve().parents[3]
-            / "crates/mtk-package/tests/fixtures/scene_v11.mtkscene"
-        )
+        env_path = os.environ.get("MTK_TEST_SCENE_V11")
+        if env_path and Path(env_path).is_file():
+            fixture_path = Path(env_path)
+        else:
+            candidate = Path(__file__).resolve().parents[4] / "scene_v11.mtkscene"
+            if candidate.is_file():
+                fixture_path = candidate
+            elif os.environ.get("MTK_REQUIRE_REAL_ASSETS", "").strip().lower() in {"1", "true", "yes"}:
+                self.fail("Missing v11 golden fixture: set MTK_TEST_SCENE_V11 or place ../scene_v11.mtkscene")
+            else:
+                self.skipTest(
+                    "no v11 golden .mtkscene fixture available (set MTK_TEST_SCENE_V11 or place ../scene_v11.mtkscene)"
+                )
+
         reader = libmtk_py.ScenePackageReader.open(str(fixture_path))
         self.assertEqual(reader.metadata.format_version, 11)
         self.assertEqual(reader.metadata.voxel_count, 2)

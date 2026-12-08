@@ -935,9 +935,14 @@ fn test_save_and_cache_parity_with_testkit() {
 
 #[test]
 fn wasm_scene_package_reads_frozen_v11_fixture() {
-    const V11_BYTES: &[u8] =
-        include_bytes!("../../../crates/mtk-package/tests/fixtures/scene_v11.mtkscene");
-    let pkg = WasmScenePackage::from_bytes(V11_BYTES).expect("WASM open v11 golden fixture");
+    let Some(fixture_path) = mtk_testkit::scene_v11_fixture() else {
+        mtk_testkit::skip(
+            "no v11 golden .mtkscene fixture available (set MTK_TEST_SCENE_V11 or place ../scene_v11.mtkscene)",
+        );
+        return;
+    };
+    let v11_bytes = std::fs::read(&fixture_path).expect("read v11 golden fixture");
+    let pkg = WasmScenePackage::from_bytes(&v11_bytes).expect("WASM open v11 golden fixture");
     let meta: serde_json::Value =
         serde_json::from_str(&pkg.metadata_json().expect("metadata_json")).expect("parse metadata");
     assert_eq!(meta["manifest"]["format_version"].as_u64(), Some(11));

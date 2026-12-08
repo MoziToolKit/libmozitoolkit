@@ -31,6 +31,7 @@
 //! | `MTK_TEST_SAVE` | Minecraft save directory (contains `level.dat`) |
 //! | `MTK_TEST_MOD_DIR` | Directory containing mod `.jar` archives (e.g. `mod-samples`) |
 //! | `MTK_TEST_MODELS_CACHE` | Pre-built `models.bin` cache for serialization benchmarks |
+//! | `MTK_TEST_SCENE_V11` | Frozen Public Beta v11 `.mtkscene` golden fixture |
 //! | `MTK_TEST_ONLINE` / `MTK_ONLINE_TESTS` | Explicitly opt in to live HTTP/network tests |
 //! | `MTK_REQUIRE_REAL_ASSETS` | Fail instead of skipping when real assets are missing |
 
@@ -241,6 +242,20 @@ pub fn mod_samples_dir() -> Option<PathBuf> {
 /// A pre-built `models.bin` asset cache for serialization benchmarks.
 pub fn models_cache_bin() -> Option<PathBuf> {
     env_existing(&["MTK_TEST_MODELS_CACHE"])
+}
+
+/// Frozen Public Beta v11 `.mtkscene` golden fixture for read-only backward compatibility tests.
+pub fn scene_v11_fixture() -> Option<PathBuf> {
+    if let Some(path) = env_existing(&["MTK_TEST_SCENE_V11"]) {
+        return Some(path);
+    }
+
+    let workspace = workspace_root();
+    let mut candidates = vec![workspace.join("../scene_v11.mtkscene")];
+    if let Some(home) = home_dir() {
+        candidates.push(home.join("scene_v11.mtkscene"));
+    }
+    first_existing(candidates)
 }
 
 /// Resolves a path relative to the active [`assets_root`].

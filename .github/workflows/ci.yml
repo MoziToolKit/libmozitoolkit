@@ -66,6 +66,7 @@ jobs:
           pack_ok=0
           save_ok=0
           mods_ok=0
+          scene_v11_ok=0
           if curl -fL --retry 3 -o "$work/mc.jar" "$MTK_CI_ASSETS_BASE/26.2-Fabric.jar"; then
             mkdir -p "$work/mc"
             unzip -q "$work/mc.jar" -d "$work/mc"
@@ -103,9 +104,15 @@ jobs:
           else
             echo "::warning::Sample mod archive unavailable; OBJ mod tests will skip if not present."
           fi
+          if curl -fL --retry 3 -o "$work/scene_v11.mtkscene" "$MTK_CI_ASSETS_BASE/scene_v11.mtkscene"; then
+            echo "MTK_TEST_SCENE_V11=$work/scene_v11.mtkscene" >> "$GITHUB_ENV"
+            scene_v11_ok=1
+          else
+            echo "::warning::v11 golden .mtkscene fixture unavailable; backward-compat test will skip if not present."
+          fi
           # Only demand full coverage when the full asset set really is present: from here on a
           # test that would skip for missing assets fails instead, so a green run proves coverage.
-          if [ "$jar_ok" = "1" ] && [ "$pack_ok" = "1" ] && [ "$save_ok" = "1" ] && [ "$mods_ok" = "1" ]; then
+          if [ "$jar_ok" = "1" ] && [ "$pack_ok" = "1" ] && [ "$save_ok" = "1" ] && [ "$mods_ok" = "1" ] && [ "$scene_v11_ok" = "1" ]; then
             echo "MTK_REQUIRE_REAL_ASSETS=1" >> "$GITHUB_ENV"
           fi
       - name: cargo test --workspace
@@ -176,6 +183,9 @@ jobs:
           python -m pip install dist/*.whl
           python -c "import libmtk_py; print('libmtk_py', libmtk_py.version(), 'api', libmtk_py.api_version())"
           python -c "import libmtk_blender_dna; print('libmtk_blender_dna', libmtk_blender_dna.api_version())"
+          if curl -fL --retry 3 -o "$RUNNER_TEMP/scene_v11.mtkscene" "$MTK_CI_ASSETS_BASE/scene_v11.mtkscene"; then
+            export MTK_TEST_SCENE_V11="$RUNNER_TEMP/scene_v11.mtkscene"
+          fi
           pytest bindings/mtk-py/tests/ -q
           pytest adapters/blender/mtk-blender-dna-py/tests/ -q
       - name: Smoke check JNI dynamic library (Linux)

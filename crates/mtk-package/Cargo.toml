@@ -36,6 +36,7 @@ mmap = ["dep:memmap2"]
 
 [dev-dependencies]
 image = { workspace = true }
+mtk-testkit = { workspace = true }
 tempfile = "3.10"
 
 [lints]
