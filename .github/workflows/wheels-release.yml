@@ -308,6 +308,7 @@ jobs:
       - name: Publish to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ needs.prepare.outputs.channel }}
           TAG: ${{ needs.prepare.outputs.target_tag }}
           IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
         run: |
