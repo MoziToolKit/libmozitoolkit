@@ -5,17 +5,45 @@
 //! avoids re-implementing glob/mtime/header rules in every host.
 
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use mtk_package::AssetCacheReader;
 
 use super::lock::{acquire_cache_lock, CACHE_LOCK_FILE_NAME};
 use crate::MtkError;
 
+/// Default maximum disk budget (in MiB) for `.mtkcache` directory before LRU pruning.
+pub const DEFAULT_MAX_CACHE_SIZE_MB: u64 = 1024;
+
+const LRU_TOUCH_DEBOUNCE: Duration = Duration::from_secs(60);
+
 fn mtime(path: &Path) -> SystemTime {
     path.metadata()
         .and_then(|m| m.modified())
         .unwrap_or(SystemTime::UNIX_EPOCH)
+}
+
+/// Best-effort LRU timestamp refresh on `.mtkcache` open, debounced to avoid redundant metadata writes.
+pub fn touch_cache_package(path: impl AsRef<Path>) {
+    let p = path.as_ref();
+    if !p.is_file() {
+        return;
+    }
+    let now = SystemTime::now();
+    if let Ok(meta) = p.metadata() {
+        if let Ok(modified) = meta.modified() {
+            if now.duration_since(modified).unwrap_or(Duration::ZERO) < LRU_TOUCH_DEBOUNCE {
+                return;
+            }
+        }
+    }
+    #[cfg(unix)]
+    let file_res = std::fs::File::open(p);
+    #[cfg(not(unix))]
+    let file_res = std::fs::OpenOptions::new().write(true).open(p);
+    if let Ok(file) = file_res {
+        let _ = file.set_modified(now);
+    }
 }
 
 fn newest(mut candidates: Vec<PathBuf>) -> Option<PathBuf> {
@@ -237,4 +265,152 @@ pub fn clear_cache_dir(cache_dir: impl AsRef<Path>) -> Result<usize, MtkError> {
         }
     }
     Ok(count)
+}
+
+/// Disk-budget pruning summary returned by [`prune_cache_dir`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CachePruneStats {
+    pub removed_packages: usize,
+    pub removed_auxiliary_files: usize,
+    pub freed_bytes: u64,
+    pub remaining_bytes: u64,
+}
+
+fn canonical_or_owned(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn is_protected(path: &Path, protected: &[PathBuf]) -> bool {
+    if protected.is_empty() {
+        return false;
+    }
+    let canon = canonical_or_owned(path);
+    protected.iter().any(|p| p == &canon || p == path)
+}
+
+fn collect_eviction_candidates(
+    root: &Path,
+    only_mtkcache: bool,
+    protected: &[PathBuf],
+) -> Vec<(SystemTime, u64, PathBuf)> {
+    let mut candidates = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            for entry in rd.flatten() {
+                let path = entry.path();
+                if path
+                    .file_name()
+                    .is_some_and(|name| name == CACHE_LOCK_FILE_NAME)
+                {
+                    continue;
+                }
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.is_file() {
+                    let is_pkg = path
+                        .extension()
+                        .map(|e| e.to_string_lossy().eq_ignore_ascii_case("mtkcache"))
+                        .unwrap_or(false);
+                    if only_mtkcache && !is_pkg {
+                        continue;
+                    }
+                    if is_protected(&path, protected) {
+                        continue;
+                    }
+                    let meta = match entry.metadata() {
+                        Ok(m) => m,
+                        Err(_) => continue,
+                    };
+                    let mod_time = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+                    candidates.push((mod_time, meta.len(), path));
+                }
+            }
+        }
+    }
+    candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.2.cmp(&b.2)));
+    candidates
+}
+
+/// Evicts oldest `.mtkcache` packages (and auxiliary `skins/` files if still over budget)
+/// inside an already exclusively locked `cache_dir` until `total_bytes <= max_bytes`.
+pub(crate) fn prune_cache_dir_locked(
+    cache_dir: &Path,
+    max_bytes: u64,
+    protected_paths: &[&Path],
+) -> CachePruneStats {
+    let initial = cache_dir_stats(cache_dir);
+    if max_bytes == 0 || !cache_dir.is_dir() || initial.total_bytes <= max_bytes {
+        return CachePruneStats {
+            remaining_bytes: initial.total_bytes,
+            ..Default::default()
+        };
+    }
+
+    let protected: Vec<PathBuf> = protected_paths
+        .iter()
+        .map(|p| canonical_or_owned(p))
+        .collect();
+    let mut total_bytes = initial.total_bytes;
+    let mut removed_packages = 0usize;
+    let mut removed_auxiliary_files = 0usize;
+    let mut freed_bytes = 0u64;
+
+    // 1. Primary eviction pass: oldest `.mtkcache` packages first.
+    for (_mtime, len, path) in collect_eviction_candidates(cache_dir, true, &protected) {
+        if total_bytes <= max_bytes {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            removed_packages += 1;
+            freed_bytes = freed_bytes.saturating_add(len);
+            total_bytes = total_bytes.saturating_sub(len);
+        }
+    }
+
+    // 2. Secondary eviction pass: oldest auxiliary skin cache files if still above budget.
+    if total_bytes > max_bytes {
+        let skins_dir = cache_dir.join("skins");
+        if skins_dir.is_dir() {
+            for (_mtime, len, path) in collect_eviction_candidates(&skins_dir, false, &protected) {
+                if total_bytes <= max_bytes {
+                    break;
+                }
+                if std::fs::remove_file(&path).is_ok() {
+                    removed_auxiliary_files += 1;
+                    freed_bytes = freed_bytes.saturating_add(len);
+                    total_bytes = total_bytes.saturating_sub(len);
+                }
+            }
+        }
+    }
+
+    let remaining_bytes = cache_dir_stats(cache_dir).total_bytes;
+    CachePruneStats {
+        removed_packages,
+        removed_auxiliary_files,
+        freed_bytes,
+        remaining_bytes,
+    }
+}
+
+/// Enforces `max_bytes` disk budget on `cache_dir` using LRU (`mtime`) eviction under an exclusive cache lock.
+///
+/// Passing `max_bytes == 0` disables pruning and returns current directory stats with zero removals.
+pub fn prune_cache_dir(
+    cache_dir: impl AsRef<Path>,
+    max_bytes: u64,
+) -> Result<CachePruneStats, MtkError> {
+    let root = cache_dir.as_ref();
+    if !root.is_dir() {
+        return Ok(CachePruneStats::default());
+    }
+    if max_bytes == 0 {
+        return Ok(CachePruneStats {
+            remaining_bytes: cache_dir_stats(root).total_bytes,
+            ..Default::default()
+        });
+    }
+    let _guard = acquire_cache_lock(root, true, "Pruning asset cache")?;
+    Ok(prune_cache_dir_locked(root, max_bytes, &[]))
 }

@@ -20,5 +20,6 @@ pub use models::prebake_all_models;
 
 pub use resolver::{
     cache_dir_stats, clear_cache_dir, evaluate_stack_readiness, newest_cache_package,
-    resolve_active_cache_package, CacheDirStats, StackReadiness,
+    prune_cache_dir, resolve_active_cache_package, touch_cache_package, CacheDirStats,
+    CachePruneStats, StackReadiness, DEFAULT_MAX_CACHE_SIZE_MB,
 };

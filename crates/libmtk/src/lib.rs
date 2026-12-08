@@ -27,9 +27,9 @@ mod scene;
 pub use prebake::{
     acquire_cache_lock, cache_dir_stats, cache_lock_status, clear_cache_dir,
     evaluate_stack_readiness, newest_cache_package, prebake_all_models, precompile_all_assets,
-    precompile_all_assets_with_progress, resolve_active_cache_package, CacheDirStats,
-    CacheLockGuard, CacheLockMode, CacheLockStatus, PrecompileConfig, PrecompileResult,
-    StackReadiness,
+    precompile_all_assets_with_progress, prune_cache_dir, resolve_active_cache_package,
+    touch_cache_package, CacheDirStats, CacheLockGuard, CacheLockMode, CacheLockStatus,
+    CachePruneStats, PrecompileConfig, PrecompileResult, StackReadiness, DEFAULT_MAX_CACHE_SIZE_MB,
 };
 pub use render::{build_render_scene, RenderBatch, RenderScene};
 #[cfg(feature = "save")]

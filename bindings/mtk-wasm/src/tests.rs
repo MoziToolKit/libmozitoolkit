@@ -633,6 +633,7 @@ fn build_minimal_asset_cache_bytes() -> Vec<u8> {
         compile_atlas: true,
         compile_models: true,
         num_threads: Some(1),
+        ..Default::default()
     };
     let res = libmtk::precompile_all_assets(&stack, &temp_dir, &cfg).unwrap();
     let bytes = std::fs::read(&res.package_path).unwrap();
@@ -771,6 +772,7 @@ fn test_save_and_cache_parity_with_testkit() {
             compile_atlas: true,
             compile_models: true,
             num_threads: None,
+            ..Default::default()
         },
     )
     .expect("precompile testkit assets");

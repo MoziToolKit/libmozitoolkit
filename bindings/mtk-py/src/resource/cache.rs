@@ -24,6 +24,7 @@ impl PyAssetCache {
     pub fn open(path: &str) -> PyResult<Self> {
         let reader = mtk_package::AssetCacheReader::open(path)
             .map_err(|e| pyo3::exceptions::PyIOError::new_err(e.to_string()))?;
+        libmtk::touch_cache_package(path);
         Ok(Self {
             inner: reader,
             package_path: path.to_string(),
@@ -390,4 +391,23 @@ pub fn clear_cache_dir(py: Python<'_>, cache_dir: &str) -> PyResult<usize> {
     let root = std::path::PathBuf::from(cache_dir);
     py.detach(|| libmtk::clear_cache_dir(&root))
         .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))
+}
+
+/// Enforces `max_bytes` disk budget on `cache_dir` using LRU (`mtime`) eviction.
+#[pyfunction]
+pub fn prune_cache_dir<'py>(
+    py: Python<'py>,
+    cache_dir: &str,
+    max_bytes: u64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let root = std::path::PathBuf::from(cache_dir);
+    let stats = py
+        .detach(|| libmtk::prune_cache_dir(&root, max_bytes))
+        .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
+    let d = PyDict::new(py);
+    d.set_item("removed_packages", stats.removed_packages)?;
+    d.set_item("removed_auxiliary_files", stats.removed_auxiliary_files)?;
+    d.set_item("freed_bytes", stats.freed_bytes)?;
+    d.set_item("remaining_bytes", stats.remaining_bytes)?;
+    Ok(d)
 }

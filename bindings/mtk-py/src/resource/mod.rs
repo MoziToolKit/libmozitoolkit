@@ -9,8 +9,8 @@ mod stack;
 
 pub use cache::{
     acquire_cache_lock, cache_dir_stats, cache_lock_status, clear_cache_dir,
-    evaluate_stack_readiness, newest_cache_package, resolve_active_cache_package, PyAssetCache,
-    PyCacheLockGuard,
+    evaluate_stack_readiness, newest_cache_package, prune_cache_dir, resolve_active_cache_package,
+    PyAssetCache, PyCacheLockGuard,
 };
 pub use discovery::{
     path_provides_vanilla_client, probe_pack, probe_packs_batch, scan_custom_instance_dir,
@@ -45,6 +45,10 @@ pub struct PyPrecompileResult {
     pub cache_dir: String,
     #[pyo3(get)]
     pub warnings: Vec<String>,
+    #[pyo3(get)]
+    pub pruned_packages: usize,
+    #[pyo3(get)]
+    pub pruned_bytes: u64,
     pub profile: Option<mtk_core::ExecutionProfile>,
 }
 
@@ -72,7 +76,8 @@ impl PyPrecompileResult {
 ///
 /// Releases Python GIL during multi-threaded baking, re-acquiring for progress callbacks.
 #[pyfunction]
-#[pyo3(signature = (stack, cache_dir, atlas_category="blocks", max_atlas_width=4096, max_atlas_height=4096, compile_atlas=true, compile_models=true, num_threads=None, callback=None))]
+#[pyo3(signature = (stack, cache_dir, atlas_category="blocks", max_atlas_width=4096, max_atlas_height=4096, compile_atlas=true, compile_models=true, num_threads=None, callback=None, max_cache_size_mb=libmtk::DEFAULT_MAX_CACHE_SIZE_MB))]
+#[allow(clippy::too_many_arguments)]
 pub fn precompile_all_assets<'py>(
     py: Python<'py>,
     stack: &PyResourcePackStack,
@@ -84,6 +89,7 @@ pub fn precompile_all_assets<'py>(
     compile_models: bool,
     num_threads: Option<usize>,
     callback: Option<Py<PyAny>>,
+    max_cache_size_mb: u64,
 ) -> PyResult<PyPrecompileResult> {
     let cfg = libmtk::PrecompileConfig {
         max_atlas_width,
@@ -92,6 +98,7 @@ pub fn precompile_all_assets<'py>(
         compile_atlas,
         compile_models,
         num_threads,
+        max_cache_size_mb,
     };
 
     let progress_cb = callback.as_ref().map(PyProgressCallback::new);
@@ -114,6 +121,8 @@ pub fn precompile_all_assets<'py>(
         package_path: res.package_path,
         cache_dir: res.cache_dir,
         warnings: res.warnings,
+        pruned_packages: res.pruned_packages,
+        pruned_bytes: res.pruned_bytes,
         profile: res.profile,
     })
 }

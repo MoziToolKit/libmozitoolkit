@@ -65,6 +65,32 @@ class TestCacheLock(unittest.TestCase):
             st = libmtk_py.cache_lock_status(tmp)
             self.assertFalse(st["is_locked"])
 
+    def test_prune_cache_dir_evicts_oldest_and_respects_locks(self):
+        import os
+        import time
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_dir = Path(tmp)
+            old_pkg = cache_dir / "old.mtkcache"
+            new_pkg = cache_dir / "new.mtkcache"
+            old_pkg.write_bytes(b"a" * 512)
+            new_pkg.write_bytes(b"b" * 512)
+
+            now = time.time()
+            os.utime(old_pkg, (now - 200, now - 200))
+            os.utime(new_pkg, (now - 10, now - 10))
+
+            with libmtk_py.acquire_cache_lock(tmp, exclusive=False, reason="Reader"):
+                with self.assertRaises(RuntimeError):
+                    libmtk_py.prune_cache_dir(tmp, 600)
+
+            res = libmtk_py.prune_cache_dir(tmp, 600)
+            self.assertEqual(res["removed_packages"], 1)
+            self.assertEqual(res["freed_bytes"], 512)
+            self.assertEqual(res["remaining_bytes"], 512)
+            self.assertFalse(old_pkg.exists())
+            self.assertTrue(new_pkg.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

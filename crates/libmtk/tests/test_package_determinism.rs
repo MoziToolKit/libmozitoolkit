@@ -54,6 +54,7 @@ fn config(atlas_size: u32) -> PrecompileConfig {
         compile_atlas: true,
         compile_models: true,
         num_threads: None,
+        ..Default::default()
     }
 }
 

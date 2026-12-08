@@ -49,7 +49,9 @@ use pyo3::prelude::*;
 /// v9: removed redundant `evaluate_cache_status` in favor of canonical `evaluate_stack_readiness`.
 /// v10: added `CacheLockGuard`, `acquire_cache_lock`, and `cache_lock_status`; `clear_cache_dir`
 ///      and `precompile_all_assets` now reject locked cache directories.
-pub const API_VERSION: u32 = 10;
+/// v11: added `prune_cache_dir` and `max_cache_size_mb` LRU cache capacity enforcement on
+///      `precompile_all_assets` (`PrecompileResult` gains `pruned_packages` / `pruned_bytes`).
+pub const API_VERSION: u32 = 11;
 
 pub(crate) use ctm::PyCtmSolver;
 pub(crate) use material::{
@@ -64,8 +66,8 @@ pub(crate) use resource::{
     acquire_cache_lock, cache_dir_stats, cache_lock_status, clear_cache_dir,
     compute_stack_fingerprint_from_paths, evaluate_stack_readiness, newest_cache_package,
     path_provides_vanilla_client, precompile_all_assets, probe_pack, probe_packs_batch,
-    resolve_active_cache_package, scan_custom_instance_dir, scan_minecraft_instances, PyAssetCache,
-    PyCacheLockGuard, PyResourcePackStack,
+    prune_cache_dir, resolve_active_cache_package, scan_custom_instance_dir,
+    scan_minecraft_instances, PyAssetCache, PyCacheLockGuard, PyResourcePackStack,
 };
 pub(crate) use sync::{discover_local_sync_instances, PyLiveSyncServer, PyLiveSyncSession};
 pub(crate) use texture::PyBakedAtlas;
@@ -141,6 +143,7 @@ fn libmtk_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(evaluate_stack_readiness, m)?)?;
     m.add_function(wrap_pyfunction!(cache_dir_stats, m)?)?;
     m.add_function(wrap_pyfunction!(clear_cache_dir, m)?)?;
+    m.add_function(wrap_pyfunction!(prune_cache_dir, m)?)?;
     m.add_function(wrap_pyfunction!(threading::set_thread_count, m)?)?;
     m.add_function(wrap_pyfunction!(threading::threading_info, m)?)?;
     m.add_function(wrap_pyfunction!(

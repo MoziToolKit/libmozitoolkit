@@ -149,6 +149,7 @@ map_Kd testmod:entity/widget
         compile_atlas: true,
         compile_models: true,
         num_threads: None,
+        ..Default::default()
     };
 
     let result = precompile_all_assets(&stack, &temp_cache_dir, &config).unwrap();
@@ -262,6 +263,7 @@ fn test_real_obj_mod_jars_if_present() {
         compile_atlas: true,
         compile_models: true,
         num_threads: None,
+        ..Default::default()
     };
 
     let res = precompile_all_assets(&stack, &temp_cache_dir, &config).unwrap();

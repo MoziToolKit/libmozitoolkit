@@ -55,6 +55,7 @@ fn config() -> PrecompileConfig {
         compile_atlas: true,
         compile_models: true,
         num_threads: None,
+        ..Default::default()
     }
 }
 

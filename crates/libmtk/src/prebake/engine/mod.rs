@@ -19,6 +19,7 @@ use mtk_resource::ResourcePackStack;
 use crate::prebake::lock::acquire_cache_lock;
 use crate::prebake::models::prebake_all_models_with_preloaded;
 use crate::prebake::preload::{collect_painting_variants, preload_model_and_obj_assets};
+use crate::prebake::resolver::{prune_cache_dir_locked, DEFAULT_MAX_CACHE_SIZE_MB};
 use crate::MtkError;
 
 /// Configuration for unified asset precompilation.
@@ -30,6 +31,8 @@ pub struct PrecompileConfig {
     pub compile_atlas: bool,
     pub compile_models: bool,
     pub num_threads: Option<usize>,
+    /// Maximum `.mtkcache` directory size in MiB before LRU pruning (`0` disables pruning).
+    pub max_cache_size_mb: u64,
 }
 
 impl Default for PrecompileConfig {
@@ -41,6 +44,7 @@ impl Default for PrecompileConfig {
             compile_atlas: true,
             compile_models: true,
             num_threads: None,
+            max_cache_size_mb: DEFAULT_MAX_CACHE_SIZE_MB,
         }
     }
 }
@@ -56,6 +60,10 @@ pub struct PrecompileResult {
     pub package_path: String,
     pub cache_dir: String,
     pub warnings: Vec<String>,
+    #[serde(default)]
+    pub pruned_packages: usize,
+    #[serde(default)]
+    pub pruned_bytes: u64,
     pub profile: Option<mtk_core::ExecutionProfile>,
 }
 
@@ -113,6 +121,16 @@ fn precompile_all_assets_inner(
     };
 
     let _cache_lock = acquire_cache_lock(&lock_dir, true, "Precompiling asset cache")?;
+
+    let max_cache_bytes = config.max_cache_size_mb.saturating_mul(1024 * 1024);
+    let mut total_pruned_packages = 0usize;
+    let mut total_pruned_bytes = 0u64;
+    if max_cache_bytes > 0 {
+        let pre_prune =
+            prune_cache_dir_locked(&lock_dir, max_cache_bytes, &[package_path.as_path()]);
+        total_pruned_packages += pre_prune.removed_packages;
+        total_pruned_bytes = total_pruned_bytes.saturating_add(pre_prune.freed_bytes);
+    }
 
     let fp_bytes = fingerprint_str_to_bytes16(&fingerprint);
     let mut writer =
@@ -359,6 +377,24 @@ fn precompile_all_assets_inner(
         Ok(writer.finish()?)
     })?;
 
+    if max_cache_bytes > 0 {
+        let post_prune =
+            prune_cache_dir_locked(&lock_dir, max_cache_bytes, &[package_path.as_path()]);
+        total_pruned_packages += post_prune.removed_packages;
+        total_pruned_bytes = total_pruned_bytes.saturating_add(post_prune.freed_bytes);
+        if post_prune.remaining_bytes > max_cache_bytes {
+            let pkg_mb = package_path
+                .metadata()
+                .map(|m| m.len())
+                .unwrap_or(post_prune.remaining_bytes) as f64
+                / (1024.0 * 1024.0);
+            warnings.push(format!(
+                "Compiled cache package ({pkg_mb:.1} MB) exceeds the configured cache limit ({} MB); older caches were cleared, and the active package was retained.",
+                config.max_cache_size_mb
+            ));
+        }
+    }
+
     if let Some(cb) = progress_callback {
         cb(ProgressReport::new(
             "prebake_manifest",
@@ -388,6 +424,8 @@ fn precompile_all_assets_inner(
         package_path: package_path.to_string_lossy().to_string(),
         cache_dir: cache_dir_str,
         warnings,
+        pruned_packages: total_pruned_packages,
+        pruned_bytes: total_pruned_bytes,
         profile: Some(profile),
     })
 }

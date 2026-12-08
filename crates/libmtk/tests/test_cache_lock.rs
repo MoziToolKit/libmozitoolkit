@@ -4,7 +4,7 @@ use std::process::Command;
 
 use libmtk::{
     acquire_cache_lock, cache_dir_stats, cache_lock_status, clear_cache_dir, precompile_all_assets,
-    CacheLockMode, MtkError, PrecompileConfig,
+    prune_cache_dir, touch_cache_package, CacheLockMode, MtkError, PrecompileConfig,
 };
 use mtk_resource::{MemoryPack, ResourcePackStack};
 
@@ -129,7 +129,14 @@ fn precompile_all_assets_respects_active_reader_lock() {
 
     let mut stack = ResourcePackStack::new();
     let mut pack = MemoryPack::new("TestVanilla");
-    pack.insert("assets/minecraft/textures/block/stone.png", vec![0u8; 4]);
+    let img = image::RgbaImage::from_pixel(16, 16, image::Rgba([128, 128, 128, 255]));
+    let mut png_bytes = Vec::new();
+    img.write_to(
+        &mut std::io::Cursor::new(&mut png_bytes),
+        image::ImageFormat::Png,
+    )
+    .unwrap();
+    pack.insert("assets/minecraft/textures/block/stone.png", png_bytes);
     pack.insert(
         "assets/minecraft/blockstates/stone.json",
         br#"{"variants":{}}"#.to_vec(),
@@ -201,4 +208,119 @@ except BlockingIOError:
             "another process must succeed once reader drops lock"
         );
     }
+}
+
+#[test]
+fn prune_cache_dir_evicts_oldest_mtkcache_by_lru_mtime_and_protects_locks() {
+    let dir = TempDir::new("cache_prune_lru");
+    let old_pkg = dir.path.join("old.mtkcache");
+    let mid_pkg = dir.path.join("mid.mtkcache");
+    let new_pkg = dir.path.join("new.mtkcache");
+
+    fs::write(&old_pkg, vec![1u8; 400]).unwrap();
+    fs::write(&mid_pkg, vec![2u8; 400]).unwrap();
+    fs::write(&new_pkg, vec![3u8; 400]).unwrap();
+
+    let now = std::time::SystemTime::now();
+    let t_old = now - std::time::Duration::from_secs(300);
+    let t_mid = now - std::time::Duration::from_secs(200);
+    let t_new = now - std::time::Duration::from_secs(100);
+    fs::File::options()
+        .write(true)
+        .open(&old_pkg)
+        .unwrap()
+        .set_modified(t_old)
+        .unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&mid_pkg)
+        .unwrap()
+        .set_modified(t_mid)
+        .unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&new_pkg)
+        .unwrap()
+        .set_modified(t_new)
+        .unwrap();
+
+    // Touching old_pkg makes it newest in LRU order, so mid_pkg becomes oldest!
+    touch_cache_package(&old_pkg);
+
+    // Budget = 900 bytes -> 1200 bytes > 900 bytes -> only mid_pkg (400B) should be evicted.
+    let stats = prune_cache_dir(&dir.path, 900).expect("prune succeeds");
+    assert_eq!(stats.removed_packages, 1);
+    assert_eq!(stats.freed_bytes, 400);
+    assert_eq!(stats.remaining_bytes, 800);
+    assert!(
+        !mid_pkg.exists(),
+        "oldest untouched package must be evicted"
+    );
+    assert!(old_pkg.exists(), "LRU-touched package must survive");
+    assert!(new_pkg.exists(), "newest package must survive");
+
+    // max_bytes == 0 disables pruning
+    let noop = prune_cache_dir(&dir.path, 0).expect("zero budget is no-op");
+    assert_eq!(noop.removed_packages, 0);
+    assert_eq!(noop.remaining_bytes, 800);
+
+    // Active shared reader lock blocks pruning
+    let _reader = acquire_cache_lock(&dir.path, false, "Live Sync").unwrap();
+    assert!(matches!(
+        prune_cache_dir(&dir.path, 100),
+        Err(MtkError::CacheLocked { .. })
+    ));
+}
+
+#[test]
+fn precompile_all_assets_enforces_max_cache_size_mb_and_keeps_new_package() {
+    let cache_dir = TempDir::new("cache_precompile_budget");
+    let stale_pkg = cache_dir.path.join("stale_big.mtkcache");
+    fs::write(&stale_pkg, vec![0xAAu8; 1024 * 1024]).unwrap();
+    let old_time = std::time::SystemTime::now() - std::time::Duration::from_secs(600);
+    fs::File::options()
+        .write(true)
+        .open(&stale_pkg)
+        .unwrap()
+        .set_modified(old_time)
+        .unwrap();
+
+    let mut stack = ResourcePackStack::new();
+    let mut pack = MemoryPack::new("TestVanilla");
+    let img = image::RgbaImage::from_pixel(16, 16, image::Rgba([128, 128, 128, 255]));
+    let mut png_bytes = Vec::new();
+    img.write_to(
+        &mut std::io::Cursor::new(&mut png_bytes),
+        image::ImageFormat::Png,
+    )
+    .unwrap();
+    pack.insert("assets/minecraft/textures/block/stone.png", png_bytes);
+    pack.insert(
+        "assets/minecraft/blockstates/stone.json",
+        br#"{"variants":{}}"#.to_vec(),
+    );
+    pack.insert(
+        "assets/minecraft/models/block/stone.json",
+        br#"{"elements":[]}"#.to_vec(),
+    );
+    stack.push_pack(Box::new(pack));
+
+    let cfg = PrecompileConfig {
+        max_atlas_width: 256,
+        max_atlas_height: 256,
+        atlas_category: "blocks".to_string(),
+        compile_atlas: true,
+        compile_models: true,
+        num_threads: Some(1),
+        max_cache_size_mb: 1,
+    };
+    let res = precompile_all_assets(&stack, &cache_dir.path, &cfg).expect("precompile succeeds");
+    assert!(res.success);
+    assert!(PathBuf::from(&res.package_path).is_file());
+    assert!(
+        !stale_pkg.exists(),
+        "stale cache exceeding 1 MiB cap must be evicted"
+    );
+    assert_eq!(res.pruned_packages, 1);
+    assert_eq!(res.pruned_bytes, 1024 * 1024);
 }
