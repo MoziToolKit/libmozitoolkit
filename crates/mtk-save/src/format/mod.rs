@@ -5,4 +5,4 @@ pub(crate) mod level;
 pub(crate) mod lz4;
 pub(crate) mod region;
 
-pub use level::LevelData;
+pub use level::{LevelData, PlayerLocation};

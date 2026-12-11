@@ -16,6 +16,7 @@ members = [
     "crates/mtk-package",
     "crates/libmtk",
     "crates/mtk-cli",
+    "crates/mtk-selector",
     "crates/mtk-testkit",
     "bindings/mtk-py",
     "bindings/mtk-jni",

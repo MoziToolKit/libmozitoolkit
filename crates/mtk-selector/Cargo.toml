@@ -1,0 +1,46 @@
+[package]
+name = "mtk-selector"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Standalone native 3D Minecraft save region selector with wgpu voxel viewport and egui HUD."
+
+[[bin]]
+name = "mtk-selector"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+mtk-core = { workspace = true }
+mtk-cull = { workspace = true }
+mtk-material = { workspace = true }
+mtk-model = { workspace = true }
+mtk-package = { workspace = true }
+mtk-save = { workspace = true }
+mtk-texture = { workspace = true }
+mtk-voxel = { workspace = true }
+mtk-voxel-storage = { workspace = true }
+libmtk = { workspace = true }
+
+bytemuck = { workspace = true, features = ["derive"] }
+clap = { workspace = true }
+crossbeam-channel = { workspace = true }
+glam = { workspace = true }
+rayon = { workspace = true }
+rustc-hash = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+# Native windowing, GPU rendering, and HUD
+egui = "0.33.3"
+egui-wgpu = "0.33.3"
+egui-winit = { version = "0.33.3", default-features = false, features = ["clipboard", "wayland", "x11"] }
+pollster = "1.0.3"
+wgpu = "27.0.1"
+winit = "0.30.12"

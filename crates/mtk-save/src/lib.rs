@@ -16,7 +16,7 @@ mod nbt;
 
 pub use entities::{decode_block_entity_nbt, decode_static_entity_nbt, FilledMapData};
 pub use error::SaveError;
-pub use format::LevelData;
+pub use format::{LevelData, PlayerLocation};
 pub use loader::{
     load_yefira_selection, normalize_dimension, resolve_world_directory, LoadedChunkWindow,
     PlannedExternalChunk, PlannedRegionFile, RegionBytes, RegionSelectionPlan, SaveBoxStreamLoader,

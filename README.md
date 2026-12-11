@@ -46,6 +46,7 @@
 | **[`mtk-py`](bindings/mtk-py)** | **P0 (当前重点)** | 基于 PyO3 的统一 Python 扩展模块 (`libmtk_py`)，提供通用 Buffer Protocol 内存视图，直供 [`MoziToolKit`](https://github.com/MoziToolKit/MoziToolKit) 消费 | [📖 `bindings/mtk-py/README.md`](bindings/mtk-py/README.md) |
 | **[`mtk-jni`](bindings/mtk-jni)** | **P0 (模组 JNI)** | 高性能 Java Native Interface 绑定 (`libmtk_jni`)，为 Minecraft 模组 ([`Yefira`](https://github.com/MoziToolKit/yefira)) 提供无锁原生 WebSocket 协同服务端 (`LiveSyncServer`)、xxHash64 权威指纹与极速基线分块流式推送 | [📖 `bindings/mtk-jni/README.md`](bindings/mtk-jni/README.md) |
 | **[`mtk-cli`](crates/mtk-cli)** | **P1 (工具链)** | 独立命令行工具 (`mtk`)，支持图集烘焙 (`atlas`)、模型烘焙/导出 (`model` / `export`)、CTM 测试 (`ctm`)、规则校验 (`verify`) 与性能基准 (`bench`) | [📖 `crates/mtk-cli/README.md`](crates/mtk-cli/README.md) |
+| **[`mtk-selector`](crates/mtk-selector)** | **P1 (桌面工具)** | 独立原生 3D 存档选区器 (`mtk-selector`，`winit` + `wgpu` + `egui`)，支持直读 `.mca`/`.mtkcache`、自动落地玩家位置、顶面正交与 Y 轴剖切、Undo/Redo、Blender 主题同步与显式 Apply 联动 | [📖 `crates/mtk-selector/README.md`](crates/mtk-selector/README.md) |
 | **[`mtk-testkit`](crates/mtk-testkit)** | **Dev (测试基建)** | 仅用于测试的资产解析器与内置 JSON fixtures（`publish = false`），统一真包位置发现与缺省跳过策略 | [📖 `crates/mtk-testkit/README.md`](crates/mtk-testkit/README.md) |
 | **[`mtk-wasm`](bindings/mtk-wasm)** | **P1 (Web 绑定)** | 基于 wasm-bindgen 的 WebAssembly 绑定（`WasmScenePackage` / `WasmAssetCache` / `WasmSaveWorld` / `WasmMesherConfig`），支持浏览器内 `.mtkscene` 与 `.mtkcache`+存档预览及 Three.js/WebGPU `TypedArray` 批量渲染 | [📖 `bindings/mtk-wasm/README.md`](bindings/mtk-wasm/README.md) |
 | **[`mtk-host-memory`](adapters/mtk-host-memory)** | **P0 (宿主内存)** | 宿主无关 raw slice → pointer 复制原语，无线程/核心/宿主 SDK 依赖 | [📖 `adapters/mtk-host-memory/README.md`](adapters/mtk-host-memory/README.md) |
@@ -59,6 +60,7 @@
 - 🤖 **[Agent 协作与开发规范 (`GEMINI.md`)](GEMINI.md)**：工作区协同、开发铁律、多工作区交互、Crate 新增/变更规约。
 - 📋 **[开发路线与 TODO 清单 (`TODO.md`)](TODO.md)**：阶段演进规划、核心算法与数据管道里程碑。
 - 🏛️ **[系统架构设计 (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md)**：分层拓扑、模块职责、数据流向。
+- 🧭 **[3D 存档选区器设计 (`docs/SELECTOR_DESIGN.md`)](docs/SELECTOR_DESIGN.md)**：`mtk-selector` 独立原生视口、Blender 主题同步与 IPC 协议规范。
 - 📖 **[API 抽象与全局契约手册 (`docs/API_REFERENCE.md`)](docs/API_REFERENCE.md)**：全局通用契约、坐标系规范、连续内存协议、错误体系。
 - 🔌 **[跨语言绑定与胶水层设计 (`docs/BINDINGS_DESIGN.md`)](docs/BINDINGS_DESIGN.md)**：Python Wheel、C-ABI FFI、WASM 规范与 Blender 对接范式。
 - 🧹 **[API 暴露面审计 (`docs/API_SURFACE_AUDIT.md`)](docs/API_SURFACE_AUDIT.md)**：零消费者 Python/Rust API 清单、过度复杂接口诊断与下一轮清理批次。

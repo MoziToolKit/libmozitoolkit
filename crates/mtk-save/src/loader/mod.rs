@@ -74,6 +74,65 @@ impl SaveLoader {
         LevelData::read_from_file(&level_dat)
     }
 
+    /// Reads last known player locations ordered by priority:
+    /// 1. Singleplayer `Data.Player` embedded inside `level.dat` (if present);
+    /// 2. `playerdata/<uuid>.dat` entries sorted by descending file modification time.
+    pub fn read_player_locations(path: &Path) -> Vec<crate::format::PlayerLocation> {
+        let mut results = Vec::new();
+        let Some(level_dat) = Self::find_level_dat(path) else {
+            return results;
+        };
+        if let Ok(level) = LevelData::read_from_file(&level_dat) {
+            if let Some(player) = level.player {
+                results.push(player);
+            }
+        }
+        let Some(world_root) = level_dat.parent() else {
+            return results;
+        };
+        let playerdata_dir = world_root.join("playerdata");
+        if !playerdata_dir.is_dir() {
+            return results;
+        }
+        let Ok(entries) = std::fs::read_dir(&playerdata_dir) else {
+            return results;
+        };
+        let mut candidates: Vec<(std::time::SystemTime, PathBuf, String)> = Vec::new();
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.extension().is_some_and(|ext| ext == "dat") && p.is_file() {
+                let stem = p
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let mtime = entry
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::UNIX_EPOCH);
+                candidates.push((mtime, p, stem));
+            }
+        }
+        candidates.sort_by_key(|a| std::cmp::Reverse(a.0));
+        for (_, dat_path, stem) in candidates {
+            if let Some(loc) = crate::format::level::read_player_dat_file(
+                &dat_path,
+                if stem.is_empty() { None } else { Some(stem) },
+            ) {
+                // Skip exact position duplicate of embedded singleplayer entry.
+                let is_dup = results.first().is_some_and(|first| {
+                    first.dimension == loc.dimension
+                        && (first.position[0] - loc.position[0]).abs() < 1e-3
+                        && (first.position[1] - loc.position[1]).abs() < 1e-3
+                        && (first.position[2] - loc.position[2]).abs() < 1e-3
+                });
+                if !is_dup {
+                    results.push(loc);
+                }
+            }
+        }
+        results
+    }
+
     /// Discovers all available dimensions in the specified world folder.
     pub fn discover_dimensions(save_dir: &Path) -> Vec<String> {
         let mut dims = Vec::new();

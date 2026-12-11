@@ -1,0 +1,108 @@
+//! Maps Blender `ThemePalette` colors into `egui::Visuals` and viewport accents.
+
+use egui::{Color32, CornerRadius, Stroke, Style, Visuals};
+
+use crate::protocol::ThemePalette;
+
+/// Converts normalized sRGB `[r, g, b, a]` into `egui::Color32`.
+#[inline]
+pub fn rgba_to_color32(c: [f32; 4]) -> Color32 {
+    let to_u8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    Color32::from_rgba_unmultiplied(to_u8(c[0]), to_u8(c[1]), to_u8(c[2]), to_u8(c[3]))
+}
+
+/// Builds an `egui::Visuals` matching the active Blender theme palette.
+pub fn build_egui_visuals(palette: &ThemePalette) -> Visuals {
+    let mut visuals = if palette.is_dark {
+        Visuals::dark()
+    } else {
+        Visuals::light()
+    };
+
+    let panel_bg = rgba_to_color32(palette.panel_bg);
+    let header_bg = rgba_to_color32(palette.panel_header);
+    let widget_bg = rgba_to_color32(palette.widget_bg);
+    let widget_active = rgba_to_color32(palette.widget_bg_active);
+    let widget_outline = rgba_to_color32(palette.widget_outline);
+    let text = rgba_to_color32(palette.text);
+    let text_active = rgba_to_color32(palette.text_active);
+    let accent = rgba_to_color32(palette.accent);
+    let error = rgba_to_color32(palette.error);
+    let warning = rgba_to_color32(palette.warning);
+
+    visuals.window_fill = panel_bg;
+    visuals.panel_fill = panel_bg;
+    visuals.extreme_bg_color = header_bg;
+    visuals.faint_bg_color = header_bg;
+    visuals.override_text_color = Some(text);
+    visuals.error_fg_color = error;
+    visuals.warn_fg_color = warning;
+    visuals.selection.bg_fill = accent;
+    visuals.selection.stroke = Stroke::new(1.0_f32, text_active);
+
+    let cr = CornerRadius::same(4);
+    visuals.window_corner_radius = CornerRadius::same(6);
+    visuals.window_stroke = Stroke::new(1.0_f32, widget_outline);
+
+    visuals.widgets.noninteractive.bg_fill = header_bg;
+    visuals.widgets.noninteractive.weak_bg_fill = header_bg;
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, widget_outline);
+    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, text);
+    visuals.widgets.noninteractive.corner_radius = cr;
+
+    visuals.widgets.inactive.bg_fill = widget_bg;
+    visuals.widgets.inactive.weak_bg_fill = widget_bg;
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, widget_outline);
+    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, text);
+    visuals.widgets.inactive.corner_radius = cr;
+
+    visuals.widgets.hovered.bg_fill = widget_active;
+    visuals.widgets.hovered.weak_bg_fill = widget_active;
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, accent);
+    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, text_active);
+    visuals.widgets.hovered.corner_radius = cr;
+
+    visuals.widgets.active.bg_fill = accent;
+    visuals.widgets.active.weak_bg_fill = accent;
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, text_active);
+    visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, text_active);
+    visuals.widgets.active.corner_radius = cr;
+
+    visuals
+}
+
+/// Applies the Blender theme palette and spacing to an `egui::Context`.
+pub fn apply_theme(ctx: &egui::Context, palette: &ThemePalette, ui_scale: f32) {
+    let mut style = Style {
+        visuals: build_egui_visuals(palette),
+        ..Style::default()
+    };
+    style.spacing.item_spacing = egui::vec2(6.0, 5.0);
+    style.spacing.button_padding = egui::vec2(8.0, 4.0);
+    ctx.set_style(style);
+    if ui_scale.is_finite() && ui_scale > 0.25 {
+        ctx.set_zoom_factor(ui_scale.clamp(0.5, 3.0));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_dark_and_light_blender_palettes() {
+        let dark = ThemePalette::default();
+        let v_dark = build_egui_visuals(&dark);
+        assert!(v_dark.dark_mode);
+        assert_eq!(v_dark.error_fg_color, rgba_to_color32(dark.error));
+
+        let light = ThemePalette {
+            is_dark: false,
+            panel_bg: [0.92, 0.92, 0.92, 0.95],
+            ..ThemePalette::default()
+        };
+        let v_light = build_egui_visuals(&light);
+        assert!(!v_light.dark_mode);
+        assert_eq!(v_light.panel_fill, rgba_to_color32(light.panel_bg));
+    }
+}

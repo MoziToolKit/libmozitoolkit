@@ -534,6 +534,7 @@ _INTERNAL_DEP_WHITELIST = {
     },
     # L3 hosts / tools / bindings.
     "mtk-cli": {"*"},
+    "mtk-selector": {"*"},
     "mtk-testkit": set(),
     "mtk-py": {"*"},
     "mtk-jni": {"mtk-model", "mtk-save", "mtk-sync"},

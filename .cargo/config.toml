@@ -48,5 +48,9 @@ build-all-py-dev = "build -p mtk-py -p mtk-blender-dna-py --features mtk-py/exte
 build-jni = "build --release -p mtk-jni"
 build-jni-dev = "build -p mtk-jni"
 
+# Standalone 3D Save Selector desktop binary (mtk-selector)
+build-selector = "build --release -p mtk-selector"
+build-selector-dev = "build -p mtk-selector"
+
 
 
