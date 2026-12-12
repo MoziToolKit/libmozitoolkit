@@ -350,14 +350,14 @@ impl SelectorApp {
 
     fn focus_active_selection(&mut self) {
         if let Some(ref sel) = self.state.selection {
-            self.camera.frame_box(sel);
+            self.camera.animate_frame_box(sel);
         } else if let Some(player) = self.state.players.first().cloned() {
-            self.camera.focus_player(player.position, player.rotation);
-            self.state.view_mode = self.camera.mode;
+            self.camera
+                .animate_focus_player(player.position, player.rotation);
         } else {
             let sp = self.state.level_data.spawn;
-            self.camera.target = Vec3::new(sp.x as f32, sp.y as f32, sp.z as f32);
-            self.camera.distance = 48.0;
+            self.camera
+                .animate_focus(Vec3::new(sp.x as f32, sp.y as f32, sp.z as f32), 48.0);
         }
     }
 
@@ -414,24 +414,23 @@ impl SelectorApp {
             UiAction::FocusPlayer(idx) => {
                 if let Some(player) = self.state.players.get(idx).cloned() {
                     self.state.switch_dimension(player.dimension.clone());
-                    self.camera.focus_player(player.position, player.rotation);
-                    self.state.view_mode = self.camera.mode;
+                    self.camera
+                        .animate_focus_player(player.position, player.rotation);
                 }
             }
             UiAction::FocusSpawn => {
                 let sp = self.state.level_data.spawn;
-                self.camera.target = Vec3::new(sp.x as f32, sp.y as f32, sp.z as f32);
-                self.camera.distance = 48.0;
+                self.camera
+                    .animate_focus(Vec3::new(sp.x as f32, sp.y as f32, sp.z as f32), 48.0);
             }
             UiAction::SetViewMode(mode) => {
-                self.state.view_mode = mode;
-                self.camera.set_mode(mode);
+                self.camera.animate_to_mode(mode);
             }
             UiAction::LoadYefira => {
                 if let Some(yef) = load_yefira_selection(&self.state.config.world_dir) {
                     let sel =
                         SelectionBox::from_corners(yef.dimension, yef.min_coord, yef.max_coord);
-                    self.camera.frame_box(&sel);
+                    self.camera.animate_frame_box(&sel);
                     self.state.set_selection(sel);
                 }
             }
@@ -442,6 +441,10 @@ impl SelectorApp {
         let now = Instant::now();
         let dt = (now - self.last_frame_time).as_secs_f32().clamp(0.001, 0.1);
         self.last_frame_time = now;
+
+        // 0. Advance Blender-style SmoothView / startup inertial camera transitions.
+        self.camera.update_transition(dt);
+        self.state.view_mode = self.camera.mode;
 
         // 1. Poll IPC messages from Blender host.
         if let Some(ref ipc) = self.ipc {
@@ -671,6 +674,8 @@ impl ApplicationHandler for SelectorApp {
                 self.assets = None;
                 self.window = Some(window);
                 self.egui_state = Some(egui_state);
+                self.last_frame_time = Instant::now();
+                self.camera.start_intro_settle();
             }
             Err(err) => {
                 eprintln!("[mtk-selector] GPU initialization failed: {err}");
@@ -838,6 +843,7 @@ impl ApplicationHandler for SelectorApp {
                 match button {
                     MouseButton::Middle => {
                         if pressed && !egui_consumed {
+                            self.camera.cancel_transition();
                             self.last_scroll_depth = None;
                             self.orbit_anchor = None;
                             self.pending_ortho_orbit_pivot = None;
@@ -880,6 +886,7 @@ impl ApplicationHandler for SelectorApp {
                             if self.state.cancel_active_gesture() {
                                 return;
                             }
+                            self.camera.cancel_transition();
                             self.last_scroll_depth = None;
                             self.last_cursor_pos = Some(self.cursor_pos);
                             self.nav_drag = NavDragMode::Fly;
@@ -962,12 +969,14 @@ impl ApplicationHandler for SelectorApp {
                 if let Some(steps) =
                     normalize_wheel_steps(delta, self.scale_factor(), self.modifiers.shift_key())
                 {
+                    self.camera.cancel_transition();
                     let factor = WHEEL_ZOOM_FACTOR.powf(-steps);
                     self.zoom_at_cursor(factor);
                 }
             }
             WindowEvent::PinchGesture { delta, .. } if !egui_consumed => {
                 if delta.is_finite() && delta.abs() > 1e-5 {
+                    self.camera.cancel_transition();
                     let factor = (-(delta as f32)).exp().clamp(0.75, 1.33);
                     self.zoom_at_cursor(factor);
                 }
@@ -1008,8 +1017,7 @@ impl ApplicationHandler for SelectorApp {
                                 self.focus_active_selection();
                             }
                             KeyCode::KeyT | KeyCode::Numpad7 if !cmd_or_ctrl => {
-                                let next = self.camera.toggle_top_down();
-                                self.state.view_mode = next;
+                                self.camera.toggle_top_down_smooth();
                             }
                             KeyCode::Escape => {
                                 self.state.cancel_active_gesture();

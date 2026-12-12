@@ -15,6 +15,57 @@ pub const MAX_DISTANCE: f32 = 3600.0;
 const ORBIT_SENSITIVITY_RAD_PER_PX: f32 = 0.4_f32 * (std::f32::consts::PI / 180.0);
 /// Blender exact discrete wheel zoom step (`1.2x` out / `1/1.2x` in, `view3d_navigate_view_zoom.cc`).
 pub const WHEEL_ZOOM_FACTOR: f32 = 1.2;
+/// Top-down near-vertical pitch used during `Perspective3D <-> TopDownOrtho` transitions.
+const TOP_DOWN_TRANSITION_PITCH: f32 = std::f32::consts::FRAC_PI_2 - 1e-3;
+/// Default Blender-style smooth view duration for mode switches & focus glides (seconds).
+const SMOOTH_VIEW_DURATION_SECS: f32 = 0.28;
+/// Subtle inertial landing duration when opening a world (seconds).
+const INTRO_SETTLE_DURATION_SECS: f32 = 0.75;
+
+/// Easing curve for smooth camera transitions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TransitionEasing {
+    /// Blender `SmoothView` cubic smoothstep (`3t² - 2t³`, `view3d_navigate_smoothview.cc:520`).
+    SmoothStep,
+    /// Inertial deceleration (`1 - (1 - t)³`) for initial world load settle.
+    EaseOutCubic,
+}
+
+impl TransitionEasing {
+    #[inline]
+    fn eval(self, t: f32) -> f32 {
+        let t = t.clamp(0.0, 1.0);
+        match self {
+            Self::SmoothStep => t * t * (3.0 - 2.0 * t),
+            Self::EaseOutCubic => {
+                let inv = 1.0 - t;
+                1.0 - inv * inv * inv
+            }
+        }
+    }
+}
+
+/// Active smooth camera transition (Blender `SmoothView3DStore` equivalent).
+#[derive(Debug, Clone)]
+struct CameraTransition {
+    src_target: Vec3,
+    dst_target: Vec3,
+    src_distance: f32,
+    dst_distance: f32,
+    src_yaw: f32,
+    yaw_delta: f32,
+    src_pitch: f32,
+    dst_pitch: f32,
+    src_ortho_blend: f32,
+    dst_ortho_blend: f32,
+    /// Target mode applied when the transition finishes (`TopDownOrtho` switches at `t = 1.0`).
+    final_mode: ViewMode,
+    /// Final `distance` committed when settling into `TopDownOrtho` (matched to visible height).
+    final_ortho_distance: Option<f32>,
+    elapsed: f32,
+    duration: f32,
+    easing: TransitionEasing,
+}
 
 /// Drift-free snapshot captured at the start of an Auto-Depth orbit drag
 /// (mirrors Blender's `ViewOpsData::init` + `dyn_ofs` in `view3d_navigate.cc`).
@@ -96,6 +147,11 @@ pub struct SelectorCamera {
     saved_3d_pitch: f32,
     /// Active view mode.
     pub mode: ViewMode,
+    /// Homogeneous projection blend (`0.0` = pure perspective, `1.0` = pure orthographic) used
+    /// during smooth `Perspective3D <-> TopDownOrtho` transitions for zero-snap framing.
+    ortho_blend: f32,
+    /// Active smooth camera transition (canceled immediately on manual navigation input).
+    transition: Option<CameraTransition>,
 }
 
 impl SelectorCamera {
@@ -109,7 +165,284 @@ impl SelectorCamera {
             saved_3d_yaw: 0.65,
             saved_3d_pitch: 0.62,
             mode: ViewMode::Perspective3D,
+            ortho_blend: 0.0,
+            transition: None,
         }
+    }
+
+    /// Returns the intended view mode (reflects the destination mode while a transition is in flight).
+    #[inline]
+    pub fn intended_mode(&self) -> ViewMode {
+        self.transition
+            .as_ref()
+            .map(|tr| tr.final_mode)
+            .unwrap_or(self.mode)
+    }
+
+    /// Cancels any active smooth transition immediately, keeping the current interpolated pose.
+    pub fn cancel_transition(&mut self) {
+        if self.transition.take().is_some() && self.mode == ViewMode::Perspective3D {
+            self.ortho_blend = 0.0;
+        }
+    }
+
+    /// Advances any active smooth transition by `dt` seconds. Returns `true` if still animating.
+    pub fn update_transition(&mut self, dt: f32) -> bool {
+        let Some(mut tr) = self.transition.take() else {
+            return false;
+        };
+        tr.elapsed += dt.max(0.0);
+        let raw_t = if tr.duration > 1e-4 {
+            (tr.elapsed / tr.duration).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+
+        if raw_t >= 1.0 {
+            self.target = tr.dst_target;
+            match tr.final_mode {
+                ViewMode::TopDownOrtho => {
+                    self.mode = ViewMode::TopDownOrtho;
+                    self.distance = tr
+                        .final_ortho_distance
+                        .unwrap_or(tr.dst_distance)
+                        .clamp(MIN_DISTANCE, MAX_DISTANCE);
+                    self.yaw = 0.0;
+                    self.pitch = std::f32::consts::FRAC_PI_2 - 1e-4;
+                    self.ortho_blend = 0.0;
+                }
+                ViewMode::Perspective3D => {
+                    self.mode = ViewMode::Perspective3D;
+                    self.distance = tr.dst_distance.clamp(MIN_DISTANCE, MAX_DISTANCE);
+                    self.yaw = tr.src_yaw + tr.yaw_delta;
+                    self.pitch = tr.dst_pitch.clamp(-1.52, 1.52);
+                    self.saved_3d_yaw = self.yaw;
+                    self.saved_3d_pitch = self.pitch;
+                    self.ortho_blend = 0.0;
+                }
+            }
+            return false;
+        }
+
+        let k = tr.easing.eval(raw_t);
+        self.target = tr.src_target.lerp(tr.dst_target, k);
+        self.distance = (tr.src_distance + (tr.dst_distance - tr.src_distance) * k)
+            .clamp(MIN_DISTANCE, MAX_DISTANCE);
+        self.yaw = tr.src_yaw + tr.yaw_delta * k;
+        self.pitch = (tr.src_pitch + (tr.dst_pitch - tr.src_pitch) * k)
+            .clamp(-1.52, TOP_DOWN_TRANSITION_PITCH);
+        self.ortho_blend =
+            (tr.src_ortho_blend + (tr.dst_ortho_blend - tr.src_ortho_blend) * k).clamp(0.0, 1.0);
+        self.transition = Some(tr);
+        true
+    }
+
+    /// Starts a subtle inertial settle animation from a small angular/distance offset into the
+    /// initial landing pose right when the selector window first appears.
+    pub fn start_intro_settle(&mut self) {
+        if self.mode != ViewMode::Perspective3D {
+            return;
+        }
+        let dst_target = self.target;
+        let dst_distance = self.distance.clamp(MIN_DISTANCE, MAX_DISTANCE);
+        let dst_yaw = self.yaw;
+        let dst_pitch = self.pitch.clamp(-1.45, 1.45);
+
+        let src_yaw = dst_yaw - 0.18;
+        let src_pitch = (dst_pitch + 0.08).clamp(-1.45, 1.45);
+        let src_distance = (dst_distance * 1.16).clamp(MIN_DISTANCE, MAX_DISTANCE);
+
+        self.yaw = src_yaw;
+        self.pitch = src_pitch;
+        self.distance = src_distance;
+        self.ortho_blend = 0.0;
+        self.saved_3d_yaw = dst_yaw;
+        self.saved_3d_pitch = dst_pitch;
+
+        self.transition = Some(CameraTransition {
+            src_target: dst_target,
+            dst_target,
+            src_distance,
+            dst_distance,
+            src_yaw,
+            yaw_delta: shortest_angle_delta(src_yaw, dst_yaw),
+            src_pitch,
+            dst_pitch,
+            src_ortho_blend: 0.0,
+            dst_ortho_blend: 0.0,
+            final_mode: ViewMode::Perspective3D,
+            final_ortho_distance: None,
+            elapsed: 0.0,
+            duration: INTRO_SETTLE_DURATION_SECS,
+            easing: TransitionEasing::EaseOutCubic,
+        });
+    }
+
+    /// Smoothly transitions between `Perspective3D` and `TopDownOrtho` (Blender `Numpad 7` SmoothView),
+    /// matching visible framing and blending perspective <-> orthographic projection seamlessly.
+    pub fn animate_to_mode(&mut self, target_mode: ViewMode) {
+        if self.intended_mode() == target_mode && self.transition.is_none() {
+            return;
+        }
+        let tan_half = (self.fov_y * 0.5).tan();
+
+        match target_mode {
+            ViewMode::TopDownOrtho => {
+                // Only remember the user's 3D orientation if we aren't already mid-transition to TopDown.
+                let already_heading_top = self
+                    .transition
+                    .as_ref()
+                    .is_some_and(|tr| tr.final_mode == ViewMode::TopDownOrtho);
+                if self.mode == ViewMode::Perspective3D && !already_heading_top {
+                    self.saved_3d_yaw = self.yaw;
+                    self.saved_3d_pitch = self.pitch.clamp(-1.45, 1.45);
+                }
+                if self.mode == ViewMode::TopDownOrtho {
+                    self.transition = None;
+                    self.ortho_blend = 0.0;
+                    return;
+                }
+
+                let desired_hh = (self.distance * tan_half).clamp(MIN_DISTANCE, 2200.0);
+                let dst_ortho_dist = (desired_hh / 0.65).clamp(MIN_DISTANCE, MAX_DISTANCE);
+                let matched_persp_dist = (desired_hh / tan_half).clamp(MIN_DISTANCE, MAX_DISTANCE);
+
+                self.transition = Some(CameraTransition {
+                    src_target: self.target,
+                    dst_target: self.target,
+                    src_distance: self.distance,
+                    dst_distance: matched_persp_dist,
+                    src_yaw: self.yaw,
+                    yaw_delta: shortest_angle_delta(self.yaw, 0.0),
+                    src_pitch: self.pitch,
+                    dst_pitch: TOP_DOWN_TRANSITION_PITCH,
+                    src_ortho_blend: self.ortho_blend,
+                    dst_ortho_blend: 1.0,
+                    final_mode: ViewMode::TopDownOrtho,
+                    final_ortho_distance: Some(dst_ortho_dist),
+                    elapsed: 0.0,
+                    duration: SMOOTH_VIEW_DURATION_SECS,
+                    easing: TransitionEasing::SmoothStep,
+                });
+            }
+            ViewMode::Perspective3D => {
+                if self.mode == ViewMode::TopDownOrtho {
+                    // Enter Perspective3D at ortho_blend = 1.0 with exact matching framing (0-px pop).
+                    let hh = self.ortho_half_height();
+                    let matched_persp_dist = (hh / tan_half).clamp(MIN_DISTANCE, MAX_DISTANCE);
+                    self.mode = ViewMode::Perspective3D;
+                    self.yaw = 0.0;
+                    self.pitch = TOP_DOWN_TRANSITION_PITCH;
+                    self.distance = matched_persp_dist;
+                    self.ortho_blend = 1.0;
+                }
+
+                let dst_yaw = self.saved_3d_yaw;
+                let dst_pitch = self.saved_3d_pitch.clamp(-1.45, 1.45);
+
+                self.transition = Some(CameraTransition {
+                    src_target: self.target,
+                    dst_target: self.target,
+                    src_distance: self.distance,
+                    dst_distance: self.distance,
+                    src_yaw: self.yaw,
+                    yaw_delta: shortest_angle_delta(self.yaw, dst_yaw),
+                    src_pitch: self.pitch,
+                    dst_pitch,
+                    src_ortho_blend: self.ortho_blend,
+                    dst_ortho_blend: 0.0,
+                    final_mode: ViewMode::Perspective3D,
+                    final_ortho_distance: None,
+                    elapsed: 0.0,
+                    duration: SMOOTH_VIEW_DURATION_SECS,
+                    easing: TransitionEasing::SmoothStep,
+                });
+            }
+        }
+    }
+
+    /// Smoothly toggles between `Perspective3D` and `TopDownOrtho`.
+    pub fn toggle_top_down_smooth(&mut self) -> ViewMode {
+        let next = match self.intended_mode() {
+            ViewMode::Perspective3D => ViewMode::TopDownOrtho,
+            ViewMode::TopDownOrtho => ViewMode::Perspective3D,
+        };
+        self.animate_to_mode(next);
+        next
+    }
+
+    /// Smoothly glides the camera to a new `(target, distance)` while preserving current orientation
+    /// and mode (Blender `Frame Selected` SmoothView).
+    pub fn animate_focus(&mut self, dst_target: Vec3, dst_distance: f32) {
+        let dst_distance = dst_distance.clamp(MIN_DISTANCE, MAX_DISTANCE);
+        let final_mode = self.mode;
+        self.transition = Some(CameraTransition {
+            src_target: self.target,
+            dst_target,
+            src_distance: self.distance,
+            dst_distance,
+            src_yaw: self.yaw,
+            yaw_delta: 0.0,
+            src_pitch: self.pitch,
+            dst_pitch: self.pitch,
+            src_ortho_blend: self.ortho_blend,
+            dst_ortho_blend: 0.0,
+            final_mode,
+            final_ortho_distance: (final_mode == ViewMode::TopDownOrtho).then_some(dst_distance),
+            elapsed: 0.0,
+            duration: SMOOTH_VIEW_DURATION_SECS,
+            easing: TransitionEasing::SmoothStep,
+        });
+    }
+
+    /// Smoothly glides to frame a selection box comfortably in the viewport.
+    pub fn animate_frame_box(&mut self, selection: &SelectionBox) {
+        let dst_target = selection.center();
+        let extent = selection.aabb_max() - selection.aabb_min();
+        let radius = (extent.length() * 0.5).max(8.0);
+        let dst_distance = (radius * 2.1).clamp(12.0, 1500.0);
+        self.animate_focus(dst_target, dst_distance);
+    }
+
+    /// Smoothly glides to focus a player's saved position and look direction in 3D Perspective.
+    pub fn animate_focus_player(&mut self, pos: [f64; 3], rotation: [f32; 2]) {
+        let player_pos = Vec3::new(pos[0] as f32, pos[1] as f32 + 1.6, pos[2] as f32);
+        let mc_yaw = rotation[0].to_radians();
+        let look_dir = Vec3::new(-mc_yaw.sin(), 0.0, mc_yaw.cos()).normalize_or_zero();
+        let dst_target = player_pos + look_dir * 8.0;
+        let dst_yaw = (-look_dir.x).atan2(-look_dir.z);
+        let dst_pitch = 0.55;
+        let dst_distance = 42.0;
+
+        if self.mode == ViewMode::TopDownOrtho {
+            let tan_half = (self.fov_y * 0.5).tan();
+            let hh = self.ortho_half_height();
+            self.mode = ViewMode::Perspective3D;
+            self.yaw = 0.0;
+            self.pitch = TOP_DOWN_TRANSITION_PITCH;
+            self.distance = (hh / tan_half).clamp(MIN_DISTANCE, MAX_DISTANCE);
+            self.ortho_blend = 1.0;
+        }
+        self.saved_3d_yaw = dst_yaw;
+        self.saved_3d_pitch = dst_pitch;
+
+        self.transition = Some(CameraTransition {
+            src_target: self.target,
+            dst_target,
+            src_distance: self.distance,
+            dst_distance,
+            src_yaw: self.yaw,
+            yaw_delta: shortest_angle_delta(self.yaw, dst_yaw),
+            src_pitch: self.pitch,
+            dst_pitch,
+            src_ortho_blend: self.ortho_blend,
+            dst_ortho_blend: 0.0,
+            final_mode: ViewMode::Perspective3D,
+            final_ortho_distance: None,
+            elapsed: 0.0,
+            duration: SMOOTH_VIEW_DURATION_SECS,
+            easing: TransitionEasing::SmoothStep,
+        });
     }
 
     /// Positions the camera to look at a player's last location using their look yaw/pitch.
@@ -135,8 +468,10 @@ impl SelectorCamera {
         self.distance = (radius * 2.1).clamp(12.0, 1500.0);
     }
 
-    /// Switches between 3D Perspective and Top-Down Orthographic surface views.
+    /// Switches between 3D Perspective and Top-Down Orthographic surface views immediately.
     pub fn set_mode(&mut self, mode: ViewMode) {
+        self.transition = None;
+        self.ortho_blend = 0.0;
         if self.mode == mode {
             return;
         }
@@ -154,16 +489,6 @@ impl SelectorCamera {
                 self.mode = ViewMode::Perspective3D;
             }
         }
-    }
-
-    /// Toggles between 3D Perspective and Top-Down Orthographic views.
-    pub fn toggle_top_down(&mut self) -> ViewMode {
-        let next = match self.mode {
-            ViewMode::Perspective3D => ViewMode::TopDownOrtho,
-            ViewMode::TopDownOrtho => ViewMode::Perspective3D,
-        };
-        self.set_mode(next);
-        next
     }
 
     /// Camera eye position in Minecraft world space.
@@ -372,10 +697,24 @@ impl SelectorCamera {
     }
 
     /// Projection matrix (wgpu `[0..1]` depth range).
+    /// Supports seamless homogeneous perspective <-> orthographic blending during smooth transitions.
     pub fn proj_matrix(&self, aspect: f32) -> Mat4 {
         let aspect = aspect.max(0.05);
         match self.mode {
-            ViewMode::Perspective3D => perspective_rh_zo(self.fov_y, aspect, 0.25, 8192.0),
+            ViewMode::Perspective3D => {
+                let p_persp = perspective_rh_zo(self.fov_y, aspect, 0.25, 8192.0);
+                if self.ortho_blend <= 1e-4 {
+                    return p_persp;
+                }
+                let hh = (self.distance * (self.fov_y * 0.5).tan()).max(MIN_DISTANCE);
+                let hw = hh * aspect;
+                // Scale P_ortho homogeneously by `self.distance` so points on the target plane
+                // (`z_view = -distance`) keep identical clip_w & exact 1:1 screen scale for all b in [0, 1].
+                let p_ortho_scaled =
+                    orthographic_rh_zo(-hw, hw, -hh, hh, 0.25, 8192.0) * self.distance;
+                let b = self.ortho_blend.clamp(0.0, 1.0);
+                p_persp * (1.0 - b) + p_ortho_scaled * b
+            }
             ViewMode::TopDownOrtho => {
                 let hh = self.ortho_half_height();
                 let hw = hh * aspect;
@@ -511,6 +850,16 @@ impl SelectorCamera {
             dir: (far - near).normalize_or_zero(),
         }
     }
+}
+
+#[inline]
+fn shortest_angle_delta(from: f32, to: f32) -> f32 {
+    let tau = std::f32::consts::TAU;
+    let mut diff = (to - from).rem_euclid(tau);
+    if diff > std::f32::consts::PI {
+        diff -= tau;
+    }
+    diff
 }
 
 fn look_at_rh(eye: Vec3, center: Vec3, up: Vec3) -> Mat4 {
@@ -719,5 +1068,61 @@ mod tests {
             (ortho_after - ortho_before).length() < 0.5,
             "ortho zoom-to-mouse drifted: before={ortho_before:?}, after={ortho_after:?}"
         );
+    }
+
+    #[test]
+    fn intro_settle_eases_into_exact_landing_pose() {
+        let mut cam = SelectorCamera::new(Vec3::new(10.0, 64.0, -20.0), 50.0);
+        let landing_yaw = cam.yaw;
+        let landing_pitch = cam.pitch;
+        let landing_dist = cam.distance;
+
+        cam.start_intro_settle();
+        assert!((cam.yaw - landing_yaw).abs() > 0.1);
+        assert!(cam.distance > landing_dist);
+
+        // Mid-way through intro: still animating and strictly between start and end.
+        assert!(cam.update_transition(INTRO_SETTLE_DURATION_SECS * 0.5));
+        assert!((cam.yaw - landing_yaw).abs() < 0.1);
+
+        // Completion lands exactly on the initial target pose.
+        assert!(!cam.update_transition(INTRO_SETTLE_DURATION_SECS));
+        assert!((cam.yaw - landing_yaw).abs() < 1e-4);
+        assert!((cam.pitch - landing_pitch).abs() < 1e-4);
+        assert!((cam.distance - landing_dist).abs() < 1e-3);
+    }
+
+    #[test]
+    fn smooth_persp_to_top_down_ortho_preserves_framing_and_shortest_arc() {
+        let mut cam = SelectorCamera::new(Vec3::new(32.0, 70.0, -48.0), 80.0);
+        // Set yaw near 2π - 0.2 so shortest arc to 0.0 is +0.2 rad (not -6.08 rad).
+        cam.yaw = std::f32::consts::TAU - 0.2;
+        cam.pitch = 0.6;
+        let expected_hh = cam.distance * (cam.fov_y * 0.5).tan();
+
+        cam.animate_to_mode(ViewMode::TopDownOrtho);
+        assert_eq!(cam.intended_mode(), ViewMode::TopDownOrtho);
+        assert_eq!(cam.mode, ViewMode::Perspective3D);
+
+        // Mid-transition: yaw moves forward across 2π (shortest arc), ortho_blend is ~0.5,
+        // and projection matrix remains invertible & finite.
+        assert!(cam.update_transition(SMOOTH_VIEW_DURATION_SECS * 0.5));
+        assert!(cam.ortho_blend > 0.4 && cam.ortho_blend < 0.6);
+        let mid_vp = cam.view_proj(16.0 / 9.0);
+        assert!(mid_vp.determinant().abs() > 1e-6);
+
+        // Finish transition into TopDownOrtho with matching visible half-height.
+        assert!(!cam.update_transition(SMOOTH_VIEW_DURATION_SECS));
+        assert_eq!(cam.mode, ViewMode::TopDownOrtho);
+        assert!((cam.ortho_half_height() - expected_hh).abs() < 0.1);
+
+        // Toggle back to Perspective3D: restores saved 3D pitch & yaw smoothly.
+        cam.toggle_top_down_smooth();
+        assert_eq!(cam.intended_mode(), ViewMode::Perspective3D);
+        assert_eq!(cam.mode, ViewMode::Perspective3D);
+        assert!(!cam.update_transition(SMOOTH_VIEW_DURATION_SECS * 1.1));
+        assert!((cam.pitch - 0.6).abs() < 1e-3);
+        assert!(shortest_angle_delta(cam.yaw, std::f32::consts::TAU - 0.2).abs() < 1e-3);
+        assert_eq!(cam.ortho_blend, 0.0);
     }
 }
