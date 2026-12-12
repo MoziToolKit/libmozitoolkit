@@ -17,7 +17,7 @@
 
 - **本工作区职责**：纯 Rust 实现的通用 3D/体素几何处理核心引擎，纯数据输入输出 (Data-in, Data-out)、宿主无关 (Host-Agnostic)、高性能无头计算。
 - **协同边界**：
-  - 为相对路径 `../MoziToolKit` (Blender Addon) 提供 `libmtk_py` (`bindings/mtk-py`) 与 `libmtk_blender_dna` (`adapters/blender/mtk-blender-dna-py`)；
+  - 为相对路径 `../MoziToolKit` (Blender Addon) 提供 `libmtk_py` (`bindings/mtk-py`)、`libmtk_blender_dna` (`adapters/blender/mtk-blender-dna-py`) 与 `libmtk_selector` (`crates/mtk-selector/python/libmtk_selector`，`py3-none-<platform>` wheel 内嵌 `mtk-selector` 原生二进制与宿主无关 IPC 启动器)；
   - 为相对路径 `../yefira` (Minecraft 服务端模组) 提供 `libmtk_jni` (`bindings/mtk-jni`) 原生 JNI 绑定与 RFC v3.1/v3.2 权威实时协同服务端引擎 (`LiveSyncServer`)；
   - 与 `../yefira` 共享 RFC v3.1 / v3.2 协议二进制体素编解码标准与 xxHash64 权威指纹 SSOT。
 - **无兼容承诺（内部接口与派生缓存）**：本仓库的 Python API、Rust API、`.mtkcache` 派生缓存、`yefira` 线协议与配置结构均按“源码级同步升级”处理；唯一例外是面向用户归档/分发的 `.mtkscene` 场景交换格式（见规则 1 与规则 6 的只读向下兼容契约）。接口变更时直接修改消费者，不保留旧入口。
@@ -191,13 +191,14 @@ PYTHONPATH=../MoziToolKit/dev/lib uv run --directory ../MoziToolKit pytest ../li
 
 | 契约维度 | 唯一事实源 (SSOT) | 必须同步的对端 / 检查点 | 何时递增 |
 | :--- | :--- | :--- | :--- |
-| **包 / Wheel 基础版本 & 滚动时间戳** | `Cargo.toml` `[workspace.package].version` + `tools/wheel_version.py` | `bindings/mtk-py/pyproject.toml`、`adapters/blender/mtk-blender-dna-py/pyproject.toml`；打包态由 `../MoziToolKit/build.py` 写入 `build_info.json`（`.dev<unix_ts>` 精确锁死） | 发版 / 滚动 CI 自动打 `.dev<unix_ts>` |
+| **包 / Wheel 基础版本 & 滚动时间戳** | `Cargo.toml` `[workspace.package].version` + `tools/wheel_version.py` | `bindings/mtk-py/pyproject.toml`、`adapters/blender/mtk-blender-dna-py/pyproject.toml`、`crates/mtk-selector/python/pyproject.toml`、`crates/mtk-selector/python/libmtk_selector/_version.py`；打包态由 `../MoziToolKit/build.py` 写入 `build_info.json`（`.dev<unix_ts>` 精确锁死） | 发版 / 滚动 CI 自动打 `.dev<unix_ts>` |
 | **容器帧头版本** | `crates/mtk-package/src/container/header.rs` (`CURRENT_VERSION_MAJOR` / `MINOR`) | `.mtkcache` / `.mtkscene` 读写器 | 容器 64B Header / TOC 二进制结构变化 |
 | **资产缓存载荷版本** | `crates/mtk-package/src/schema/manifest.rs` (`ASSET_CACHE_FORMAT_VERSION`) | `mtk_package::ASSET_CACHE_FORMAT_VERSION`（禁止再派生别名） | `.mtkcache` 烘焙产物语义或布局变化 |
 | **场景交换包载荷版本** | `crates/mtk-package/src/schema/manifest.rs` (`MIN_SUPPORTED_SCENE_FORMAT_VERSION`, `SCENE_PACKAGE_FORMAT_VERSION`) | `mtk_package::{MIN_SUPPORTED_SCENE_FORMAT_VERSION, SCENE_PACKAGE_FORMAT_VERSION}` | `.mtkscene` 稀疏体素/模型/Atlas 载荷变化（读取支持 `[MIN..=CURRENT]`，写入恒为 `CURRENT`） |
 | **Live Sync 线协议版本** | `crates/mtk-sync/src/protocol/constants.rs` (`PROTOCOL_VERSION`) | `../yefira/.../WebSocketIntegrationTest.java`、`../yefira/scripts/verify_runtime.py` | WebSocket 二进制帧头 / Opcode / 载荷变化 |
 | **Python 核心 API 合同** | `bindings/mtk-py/src/lib.rs` (`API_VERSION`) | `../MoziToolKit/bridge/engine.py` (`REQUIRED_API_VERSION`) | `libmtk_py` 导出符号或签名不兼容变更（本地开发态防呆） |
 | **Python DNA 适配器 API 合同** | `adapters/blender/mtk-blender-dna-py/src/lib.rs` (`API_VERSION`) | `../MoziToolKit/bridge/engine.py` (`REQUIRED_DNA_API_VERSION`) | `libmtk_blender_dna` 导出符号或签名不兼容变更 |
+| **Python 3D 选区器 Wheel API 合同** | `crates/mtk-selector/python/libmtk_selector/__init__.py` (`_API_VERSION`) | `../MoziToolKit/bridge/engine.py` (`REQUIRED_SELECTOR_API_VERSION`) | `libmtk_selector` 导出符号或 IPC 协议不兼容变更 |
 | **JNI 原生 ABI 签名** | `bindings/mtk-jni/src/lib.rs` (`ABI_SIGNATURE`) | `../yefira/common-core/.../NativeSync.java` (`EXPECTED_ABI_SIGNATURE`) | `NativeSync` JNI 签名或结构体内存布局变化 |
 
 ---

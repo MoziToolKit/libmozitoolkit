@@ -1,0 +1,12 @@
+[project]
+name = "libmtk_selector"
+version = "2.0.0"
+description = "Host-agnostic Python launcher and IPC client for the mtk-selector 3D Minecraft save selector"
+requires-python = ">=3.10"
+license = { text = "GPL-3.0-or-later" }
+classifiers = [
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Topic :: Multimedia :: Graphics :: 3D Modeling",
+]

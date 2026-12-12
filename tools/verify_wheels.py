@@ -6,7 +6,7 @@ Used by the wheel release workflow as a release gate, and useful locally:
 
     python tools/verify_wheels.py dist
     python tools/verify_wheels.py target/wheels --platforms linux-x64
-    python tools/verify_wheels.py dist --prefix libmtk_py --allow-non-abi3
+    python tools/verify_wheels.py dist --prefix libmtk_selector --expected-abi none --require-member libmtk_selector/_bin/mtk-selector
     python tools/verify_wheels.py dist --prefix libmtk_blender_dna --max-size-bytes 1500000
 
 Exit codes:
@@ -123,9 +123,15 @@ def main() -> int:
         help="Only consider wheels whose filename starts with this prefix (default: libmtk_py)",
     )
     parser.add_argument(
-        "--allow-non-abi3",
-        action="store_true",
-        help="Do not reject wheels that are not tagged as abi3",
+        "--expected-abi",
+        choices=("abi3", "none", "any"),
+        default="abi3",
+        help="Required wheel ABI tag (default: abi3; use 'none' for py3-none-<platform> wheels)",
+    )
+    parser.add_argument(
+        "--require-member",
+        default="",
+        help="Fail if no archive member inside a matched wheel contains this substring",
     )
     parser.add_argument(
         "--max-size-bytes",
@@ -190,11 +196,18 @@ def main() -> int:
                     f"{wheel.name}: METADATA version {meta_ver!r} != expected {args.expected_version!r}"
                 )
 
-        if not args.allow_non_abi3 and abi_tag != "abi3":
+        if args.expected_abi != "any" and abi_tag != args.expected_abi:
             errors.append(
-                f"{wheel.name}: expected an abi3 wheel "
+                f"{wheel.name}: expected a {args.expected_abi} wheel "
                 f"(python={python_tag}, abi={abi_tag})"
             )
+
+        if args.require_member:
+            with zipfile.ZipFile(wheel, "r") as zf:
+                if not any(args.require_member in member for member in zf.namelist()):
+                    errors.append(
+                        f"{wheel.name}: missing required archive member matching {args.require_member!r}"
+                    )
 
         matched = platforms_from_tags(tags) & set(platforms)
         if not matched:

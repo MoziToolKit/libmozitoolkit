@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Manage PEP 440 wheel versions for libmtk_py and libmtk_blender_dna.
+"""Manage PEP 440 wheel versions for libmtk_py, libmtk_blender_dna, and libmtk_selector.
 
 Reads the canonical SemVer base version from Cargo.toml `[workspace.package]`
 and computes/applies one of three channels:
@@ -25,6 +25,11 @@ except ImportError:  # pragma: no cover - CI/local use Python 3.11+
 PYPROJECT_FILES = (
     Path("bindings/mtk-py/pyproject.toml"),
     Path("adapters/blender/mtk-blender-dna-py/pyproject.toml"),
+    Path("crates/mtk-selector/python/pyproject.toml"),
+)
+
+VERSION_PY_FILES = (
+    Path("crates/mtk-selector/python/libmtk_selector/_version.py"),
 )
 
 
@@ -96,6 +101,19 @@ def _replace_project_version(pyproject_text: str, new_version: str) -> str:
     return "".join(out)
 
 
+def _replace_dunder_version(py_text: str, new_version: str) -> str:
+    updated, count = re.subn(
+        r'^(\s*__version__\s*=\s*)(["\'])([^"\']*)(\2)(.*)$',
+        rf'\1"{new_version}"\5',
+        py_text,
+        count=1,
+        flags=re.MULTILINE,
+    )
+    if count != 1:
+        raise RuntimeError("Could not locate __version__ assignment in _version.py")
+    return updated
+
+
 def apply_wheel_version(
     version: str,
     *,
@@ -112,6 +130,13 @@ def apply_wheel_version(
         original = path.read_text(encoding="utf-8")
         originals[path] = original
         updated = _replace_project_version(original, version)
+        if updated != original:
+            path.write_text(updated, encoding="utf-8")
+    for rel in VERSION_PY_FILES:
+        path = root / rel
+        original = path.read_text(encoding="utf-8")
+        originals[path] = original
+        updated = _replace_dunder_version(original, version)
         if updated != original:
             path.write_text(updated, encoding="utf-8")
     return originals
@@ -165,7 +190,8 @@ def main() -> int:
             print("error: pass either --version or --channel", file=sys.stderr)
             return 2
         apply_wheel_version(target, repo_root=root)
-        print(f"Applied wheel version {target} to {', '.join(str(p) for p in PYPROJECT_FILES)}")
+        stamped = ", ".join(str(p) for p in (*PYPROJECT_FILES, *VERSION_PY_FILES))
+        print(f"Applied wheel version {target} to {stamped}")
         return 0
 
     return 2

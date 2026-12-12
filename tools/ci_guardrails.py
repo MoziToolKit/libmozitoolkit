@@ -703,16 +703,33 @@ def check_version_contracts() -> list[str]:
         for rel in (
             "bindings/mtk-py/pyproject.toml",
             "adapters/blender/mtk-blender-dna-py/pyproject.toml",
+            "crates/mtk-selector/python/pyproject.toml",
         ):
             pyproject = LIB_ROOT / rel
             if not pyproject.exists():
                 continue
             pkg_ver = _read_toml_version(pyproject, ("project", "version"))
             if pkg_ver != base_ver and not (
-                pkg_ver is not None and re.fullmatch(rf"{re.escape(base_ver)}\.dev\d+", pkg_ver)
+                pkg_ver is not None and re.fullmatch(rf"{re.escape(base_ver)}(?:b\d+|\.dev\d+)", pkg_ver)
             ):
                 errors.append(
                     f"{rel}: [project].version ({pkg_ver!r}) does not match Cargo.toml ({base_ver!r})"
+                )
+
+        sel_ver_py = LIB_ROOT / "crates/mtk-selector/python/libmtk_selector/_version.py"
+        if sel_ver_py.is_file():
+            m = re.search(
+                r'^\s*__version__\s*=\s*"([^"]+)"',
+                sel_ver_py.read_text(encoding="utf-8"),
+                flags=re.MULTILINE,
+            )
+            sel_ver = m.group(1).strip() if m else None
+            if sel_ver != base_ver and not (
+                sel_ver is not None and re.fullmatch(rf"{re.escape(base_ver)}(?:b\d+|\.dev\d+)", sel_ver)
+            ):
+                errors.append(
+                    f"crates/mtk-selector/python/libmtk_selector/_version.py: __version__ ({sel_ver!r}) "
+                    f"does not match Cargo.toml ({base_ver!r})"
                 )
 
     libmtk_rs = LIB_ROOT / "crates/libmtk/src/lib.rs"
@@ -728,6 +745,8 @@ def check_version_contracts() -> list[str]:
     dna_api = _read_rust_const_int(
         LIB_ROOT / "adapters/blender/mtk-blender-dna-py/src/lib.rs", "API_VERSION"
     )
+    sel_init = LIB_ROOT / "crates/mtk-selector/python/libmtk_selector/__init__.py"
+    sel_api = _read_py_assign_int(sel_init, "_API_VERSION") if sel_init.is_file() else None
     jni_abi = _read_rust_const_str(LIB_ROOT / "bindings/mtk-jni/src/lib.rs", "ABI_SIGNATURE")
     proto_ver = _read_rust_const_int(
         LIB_ROOT / "crates/mtk-sync/src/protocol/constants.rs", "PROTOCOL_VERSION"
@@ -737,6 +756,7 @@ def check_version_contracts() -> list[str]:
     if mozi_engine.is_file():
         req_py = _read_py_assign_int(mozi_engine, "REQUIRED_API_VERSION")
         req_dna = _read_py_assign_int(mozi_engine, "REQUIRED_DNA_API_VERSION")
+        req_sel = _read_py_assign_int(mozi_engine, "REQUIRED_SELECTOR_API_VERSION")
         if py_api is not None and req_py != py_api:
             errors.append(
                 f"Version mismatch: bindings/mtk-py API_VERSION={py_api} != "
@@ -746,6 +766,11 @@ def check_version_contracts() -> list[str]:
             errors.append(
                 f"Version mismatch: mtk-blender-dna-py API_VERSION={dna_api} != "
                 f"../MoziToolKit/bridge/engine.py REQUIRED_DNA_API_VERSION={req_dna}"
+            )
+        if sel_api is not None and req_sel != sel_api:
+            errors.append(
+                f"Version mismatch: libmtk_selector _API_VERSION={sel_api} != "
+                f"../MoziToolKit/bridge/engine.py REQUIRED_SELECTOR_API_VERSION={req_sel}"
             )
 
     yefira_root = LIB_ROOT.parent / "yefira"

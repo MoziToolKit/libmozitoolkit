@@ -153,4 +153,7 @@ crates/mtk-selector/
 ```
 
 - 纯逻辑模块（`protocol`, `state`, `camera`, `ui/theme`）零 GPU 依赖，在无头 CI 环境下执行 `cargo test -p mtk-selector` 全量通过。
-- 构建产物通过 `.cargo/config.toml` 别名 `cargo build-selector` 编译并软链至 `../MoziToolKit/dev/bin/mtk-selector`。
+- **Wheel 打包与分发（`libmtk_selector`）**：
+  - Python 宿主无关封装位于 `crates/mtk-selector/python/libmtk_selector/`，产出 `py3-none-<platform>` 平台 wheel（将原生 `mtk-selector[.exe]` 内嵌在 `libmtk_selector/_bin/` 内，自动处理 Unix `+x` 权限自愈、Windows `CREATE_NO_WINDOW`、stderr 环形排空防死锁与 loopback JSONL TCP IPC）。
+  - 统一由 `python3 tools/build_wheels.py`（或 `--selector-only`）与 6 平台发布矩阵（`.github/workflows/wheels-release.yml`）同步打标发布，随 `libmtk_py`、`libmtk_blender_dna` 一并打入 Blender Extension 各平台包并由 `build_info.json` 锁定版本。
+  - 日常开发态通过 `cargo build-selector` 编译并由 `../MoziToolKit/dev/loader.py` 直挂 `crates/mtk-selector/python/` 与 `../MoziToolKit/dev/bin/mtk-selector` 软链，即改即测。

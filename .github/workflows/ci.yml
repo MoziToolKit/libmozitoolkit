@@ -177,17 +177,20 @@ jobs:
           python -m pip install --upgrade pip maturin
           maturin build --release --out dist -m bindings/mtk-py/Cargo.toml
           maturin build --release --out dist -m adapters/blender/mtk-blender-dna-py/Cargo.toml
+          python tools/build_wheels.py --selector-only --out-dir dist
       - name: Verify wheel imports
         run: |
           python -m pip install --upgrade pip pytest numpy
           python -m pip install dist/*.whl
           python -c "import libmtk_py; print('libmtk_py', libmtk_py.version(), 'api', libmtk_py.api_version())"
           python -c "import libmtk_blender_dna; print('libmtk_blender_dna', libmtk_blender_dna.api_version())"
+          python -c "import libmtk_selector; assert libmtk_selector.is_available(); print('libmtk_selector', libmtk_selector.version(), 'api', libmtk_selector.api_version(), 'bin', libmtk_selector.binary_path())"
           if curl -fL --retry 3 -o "$RUNNER_TEMP/scene_v11.mtkscene" "$MTK_CI_ASSETS_BASE/scene_v11.mtkscene"; then
             export MTK_TEST_SCENE_V11="$RUNNER_TEMP/scene_v11.mtkscene"
           fi
           pytest bindings/mtk-py/tests/ -q
           pytest adapters/blender/mtk-blender-dna-py/tests/ -q
+          pytest crates/mtk-selector/python/tests/ -q
       - name: Smoke check JNI dynamic library (Linux)
         run: |
           cargo build -p mtk-jni --release

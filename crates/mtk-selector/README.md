@@ -19,6 +19,12 @@ ln -sf "$(pwd)/target/release/mtk-selector" ../MoziToolKit/dev/bin/mtk-selector
 
 # 独立命令行启动测试
 ./target/release/mtk-selector --world ../mtk-save-world --cache /path/to/active.mtkcache
+
+# 打包为独立 `py3-none-<platform>` Python Wheel (`libmtk_selector`)
+python3 tools/build_wheels.py --selector-only --out-dir target/wheels
 ```
+
+## Python Wheel 封装 (`libmtk_selector`)
+`crates/mtk-selector/python/libmtk_selector/` 提供宿主无关启动器与 loopback JSONL IPC 封装（`open_session()`、`SelectorSession`、`is_available()`、`binary_path()`、`close_all_sessions()`），发布态将原生二进制内嵌于 `libmtk_selector/_bin/` 并由 `MoziToolKit` 作为独立平台 wheel 分发。
 
 详细架构与 IPC 协议参见 [`docs/SELECTOR_DESIGN.md`](../../docs/SELECTOR_DESIGN.md)。

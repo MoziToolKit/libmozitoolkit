@@ -24,7 +24,7 @@ use mtk_cull::FaceCuller;
 use mtk_material::{BiomeResolver, VanillaColormaps};
 use mtk_model::BakedModelDatabase;
 use mtk_package::AssetCacheReader;
-use mtk_save::SaveBoxStreamLoader;
+use mtk_save::{SaveBoxStreamLoader, SaveLoader};
 use mtk_texture::{AtlasAddressMap, RgbaBuffer};
 use mtk_voxel::{
     get_section_padded_array, scan_unknown_blocks_in_sections, MesherConfig, SectionMesher,
@@ -880,30 +880,7 @@ fn discover_existing_mca_regions(
     world_dir: &Path,
     dimension: &str,
 ) -> Option<FxHashSet<(i32, i32)>> {
-    let dim = dimension.trim().to_lowercase();
-    let candidates: Vec<PathBuf> = match dim.as_str() {
-        "overworld" | "minecraft:overworld" => vec![
-            world_dir.join("region"),
-            world_dir.join("dimensions/minecraft/overworld/region"),
-        ],
-        "the_nether" | "nether" | "minecraft:the_nether" | "dim-1" => vec![
-            world_dir.join("dimensions/minecraft/the_nether/region"),
-            world_dir.join("DIM-1/region"),
-        ],
-        "the_end" | "end" | "minecraft:the_end" | "dim1" => vec![
-            world_dir.join("dimensions/minecraft/the_end/region"),
-            world_dir.join("DIM1/region"),
-        ],
-        other => {
-            if let Some((ns, name)) = other.split_once(':') {
-                vec![world_dir.join(format!("dimensions/{ns}/{name}/region"))]
-            } else {
-                vec![world_dir.join(format!("dimensions/minecraft/{other}/region"))]
-            }
-        }
-    };
-
-    let region_dir = candidates.into_iter().find(|p| p.is_dir())?;
+    let region_dir = SaveLoader::resolve_dimension_region_dir(world_dir, dimension)?;
     let entries = std::fs::read_dir(&region_dir).ok()?;
     let mut regions = FxHashSet::default();
     for entry in entries.flatten() {

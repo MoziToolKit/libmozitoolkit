@@ -1,0 +1,471 @@
+"""Host-agnostic launcher, OS process adapter, and loopback JSONL IPC for `mtk-selector`."""
+
+from __future__ import annotations
+
+import atexit
+from collections import deque
+import json
+import os
+from pathlib import Path
+import queue
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+from typing import Any, Optional, Sequence, Tuple, Union
+
+from ._version import __version__
+
+_PathLike = Union[str, os.PathLike[str]]
+_Bounds3 = Tuple[int, int, int]
+_SelectionInput = Union[Tuple[_Bounds3, _Bounds3], Sequence[int]]
+
+_ACTIVE_SESSIONS: set["SelectorSession"] = set()
+_SESSIONS_LOCK = threading.Lock()
+
+
+def _exe_name() -> str:
+    return "mtk-selector.exe" if sys.platform == "win32" else "mtk-selector"
+
+
+def _workspace_binary_candidates(exe: str) -> list[Path]:
+    """Resolves cargo target binaries when imported directly from a source checkout."""
+    # Layout: <repo>/crates/mtk-selector/python/libmtk_selector/_session.py
+    pkg_dir = Path(__file__).resolve().parent
+    parents = pkg_dir.parents
+    if len(parents) >= 4:
+        repo_root = parents[3]
+        if (repo_root / "Cargo.toml").is_file() and (
+            repo_root / "crates" / "mtk-selector" / "Cargo.toml"
+        ).is_file():
+            return [
+                repo_root / "target" / "release" / exe,
+                repo_root / "target" / "debug" / exe,
+            ]
+    return []
+
+
+def _ensure_executable(path: Path) -> Path:
+    """Ensures the resolved binary is executable on POSIX (self-heals stripped zip permissions)."""
+    if os.name == "nt":
+        return path
+    if os.access(path, os.X_OK):
+        return path
+    try:
+        mode = path.stat().st_mode
+        os.chmod(path, mode | 0o755)
+        if os.access(path, os.X_OK):
+            return path
+    except OSError:
+        pass
+
+    # Fallback for read-only site-packages mounts: stage an executable copy in tempdir.
+    cache_dir = Path(tempfile.gettempdir()) / f"libmtk-selector-{__version__}"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    staged = cache_dir / path.name
+    src_stat = path.stat()
+    if (
+        not staged.is_file()
+        or staged.stat().st_size != src_stat.st_size
+        or not os.access(staged, os.X_OK)
+    ):
+        tmp_path = cache_dir / f".{path.name}.{os.getpid()}.tmp"
+        try:
+            shutil.copy2(path, tmp_path)
+            os.chmod(tmp_path, 0o755)
+            os.replace(tmp_path, staged)
+        finally:
+            if tmp_path.exists():
+                try:
+                    tmp_path.unlink()
+                except OSError:
+                    pass
+    return staged
+
+
+def binary_path(override: Optional[_PathLike] = None) -> Optional[Path]:
+    """Locates the `mtk-selector` native executable without mutating filesystem permissions.
+
+    Search order:
+    1. Explicit `override` path (if passed).
+    2. Wheel-bundled binary inside `libmtk_selector/_bin/`.
+    3. `MTK_SELECTOR_BIN` environment variable (used by source-dev bootstrap / custom overrides).
+    4. Workspace `target/{release,debug}/` when running directly from a source checkout.
+    """
+    exe = _exe_name()
+    candidates: list[Path] = []
+    if override is not None:
+        candidates.append(Path(override))
+    else:
+        candidates.append(Path(__file__).resolve().parent / "_bin" / exe)
+        env_bin = os.environ.get("MTK_SELECTOR_BIN")
+        if env_bin:
+            candidates.append(Path(env_bin))
+        candidates.extend(_workspace_binary_candidates(exe))
+
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    return None
+
+
+def is_available(override: Optional[_PathLike] = None) -> bool:
+    """Returns True when a launchable `mtk-selector` native executable is present."""
+    return binary_path(override=override) is not None
+
+
+def _normalize_initial_selection(
+    selection: Optional[_SelectionInput],
+) -> Optional[list[int]]:
+    if selection is None:
+        return None
+    if len(selection) == 2 and isinstance(selection[0], (tuple, list)):
+        a, b = selection[0], selection[1]
+        if len(a) != 3 or len(b) != 3:
+            raise ValueError(f"Expected 3D corner tuples for initial_selection, got {selection!r}")
+        return [int(a[0]), int(a[1]), int(a[2]), int(b[0]), int(b[1]), int(b[2])]
+    if len(selection) == 6:
+        return [int(v) for v in selection]
+    raise ValueError(
+        "initial_selection must be ((min_x, min_y, min_z), (max_x, max_y, max_z)) "
+        f"or a 6-int sequence, got {selection!r}"
+    )
+
+
+def _normalize_event(raw: dict[str, Any]) -> Optional[dict[str, Any]]:
+    mtype = raw.get("type")
+    if mtype in ("apply", "apply_and_close"):
+        dim = str(raw.get("dimension") or "overworld")
+        mn = raw.get("min")
+        mx = raw.get("max")
+        if not (isinstance(mn, list) and len(mn) == 3 and isinstance(mx, list) and len(mx) == 3):
+            return None
+        return {
+            "type": mtype,
+            "close_after": mtype == "apply_and_close",
+            "dimension": dim,
+            "min": (int(mn[0]), int(mn[1]), int(mn[2])),
+            "max": (int(mx[0]), int(mx[1]), int(mx[2])),
+        }
+    if mtype == "cancel":
+        return {"type": "cancel", "close_after": True}
+    return None
+
+
+def _spawn_kwargs() -> dict[str, Any]:
+    kwargs: dict[str, Any] = {
+        "stdin": subprocess.PIPE,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.PIPE,
+    }
+    if sys.platform == "win32":
+        # Suppress console window flash when launched from a GUI host such as Blender.
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        if creationflags:
+            kwargs["creationflags"] = creationflags
+    return kwargs
+
+
+class SelectorSession:
+    """Manages one live `mtk-selector` native process and its loopback JSONL TCP IPC channel.
+
+    Host-agnostic by design: callers pump events on their own UI/main thread via
+    `poll_events()` and push status updates back via `send_status()`.
+    """
+
+    def __init__(
+        self,
+        *,
+        world_dir: _PathLike,
+        cache_path: Optional[_PathLike] = None,
+        dimension: Optional[str] = None,
+        initial_selection: Optional[_SelectionInput] = None,
+        window_title: Optional[str] = None,
+        language: str = "en_US",
+        ui_scale: float = 1.0,
+        theme: Optional[dict[str, Any]] = None,
+        binary: Optional[_PathLike] = None,
+    ) -> None:
+        self.world_dir = Path(world_dir).resolve()
+        self.cache_path = Path(cache_path).resolve() if cache_path else None
+        self.dimension = dimension
+        self.initial_selection = _normalize_initial_selection(initial_selection)
+        self.window_title = window_title
+        self.language = str(language or "en_US")
+        self.ui_scale = float(ui_scale) if ui_scale and float(ui_scale) > 0.25 else 1.0
+        self.theme = dict(theme) if theme is not None else None
+        self._binary_override = binary
+
+        self._inbox: "queue.Queue[dict[str, Any]]" = queue.Queue()
+        self._stderr_tail: "deque[str]" = deque(maxlen=64)
+        self._stderr_lock = threading.Lock()
+        self._server_sock: Optional[socket.socket] = None
+        self._client_sock: Optional[socket.socket] = None
+        self._client_lock = threading.Lock()
+        self._proc: Optional[subprocess.Popen[bytes]] = None
+        self._binary_resolved: Optional[Path] = None
+        self._closed = False
+
+    def start(self) -> "SelectorSession":
+        """Starts the loopback IPC listener and spawns `mtk-selector --session-stdin`."""
+        if self._proc is not None:
+            return self
+
+        raw_bin = binary_path(override=self._binary_override)
+        if raw_bin is None:
+            raise FileNotFoundError(
+                "mtk-selector native binary not found. Install the matching libmtk_selector wheel, "
+                "or in development mode build it with `cargo build-selector`."
+            )
+        bin_path = _ensure_executable(raw_bin)
+        self._binary_resolved = bin_path
+
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        srv.settimeout(0.5)
+        port = srv.getsockname()[1]
+        self._server_sock = srv
+
+        payload: dict[str, Any] = {
+            "world_dir": str(self.world_dir),
+            "cache_path": str(self.cache_path) if self.cache_path else None,
+            "dimension": self.dimension,
+            "initial_selection": self.initial_selection,
+            "ipc_addr": f"127.0.0.1:{port}",
+            "window_title": self.window_title,
+            "language": self.language,
+            "ui_scale": self.ui_scale,
+            "theme": self.theme,
+        }
+
+        try:
+            proc = subprocess.Popen([str(bin_path), "--session-stdin"], **_spawn_kwargs())
+            self._proc = proc
+        except Exception:
+            self.close()
+            raise
+
+        with _SESSIONS_LOCK:
+            _ACTIVE_SESSIONS.add(self)
+
+        threading.Thread(
+            target=self._ipc_loop,
+            name="libmtk-selector-ipc",
+            daemon=True,
+        ).start()
+        threading.Thread(
+            target=self._drain_stderr,
+            name="libmtk-selector-stderr",
+            daemon=True,
+        ).start()
+
+        assert self._proc.stdin is not None
+        try:
+            self._proc.stdin.write(json.dumps(payload).encode("utf-8"))
+            self._proc.stdin.flush()
+        except OSError:
+            pass
+        finally:
+            try:
+                self._proc.stdin.close()
+            except OSError:
+                pass
+
+        return self
+
+    def _drain_stderr(self) -> None:
+        proc = self._proc
+        if proc is None or proc.stderr is None:
+            return
+        try:
+            for raw in proc.stderr:
+                line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+                with self._stderr_lock:
+                    self._stderr_tail.append(line)
+        except OSError:
+            pass
+        finally:
+            try:
+                proc.stderr.close()
+            except OSError:
+                pass
+
+    def _ipc_loop(self) -> None:
+        srv = self._server_sock
+        if srv is None:
+            return
+        client: Optional[socket.socket] = None
+        while not self._closed:
+            if self._proc is not None and self._proc.poll() is not None:
+                break
+            try:
+                client, _ = srv.accept()
+                break
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+
+        if client is None:
+            return
+
+        with self._client_lock:
+            if self._closed:
+                try:
+                    client.close()
+                except OSError:
+                    pass
+                return
+            self._client_sock = client
+
+        try:
+            with client.makefile("r", encoding="utf-8", errors="replace") as reader:
+                for raw_line in reader:
+                    line = raw_line.strip()
+                    if not line:
+                        continue
+                    try:
+                        parsed = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(parsed, dict):
+                        event = _normalize_event(parsed)
+                        if event is not None:
+                            self._inbox.put(event)
+        except OSError:
+            pass
+
+    def poll_events(self) -> list[dict[str, Any]]:
+        """Drains all pending IPC events without blocking."""
+        events: list[dict[str, Any]] = []
+        while True:
+            try:
+                events.append(self._inbox.get_nowait())
+            except queue.Empty:
+                break
+        return events
+
+    def send_status(self, *, busy: bool, message: str) -> bool:
+        """Sends a `sync_status` feedback line back to the running `mtk-selector` HUD."""
+        with self._client_lock:
+            sock = self._client_sock
+        if sock is None:
+            return False
+        try:
+            line = (
+                json.dumps(
+                    {
+                        "type": "sync_status",
+                        "busy": bool(busy),
+                        "message": str(message),
+                    }
+                )
+                + "\n"
+            )
+            sock.sendall(line.encode("utf-8"))
+            return True
+        except OSError:
+            return False
+
+    def is_running(self) -> bool:
+        """Returns True while the session is open and the child process is still alive."""
+        return not self._closed and self._proc is not None and self._proc.poll() is None
+
+    def exit_code(self) -> Optional[int]:
+        """Returns the child process exit code if exited, or None while running."""
+        if self._proc is None:
+            return None
+        return self._proc.poll()
+
+    def recent_stderr(self) -> str:
+        """Returns the last captured stderr lines from the native process for diagnostics."""
+        with self._stderr_lock:
+            return "\n".join(self._stderr_tail)
+
+    def close(self) -> None:
+        """Closes IPC sockets and terminates the `mtk-selector` child process if still running."""
+        if self._closed:
+            return
+        self._closed = True
+
+        with self._client_lock:
+            if self._client_sock is not None:
+                try:
+                    self._client_sock.close()
+                except OSError:
+                    pass
+                self._client_sock = None
+
+        if self._server_sock is not None:
+            try:
+                self._server_sock.close()
+            except OSError:
+                pass
+            self._server_sock = None
+
+        proc = self._proc
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=1.5)
+            except subprocess.TimeoutExpired:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+            except OSError:
+                pass
+
+        with _SESSIONS_LOCK:
+            _ACTIVE_SESSIONS.discard(self)
+
+    def __enter__(self) -> "SelectorSession":
+        return self.start()
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self.close()
+
+
+def open_session(
+    *,
+    world_dir: _PathLike,
+    cache_path: Optional[_PathLike] = None,
+    dimension: Optional[str] = None,
+    initial_selection: Optional[_SelectionInput] = None,
+    window_title: Optional[str] = None,
+    language: str = "en_US",
+    ui_scale: float = 1.0,
+    theme: Optional[dict[str, Any]] = None,
+    binary: Optional[_PathLike] = None,
+) -> SelectorSession:
+    """Starts a new `mtk-selector` session and returns its live `SelectorSession` handle."""
+    session = SelectorSession(
+        world_dir=world_dir,
+        cache_path=cache_path,
+        dimension=dimension,
+        initial_selection=initial_selection,
+        window_title=window_title,
+        language=language,
+        ui_scale=ui_scale,
+        theme=theme,
+        binary=binary,
+    )
+    return session.start()
+
+
+def close_all_sessions() -> None:
+    """Closes all active `mtk-selector` child processes started in this Python process."""
+    with _SESSIONS_LOCK:
+        sessions = list(_ACTIVE_SESSIONS)
+    for session in sessions:
+        session.close()
+
+
+atexit.register(close_all_sessions)

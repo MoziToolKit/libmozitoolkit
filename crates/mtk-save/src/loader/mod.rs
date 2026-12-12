@@ -222,10 +222,7 @@ impl SaveLoader {
     }
 
     /// Resolves the region directory for a given dimension name.
-    pub(crate) fn resolve_dimension_region_dir(
-        save_dir: &Path,
-        dimension: &str,
-    ) -> Option<PathBuf> {
+    pub fn resolve_dimension_region_dir(save_dir: &Path, dimension: &str) -> Option<PathBuf> {
         let dim_clean = dimension.trim().to_lowercase();
 
         // If the path itself is already a region folder

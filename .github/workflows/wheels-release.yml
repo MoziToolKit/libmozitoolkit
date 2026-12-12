@@ -189,6 +189,60 @@ jobs:
           manylinux: ${{ matrix.manylinux || 'off' }}
           args: --release --out dist -m adapters/blender/mtk-blender-dna-py/Cargo.toml
 
+      - name: Build 3D Selector wheel (Linux manylinux_2_28)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          case "${{ matrix.target }}" in
+            x86_64-unknown-linux-gnu)
+              MANYLINUX_IMAGE="quay.io/pypa/manylinux_2_28_x86_64"
+              ;;
+            aarch64-unknown-linux-gnu)
+              MANYLINUX_IMAGE="quay.io/pypa/manylinux_2_28_aarch64"
+              ;;
+            *)
+              echo "::error::Unsupported Linux target: ${{ matrix.target }}"
+              exit 1
+              ;;
+          esac
+          docker run --rm \
+            -u "$(id -u):$(id -g)" \
+            -v "$PWD:/io" \
+            -v "${CARGO_HOME:-$HOME/.cargo}:/cargo" \
+            -v "${RUSTUP_HOME:-$HOME/.rustup}:/rustup" \
+            -e CARGO_HOME=/cargo \
+            -e RUSTUP_HOME=/rustup \
+            -e PATH="/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+            -w /io \
+            "$MANYLINUX_IMAGE" \
+            cargo build --release -p mtk-selector --target "${{ matrix.target }}"
+
+          BIN_PATH="target/${{ matrix.target }}/release/mtk-selector"
+          test -f "$BIN_PATH"
+          python3 - "$BIN_PATH" <<'PY'
+          import re, subprocess, sys
+          out = subprocess.check_output(["readelf", "--version-info", sys.argv[1]], text=True, errors="replace")
+          vers = [tuple(int(x) for x in m.split(".")) for m in re.findall(r"GLIBC_(\d+\.\d+(?:\.\d+)?)", out)]
+          if vers:
+              max_ver = max(vers)
+              print(f"mtk-selector max GLIBC symbol version: {max_ver}")
+              if max_ver > (2, 28):
+                  raise SystemExit(f"mtk-selector requires GLIBC_{max_ver}, exceeding manylinux_2_28")
+          PY
+          python3 tools/build_wheels.py \
+            --selector-only \
+            --target "${{ matrix.target }}" \
+            --selector-binary "$BIN_PATH" \
+            --out-dir dist
+
+      - name: Build 3D Selector wheel (macOS / Windows)
+        if: runner.os != 'Linux'
+        run: |
+          python3 tools/build_wheels.py \
+            --selector-only \
+            --target "${{ matrix.target }}" \
+            --out-dir dist
+
       - name: Upload wheel artifact
         uses: actions/upload-artifact@v4
         with:
@@ -261,10 +315,11 @@ jobs:
         run: |
           set -euo pipefail
           ls -lh dist/
-          # Per-platform check (not just a file count): exactly one abi3 wheel
-          # for each of the six supported targets, for both distributions.
+          # Per-platform check (not just a file count): exactly one wheel
+          # for each of the six supported targets, across all three distributions.
           python3 tools/verify_wheels.py dist --prefix libmtk_py --expected-version "${{ needs.prepare.outputs.wheel_version }}"
           python3 tools/verify_wheels.py dist --prefix libmtk_blender_dna --max-size-bytes 1500000 --expected-version "${{ needs.prepare.outputs.wheel_version }}"
+          python3 tools/verify_wheels.py dist --prefix libmtk_selector --expected-abi none --require-member libmtk_selector/_bin/mtk-selector --expected-version "${{ needs.prepare.outputs.wheel_version }}"
           wasm_count=$(find dist -maxdepth 1 -name 'mtk-wasm-web-*.tar.gz' | wc -l)
           if [ "$wasm_count" -ne 1 ]; then
             echo "::error::Expected exactly 1 mtk-wasm-web tarball, found $wasm_count"
