@@ -237,11 +237,7 @@ jobs:
 
       - name: Build 3D Selector wheel (macOS / Windows)
         if: runner.os != 'Linux'
-        run: |
-          python3 tools/build_wheels.py \
-            --selector-only \
-            --target "${{ matrix.target }}" \
-            --out-dir dist
+        run: python tools/build_wheels.py --selector-only --target "${{ matrix.target }}" --out-dir dist
 
       - name: Upload wheel artifact
         uses: actions/upload-artifact@v4
