@@ -367,9 +367,9 @@ pub fn draw_side_panel(ctx: &egui::Context, state: &mut SelectorState) -> UiActi
             // Yefira-aligned controls cheat sheet
             ui.collapsing(if zh { "操作提示 (对齐 Yefira)" } else { "Controls (Yefira-Aligned)" }, |ui| {
                 ui.small(if zh {
-                    "• 中键拖拽: 旋转视角\n• Shift+中键: 平移视角\n• Ctrl+中键 / 滚轮: 缩放\n• 右键+WASD/QE: 飞行漫游\n• 无选区时左键拖拽: 直接框选\n• Shift+左键拖拽: 重新框选\n• 左键拖红/绿/蓝箭头: 调角点或平移\n• 右键 / ESC: 取消当前拖拽\n• X: 清空选区 | C: 16³ 预设\n• V / F: 聚焦选区 | T / 小键盘7: 顶面正交\n• Ctrl+Z / Ctrl+Shift+Z: 撤回/重做"
+                    "• 中键拖拽: 围绕鼠标指向位置旋转 (Auto Depth)\n• Shift+中键: 平移视角\n• Ctrl+中键 / 滚轮: 指向位置缩放\n• 右键+WASD/QE: 飞行漫游\n• 无选区时左键拖拽: 直接框选\n• 左键拖红/绿/蓝箭头: 调角点或平移\n• 右键 / ESC: 取消当前拖拽\n• X: 清空选区 | C: 16³ 预设\n• V / F: 聚焦选区 | T / 小键盘7: 顶面正交\n• Ctrl+Z / Ctrl+Shift+Z: 撤回/重做"
                 } else {
-                    "• MMB Drag: Orbit\n• Shift+MMB: Pan\n• Ctrl+MMB / Scroll: Zoom\n• RMB+WASD/QE: Fly\n• LMB Drag (when cleared): Create Box\n• Shift+LMB Drag: Redraw Box\n• LMB RGB Arrows: Resize / Move\n• RMB / ESC: Cancel Active Drag\n• X: Clear | C: 16³ Preset\n• V / F: Focus Box | T / Num7: Top Ortho\n• Ctrl+Z / Ctrl+Shift+Z: Undo / Redo"
+                    "• MMB Drag: Auto-Depth Orbit at Cursor\n• Shift+MMB: Pan\n• Ctrl+MMB / Scroll: Zoom to Cursor\n• RMB+WASD/QE: Fly\n• LMB Drag (when cleared): Create Box\n• LMB RGB Arrows: Resize / Move\n• RMB / ESC: Cancel Active Drag\n• X: Clear | C: 16³ Preset\n• V / F: Focus Box | T / Num7: Top Ortho\n• Ctrl+Z / Ctrl+Shift+Z: Undo / Redo"
                 });
             });
 

@@ -25,7 +25,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 use winit::window::{Window, WindowAttributes, WindowId};
 
-use camera::SelectorCamera;
+use camera::{OrbitAnchor, SelectorCamera, WHEEL_ZOOM_FACTOR};
 use chunk_stream::{
     ChunkStreamer, SelectorAssets, StreamViewParams, StreamedTilePayload, MAX_DETAIL_RADIUS_CHUNKS,
     MAX_RENDER_RADIUS_CHUNKS,
@@ -137,6 +137,14 @@ struct SelectorApp {
     cursor_pos: (f32, f32),
     last_cursor_pos: Option<(f32, f32)>,
     nav_drag: NavDragMode,
+    /// Active Auto-Depth orbit anchor locked to the surface point under the cursor at MMB press.
+    orbit_anchor: Option<OrbitAnchor>,
+    /// Surface pivot picked on MMB press in Top-Down Ortho, promoted to `orbit_anchor` on first drag.
+    pending_ortho_orbit_pivot: Option<Vec3>,
+    /// Cursor NDC recorded at `Ctrl+MMB` zoom start (Blender `Zoom to Mouse Position`).
+    zoom_drag_ndc: (f32, f32),
+    /// Blender `ED_view3d_autodist_last_*` cache for consecutive scroll wheel ticks at one cursor pos.
+    last_scroll_depth: Option<((f32, f32), Instant)>,
     last_frame_time: Instant,
 }
 
@@ -235,6 +243,10 @@ impl SelectorApp {
             cursor_pos: (0.0, 0.0),
             last_cursor_pos: None,
             nav_drag: NavDragMode::None,
+            orbit_anchor: None,
+            pending_ortho_orbit_pivot: None,
+            zoom_drag_ndc: (0.0, 0.0),
+            last_scroll_depth: None,
             last_frame_time: Instant::now(),
         })
     }
@@ -247,7 +259,7 @@ impl SelectorApp {
             .max(1.0)
     }
 
-    fn current_ray(&self) -> Option<state::gizmo::Ray> {
+    fn cursor_ndc(&self) -> Option<(f32, f32)> {
         let renderer = self.renderer.as_ref()?;
         let (w, h) = renderer.size();
         if w == 0 || h == 0 {
@@ -255,7 +267,58 @@ impl SelectorApp {
         }
         let ndc_x = (self.cursor_pos.0 / w as f32) * 2.0 - 1.0;
         let ndc_y = 1.0 - (self.cursor_pos.1 / h as f32) * 2.0;
+        Some((ndc_x, ndc_y))
+    }
+
+    fn current_ray(&self) -> Option<state::gizmo::Ray> {
+        let renderer = self.renderer.as_ref()?;
+        let (ndc_x, ndc_y) = self.cursor_ndc()?;
         Some(self.camera.screen_to_ray(ndc_x, ndc_y, renderer.aspect()))
+    }
+
+    /// Picks the exact 3D world-space surface point under the mouse cursor (Blender `ED_view3d_autodist`).
+    /// Reads the GPU `Depth32Float` buffer first (exact across Near models, LOD tiers, caves, Nether,
+    /// and Y-Clip caps up to 8192 blocks), falling back to CPU heightmap raymarch (e.g. translucent water).
+    fn pick_cursor_surface_world(&self) -> Option<Vec3> {
+        if let Some(ref renderer) = self.renderer {
+            if let Some(pos) = renderer.pick_world_pos_from_depth(
+                self.cursor_pos.0,
+                self.cursor_pos.1,
+                self.scale_factor(),
+            ) {
+                return Some(pos);
+            }
+        }
+        let ray = self.current_ray()?;
+        let y_clip = self.state.y_clip_enabled.then_some(self.state.y_clip_max);
+        self.streamer
+            .raycast_surface(ray, 512.0, y_clip)
+            .map(|[x, y, z]| Vec3::new(x as f32 + 0.5, y as f32 + 1.0, z as f32 + 0.5))
+    }
+
+    /// Applies Auto-Depth + Zoom-to-Mouse zoom around the current cursor position.
+    fn zoom_at_cursor(&mut self, factor: f32) {
+        let now = Instant::now();
+        let move_thresh = 4.0 * self.scale_factor();
+        let reuse_depth = self.last_scroll_depth.is_some_and(|((lx, ly), ts)| {
+            let dx = self.cursor_pos.0 - lx;
+            let dy = self.cursor_pos.1 - ly;
+            (dx * dx + dy * dy).sqrt() <= move_thresh && now.duration_since(ts).as_millis() < 400
+        });
+        if !reuse_depth {
+            if let Some(pivot) = self.pick_cursor_surface_world() {
+                self.camera.retarget_depth_along_view(pivot);
+            }
+        }
+        self.last_scroll_depth = Some((self.cursor_pos, now));
+
+        let (ndc_x, ndc_y) = self.cursor_ndc().unwrap_or((0.0, 0.0));
+        let aspect = self
+            .renderer
+            .as_ref()
+            .map(|r| r.aspect())
+            .unwrap_or(16.0 / 9.0);
+        self.camera.zoom_at_ndc(factor, ndc_x, ndc_y, aspect);
     }
 
     fn pick_current_gizmo(&self) -> Option<state::gizmo::GizmoHandle> {
@@ -650,6 +713,9 @@ impl ApplicationHandler for SelectorApp {
             }
             WindowEvent::Focused(false) => {
                 self.nav_drag = NavDragMode::None;
+                self.orbit_anchor = None;
+                self.pending_ortho_orbit_pivot = None;
+                self.last_scroll_depth = None;
                 self.last_cursor_pos = None;
                 self.pressed_keys.clear();
             }
@@ -660,7 +726,7 @@ impl ApplicationHandler for SelectorApp {
             }
             WindowEvent::ModifiersChanged(mods) => {
                 self.modifiers = mods.state();
-                if self.state.selection.is_some() && !self.modifiers.shift_key() {
+                if self.state.selection.is_some() || self.modifiers.shift_key() {
                     self.state.hovered_block = None;
                 }
             }
@@ -682,7 +748,22 @@ impl ApplicationHandler for SelectorApp {
                 }
 
                 match self.nav_drag {
-                    NavDragMode::Orbit | NavDragMode::Fly => {
+                    NavDragMode::Orbit => {
+                        if self.camera.mode == ViewMode::TopDownOrtho {
+                            let pivot = self.pending_ortho_orbit_pivot.take();
+                            self.orbit_anchor =
+                                Some(self.camera.enter_perspective_orbit_from_top_down(pivot));
+                        }
+                        if let Some(ref mut anchor) = self.orbit_anchor {
+                            self.camera
+                                .orbit_with_anchor(anchor, logical_dx, logical_dy);
+                        } else {
+                            self.camera.orbit(logical_dx, logical_dy);
+                        }
+                        self.state.view_mode = self.camera.mode;
+                        return;
+                    }
+                    NavDragMode::Fly => {
                         self.camera.orbit(logical_dx, logical_dy);
                         self.state.view_mode = self.camera.mode;
                         return;
@@ -698,7 +779,18 @@ impl ApplicationHandler for SelectorApp {
                         return;
                     }
                     NavDragMode::Zoom => {
-                        self.camera.zoom_drag(logical_dy);
+                        let factor = (logical_dy * 0.008).exp();
+                        let aspect = self
+                            .renderer
+                            .as_ref()
+                            .map(|r| r.aspect())
+                            .unwrap_or(16.0 / 9.0);
+                        self.camera.zoom_at_ndc(
+                            factor,
+                            self.zoom_drag_ndc.0,
+                            self.zoom_drag_ndc.1,
+                            aspect,
+                        );
                         return;
                     }
                     NavDragMode::None => {}
@@ -726,7 +818,8 @@ impl ApplicationHandler for SelectorApp {
                     } else if !egui_consumed {
                         self.state.hovered_handle = self.pick_current_gizmo();
                         let should_hover_block = self.state.hovered_handle.is_none()
-                            && (self.state.selection.is_none() || self.modifiers.shift_key());
+                            && self.state.selection.is_none()
+                            && !self.modifiers.shift_key();
                         if should_hover_block {
                             let y_clip = self.state.y_clip_enabled.then_some(self.state.y_clip_max);
                             self.state.hovered_block =
@@ -745,15 +838,31 @@ impl ApplicationHandler for SelectorApp {
                 match button {
                     MouseButton::Middle => {
                         if pressed && !egui_consumed {
+                            self.last_scroll_depth = None;
+                            self.orbit_anchor = None;
+                            self.pending_ortho_orbit_pivot = None;
                             self.last_cursor_pos = Some(self.cursor_pos);
-                            self.nav_drag =
-                                if self.modifiers.control_key() || self.modifiers.super_key() {
-                                    NavDragMode::Zoom
-                                } else if self.modifiers.shift_key() {
-                                    NavDragMode::Pan
+
+                            if self.modifiers.control_key() || self.modifiers.super_key() {
+                                if let Some(pivot) = self.pick_cursor_surface_world() {
+                                    self.camera.retarget_depth_along_view(pivot);
+                                }
+                                self.zoom_drag_ndc = self.cursor_ndc().unwrap_or((0.0, 0.0));
+                                self.nav_drag = NavDragMode::Zoom;
+                            } else if self.modifiers.shift_key() {
+                                if let Some(pivot) = self.pick_cursor_surface_world() {
+                                    self.camera.retarget_depth_along_view(pivot);
+                                }
+                                self.nav_drag = NavDragMode::Pan;
+                            } else {
+                                let pivot = self.pick_cursor_surface_world();
+                                if self.camera.mode == ViewMode::TopDownOrtho {
+                                    self.pending_ortho_orbit_pivot = pivot;
                                 } else {
-                                    NavDragMode::Orbit
-                                };
+                                    self.orbit_anchor = Some(self.camera.begin_orbit(pivot));
+                                }
+                                self.nav_drag = NavDragMode::Orbit;
+                            }
                         } else if !pressed
                             && matches!(
                                 self.nav_drag,
@@ -761,6 +870,8 @@ impl ApplicationHandler for SelectorApp {
                             )
                         {
                             self.nav_drag = NavDragMode::None;
+                            self.orbit_anchor = None;
+                            self.pending_ortho_orbit_pivot = None;
                         }
                     }
                     MouseButton::Right => {
@@ -769,6 +880,7 @@ impl ApplicationHandler for SelectorApp {
                             if self.state.cancel_active_gesture() {
                                 return;
                             }
+                            self.last_scroll_depth = None;
                             self.last_cursor_pos = Some(self.cursor_pos);
                             self.nav_drag = NavDragMode::Fly;
                         } else if !pressed && self.nav_drag == NavDragMode::Fly {
@@ -777,33 +889,33 @@ impl ApplicationHandler for SelectorApp {
                     }
                     MouseButton::Left => {
                         if pressed && !egui_consumed {
+                            // Guard against accidental LMB clicks during viewport navigation
+                            // (e.g. Shift+MMB pan) or while holding the Shift pan modifier.
+                            if !can_begin_lmb_viewport_action(
+                                self.nav_drag,
+                                self.modifiers.shift_key(),
+                            ) {
+                                return;
+                            }
                             if let Some(ray) = self.current_ray() {
-                                // 1. Gizmo handle picking has priority whenever a selection exists (unless Shift forces redraw).
-                                if !self.modifiers.shift_key() {
-                                    if let Some(handle) = self.pick_current_gizmo() {
-                                        if let Some(ref sel) = self.state.selection {
-                                            if let Some(drag) = begin_drag(handle, ray, sel) {
-                                                self.state.drag_preview = Some(sel.clone());
-                                                self.state.active_drag = Some(drag);
-                                                return;
-                                            }
+                                // 1. Gizmo handle picking has priority whenever a selection exists.
+                                if let Some(handle) = self.pick_current_gizmo() {
+                                    if let Some(ref sel) = self.state.selection {
+                                        if let Some(drag) = begin_drag(handle, ray, sel) {
+                                            self.state.drag_preview = Some(sel.clone());
+                                            self.state.active_drag = Some(drag);
+                                            return;
                                         }
                                     }
                                 }
 
-                                // 2. Yefira parity: plain LMB drag creates a box when no selection exists;
-                                //    Shift+LMB drag redraws a box even when a selection already exists.
-                                if self.state.selection.is_none() || self.modifiers.shift_key() {
+                                // 2. Exact Yefira parity (`GhostModeManager.java`): LMB drag only
+                                //    creates a box when no selection exists (clear via `X` first).
+                                if self.state.selection.is_none() {
                                     let y_clip =
                                         self.state.y_clip_enabled.then_some(self.state.y_clip_max);
-                                    let fallback_y = self
-                                        .state
-                                        .selection
-                                        .as_ref()
-                                        .map(|s| s.min[1])
-                                        .unwrap_or_else(|| {
-                                            (self.camera.target.y.floor() as i32).clamp(-64, 320)
-                                        });
+                                    let fallback_y =
+                                        (self.camera.target.y.floor() as i32).clamp(-64, 320);
                                     let start = self
                                         .streamer
                                         .raycast_surface(ray, 512.0, y_clip)
@@ -833,16 +945,11 @@ impl ApplicationHandler for SelectorApp {
                                 }
                             } else if let Some(bc) = self.state.box_create.take() {
                                 let mut created = bc.preview_box(&self.state.dimension);
-                                // If dragging flat on the same Y level in top-down ortho, keep previous Y range if redrawing.
+                                // If dragging flat on the same Y level in top-down ortho, give a sensible 16-block height.
                                 if created.min[1] == created.max[1]
                                     && self.state.view_mode == ViewMode::TopDownOrtho
                                 {
-                                    if let Some(ref prev) = self.state.selection {
-                                        created.min[1] = prev.min[1];
-                                        created.max[1] = prev.max[1];
-                                    } else {
-                                        created.max[1] = (created.min[1] + 15).min(320);
-                                    }
+                                    created.max[1] = (created.min[1] + 15).min(320);
                                 }
                                 self.state.set_selection(created);
                             }
@@ -852,11 +959,18 @@ impl ApplicationHandler for SelectorApp {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } if !egui_consumed => {
-                let scroll = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => y,
-                    MouseScrollDelta::PixelDelta(p) => (p.y as f32) / (25.0 * self.scale_factor()),
-                };
-                self.camera.zoom(scroll);
+                if let Some(steps) =
+                    normalize_wheel_steps(delta, self.scale_factor(), self.modifiers.shift_key())
+                {
+                    let factor = WHEEL_ZOOM_FACTOR.powf(-steps);
+                    self.zoom_at_cursor(factor);
+                }
+            }
+            WindowEvent::PinchGesture { delta, .. } if !egui_consumed => {
+                if delta.is_finite() && delta.abs() > 1e-5 {
+                    let factor = (-(delta as f32)).exp().clamp(0.75, 1.33);
+                    self.zoom_at_cursor(factor);
+                }
             }
             WindowEvent::KeyboardInput {
                 event:
@@ -951,5 +1065,121 @@ fn main() {
     if let Err(e) = event_loop.run_app(&mut app) {
         eprintln!("[mtk-selector] Event loop terminated with error: {e}");
         std::process::exit(1);
+    }
+}
+
+/// Returns whether a viewport LMB press is allowed to start a Gizmo drag or box-create gesture.
+/// Blocked whenever a camera navigation drag is active or `Shift` (pan modifier) is held.
+#[inline]
+fn can_begin_lmb_viewport_action(nav_drag: NavDragMode, shift_held: bool) -> bool {
+    nav_drag == NavDragMode::None && !shift_held
+}
+
+/// Normalizes a `winit` mouse-wheel / trackpad scroll event into consistent Blender zoom steps
+/// (1.0 step = `WHEEL_ZOOM_FACTOR = 1.2x`, matching `GHOST_SystemCocoa.mm` + `view3d_navigate_view_zoom.cc`).
+fn normalize_wheel_steps(
+    delta: MouseScrollDelta,
+    scale_factor: f32,
+    shift_held: bool,
+) -> Option<f32> {
+    match delta {
+        MouseScrollDelta::LineDelta(x, y) => {
+            // Blender `GHOST_SystemCocoa.mm` parity:
+            // 1. On macOS, AppKit remaps Shift + vertical wheel into horizontal deltaX; map back.
+            // 2. macOS injects non-linear scroll-wheel acceleration into `scrollingDeltaY`
+            //    (0.1 on slow clicks up to 20+ on fast flicks). Normalize each discrete wheel
+            //    event to a deterministic ±1.0 notch step (`event.deltaY > 0.0 ? 1 : -1`).
+            let raw = if y.abs() > 1e-6 {
+                y
+            } else if shift_held && x.abs() > 1e-6 {
+                x
+            } else {
+                return None;
+            };
+            Some(raw.signum())
+        }
+        MouseScrollDelta::PixelDelta(p) => {
+            let scale = scale_factor.max(1.0);
+            let raw_logical = if p.y.abs() > 1e-6 {
+                (p.y as f32) / scale
+            } else if shift_held && p.x.abs() > 1e-6 {
+                (p.x as f32) / scale
+            } else {
+                return None;
+            };
+            // Smooth proportional zoom for trackpads / Magic Mouse / smooth-scroll drivers:
+            // 60 logical px == 1 Blender notch (1.2x), clamped per event against velocity spikes.
+            let steps = (raw_logical / 60.0).clamp(-1.5, 1.5);
+            (steps.abs() > 1e-4).then_some(steps)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use winit::dpi::PhysicalPosition;
+
+    #[test]
+    fn shift_and_active_nav_block_accidental_lmb_actions() {
+        assert!(can_begin_lmb_viewport_action(NavDragMode::None, false));
+        assert!(!can_begin_lmb_viewport_action(NavDragMode::None, true));
+        assert!(!can_begin_lmb_viewport_action(NavDragMode::Pan, true));
+        assert!(!can_begin_lmb_viewport_action(NavDragMode::Pan, false));
+        assert!(!can_begin_lmb_viewport_action(NavDragMode::Orbit, false));
+        assert!(!can_begin_lmb_viewport_action(NavDragMode::Zoom, false));
+        assert!(!can_begin_lmb_viewport_action(NavDragMode::Fly, false));
+    }
+
+    #[test]
+    fn macos_accelerated_line_deltas_normalize_to_fixed_blender_steps() {
+        // Slow macOS mouse click (0.1) and fast accelerated flick (18.5) must both yield 1.0 step.
+        assert_eq!(
+            normalize_wheel_steps(MouseScrollDelta::LineDelta(0.0, 0.1), 2.0, false),
+            Some(1.0)
+        );
+        assert_eq!(
+            normalize_wheel_steps(MouseScrollDelta::LineDelta(0.0, 18.5), 2.0, false),
+            Some(1.0)
+        );
+        assert_eq!(
+            normalize_wheel_steps(MouseScrollDelta::LineDelta(0.0, -12.0), 2.0, false),
+            Some(-1.0)
+        );
+        // Zero delta produces None.
+        assert_eq!(
+            normalize_wheel_steps(MouseScrollDelta::LineDelta(0.0, 0.0), 2.0, false),
+            None
+        );
+        // macOS Shift+vertical scroll remapped to horizontal deltaX is recovered when Shift is held.
+        assert_eq!(
+            normalize_wheel_steps(MouseScrollDelta::LineDelta(0.4, 0.0), 2.0, true),
+            Some(1.0)
+        );
+        assert_eq!(
+            normalize_wheel_steps(MouseScrollDelta::LineDelta(0.4, 0.0), 2.0, false),
+            None
+        );
+    }
+
+    #[test]
+    fn pixel_delta_trackpad_scroll_scales_by_dpi_and_clamps() {
+        // 120 physical px at 2x Retina = 60 logical px = 1.0 step.
+        let s = normalize_wheel_steps(
+            MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 120.0)),
+            2.0,
+            false,
+        )
+        .expect("non-zero pixel delta");
+        assert!((s - 1.0).abs() < 1e-4);
+
+        // Extreme burst is clamped to 1.5 steps.
+        let clamped = normalize_wheel_steps(
+            MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 5000.0)),
+            1.0,
+            false,
+        )
+        .expect("clamped pixel delta");
+        assert!((clamped - 1.5).abs() < 1e-4);
     }
 }

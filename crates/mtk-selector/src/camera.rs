@@ -1,11 +1,38 @@
 //! Blender-style 3D orbit/pan/zoom/fly camera with Perspective <-> Top-Down Ortho switching,
 //! frustum extraction for visibility-driven chunk streaming, and screen projection for Gizmo picking.
 
-use glam::{Mat4, Vec2, Vec3, Vec4};
+use glam::{Mat3, Mat4, Vec2, Vec3, Vec4};
 
 use crate::protocol::SelectionBox;
 use crate::state::gizmo::Ray;
 use crate::state::ViewMode;
+
+/// Minimum perspective orbit distance (safely above `z_near = 0.25` for close-up block inspection).
+pub const MIN_DISTANCE: f32 = 1.5;
+/// Maximum orbit distance for expansive Minecraft saves.
+pub const MAX_DISTANCE: f32 = 3600.0;
+/// Blender default turntable sensitivity (`0.4°` per logical pixel, `DNA_userdef_types.h`).
+const ORBIT_SENSITIVITY_RAD_PER_PX: f32 = 0.4_f32 * (std::f32::consts::PI / 180.0);
+/// Blender exact discrete wheel zoom step (`1.2x` out / `1/1.2x` in, `view3d_navigate_view_zoom.cc`).
+pub const WHEEL_ZOOM_FACTOR: f32 = 1.2;
+
+/// Drift-free snapshot captured at the start of an Auto-Depth orbit drag
+/// (mirrors Blender's `ViewOpsData::init` + `dyn_ofs` in `view3d_navigate.cc`).
+#[derive(Debug, Clone, Copy)]
+pub struct OrbitAnchor {
+    /// World-space surface pivot picked under the mouse cursor at MMB press.
+    pub pivot: Vec3,
+    /// Camera `target` captured right after retargeting depth along the view axis.
+    pub init_target: Vec3,
+    /// Initial orthonormal camera-to-world basis `[right, up, back]`.
+    pub init_basis: Mat3,
+    /// Initial yaw & pitch at orbit start.
+    pub init_yaw: f32,
+    pub init_pitch: f32,
+    /// Accumulated logical-pixel pointer travel since orbit start.
+    pub accum_dx: f32,
+    pub accum_dy: f32,
+}
 
 /// Six normalized inward-facing frustum planes (`n.x * x + n.y * y + n.z * z + d >= 0` is inside).
 #[derive(Debug, Clone, Copy)]
@@ -75,7 +102,7 @@ impl SelectorCamera {
     pub fn new(target: Vec3, distance: f32) -> Self {
         Self {
             target,
-            distance: distance.clamp(4.0, 2048.0),
+            distance: distance.clamp(MIN_DISTANCE, MAX_DISTANCE),
             yaw: 0.65,
             pitch: 0.62,
             fov_y: 50.0_f32.to_radians(),
@@ -163,17 +190,106 @@ impl SelectorCamera {
         (forward, right, up)
     }
 
-    /// Orbit rotation (Blender MMB drag) using logical-pixel deltas.
+    /// Orthonormal camera-to-world orientation matrix `[right, up, back]` for 3D turntable angles.
+    #[inline]
+    fn orientation_mat3(&self) -> Mat3 {
+        let cp = self.pitch.cos();
+        let sp = self.pitch.sin();
+        let cy = self.yaw.cos();
+        let sy = self.yaw.sin();
+        let back = Vec3::new(sy * cp, sp, cy * cp);
+        let right = Vec3::new(cy, 0.0, -sy);
+        let up = Vec3::new(-sy * sp, cp, -cy * sp);
+        Mat3::from_cols(right, up, back)
+    }
+
+    /// Slides `target` and `distance` along the current view ray to match the depth of `pivot`
+    /// without moving the camera eye or shifting any pixel on screen (Blender `Auto Depth` in
+    /// `view3d_navigate.cc`).
+    pub fn retarget_depth_along_view(&mut self, pivot: Vec3) {
+        if self.mode != ViewMode::Perspective3D {
+            return;
+        }
+        let eye = self.eye_position();
+        let (forward, _, _) = self.basis();
+        let depth_along_view = (pivot - eye).dot(forward);
+        if depth_along_view > 0.5 {
+            let new_dist = depth_along_view.clamp(MIN_DISTANCE, MAX_DISTANCE);
+            self.distance = new_dist;
+            self.target = eye + forward * new_dist;
+        }
+    }
+
+    /// Begins a drift-free 3D orbit drag around `pivot` (or the existing `target` if `None`).
+    pub fn begin_orbit(&mut self, pivot: Option<Vec3>) -> OrbitAnchor {
+        let pivot_world = if let Some(p) = pivot {
+            self.retarget_depth_along_view(p);
+            p
+        } else {
+            self.target
+        };
+        OrbitAnchor {
+            pivot: pivot_world,
+            init_target: self.target,
+            init_basis: self.orientation_mat3(),
+            init_yaw: self.yaw,
+            init_pitch: self.pitch,
+            accum_dx: 0.0,
+            accum_dy: 0.0,
+        }
+    }
+
+    /// Leaves `TopDownOrtho` smoothly into `Perspective3D` (Blender `Auto Perspective`), matching
+    /// visible framing and locking the orbit pivot to the picked surface point under the cursor.
+    pub fn enter_perspective_orbit_from_top_down(&mut self, pivot: Option<Vec3>) -> OrbitAnchor {
+        if self.mode == ViewMode::TopDownOrtho {
+            let hh = self.ortho_half_height();
+            let equiv_dist = (hh / (self.fov_y * 0.5).tan()).clamp(MIN_DISTANCE, MAX_DISTANCE);
+            self.mode = ViewMode::Perspective3D;
+            self.yaw = 0.0;
+            self.pitch = 1.50;
+            self.saved_3d_yaw = self.yaw;
+            self.saved_3d_pitch = self.pitch;
+            self.distance = equiv_dist;
+            if let Some(p) = pivot {
+                self.target.y = p.y;
+            }
+        }
+        self.begin_orbit(pivot)
+    }
+
+    /// Applies an Auto-Depth orbit delta around `anchor.pivot` (`view3d_orbit_apply_dyn_ofs`).
+    /// Keeps `anchor.pivot` pinned to its exact initial screen pixel with zero drift.
+    pub fn orbit_with_anchor(
+        &mut self,
+        anchor: &mut OrbitAnchor,
+        logical_dx: f32,
+        logical_dy: f32,
+    ) {
+        anchor.accum_dx += logical_dx;
+        anchor.accum_dy += logical_dy;
+        self.yaw = anchor.init_yaw - anchor.accum_dx * ORBIT_SENSITIVITY_RAD_PER_PX;
+        self.pitch =
+            (anchor.init_pitch + anchor.accum_dy * ORBIT_SENSITIVITY_RAD_PER_PX).clamp(-1.52, 1.52);
+        self.saved_3d_yaw = self.yaw;
+        self.saved_3d_pitch = self.pitch;
+
+        let delta_rot = self.orientation_mat3() * anchor.init_basis.transpose();
+        self.target = anchor.pivot + delta_rot * (anchor.init_target - anchor.pivot);
+    }
+
+    /// Standard turntable orbit around `self.target` (used by RMB fly-look).
     /// Leaves TopDownOrtho smoothly from the current top-down angle without snapping.
     pub fn orbit(&mut self, logical_dx: f32, logical_dy: f32) {
         if self.mode == ViewMode::TopDownOrtho {
+            let hh = self.ortho_half_height();
+            self.distance = (hh / (self.fov_y * 0.5).tan()).clamp(MIN_DISTANCE, MAX_DISTANCE);
             self.mode = ViewMode::Perspective3D;
             self.yaw = 0.0;
-            self.pitch = 1.42;
+            self.pitch = 1.50;
         }
-        let sensitivity = 0.006;
-        self.yaw -= logical_dx * sensitivity;
-        self.pitch = (self.pitch + logical_dy * sensitivity).clamp(-1.52, 1.52);
+        self.yaw -= logical_dx * ORBIT_SENSITIVITY_RAD_PER_PX;
+        self.pitch = (self.pitch + logical_dy * ORBIT_SENSITIVITY_RAD_PER_PX).clamp(-1.52, 1.52);
         self.saved_3d_yaw = self.yaw;
         self.saved_3d_pitch = self.pitch;
     }
@@ -190,16 +306,41 @@ impl SelectorCamera {
         self.target += up * (logical_dy * world_per_pixel);
     }
 
-    /// Smooth multiplicative scroll zoom.
-    pub fn zoom(&mut self, scroll_delta: f32) {
-        let factor = (-scroll_delta * 0.12).exp();
-        self.distance = (self.distance * factor).clamp(4.0, 3600.0);
-    }
+    /// Zooms by multiplicative `factor` (`< 1` zooms in, `> 1` zooms out) while keeping the
+    /// world point under cursor `(ndc_x, ndc_y)` pinned on screen (Blender `Zoom to Mouse Position`,
+    /// `view_zoom_to_window_xy_3d`).
+    pub fn zoom_at_ndc(&mut self, factor: f32, ndc_x: f32, ndc_y: f32, aspect: f32) {
+        let old_dist = self.distance.max(MIN_DISTANCE);
+        let new_dist = (old_dist * factor).clamp(MIN_DISTANCE, MAX_DISTANCE);
+        let aspect = aspect.max(0.05);
 
-    /// Blender Ctrl+MMB vertical drag zoom using logical-pixel delta.
-    pub fn zoom_drag(&mut self, logical_dy: f32) {
-        let factor = (logical_dy * 0.008).exp();
-        self.distance = (self.distance * factor).clamp(4.0, 3600.0);
+        match self.mode {
+            ViewMode::Perspective3D => {
+                let actual_factor = new_dist / old_dist;
+                if (actual_factor - 1.0).abs() < 1e-6 {
+                    return;
+                }
+                let (_, right, up) = self.basis();
+                let hh = old_dist * (self.fov_y * 0.5).tan();
+                let hw = hh * aspect;
+                let dvec = right * (ndc_x * hw) + up * (ndc_y * hh);
+                self.target += dvec * (1.0 - actual_factor);
+                self.distance = new_dist;
+            }
+            ViewMode::TopDownOrtho => {
+                let old_hh = self.ortho_half_height();
+                self.distance = new_dist;
+                let new_hh = self.ortho_half_height();
+                let actual_scale = new_hh / old_hh.max(1e-4);
+                if (actual_scale - 1.0).abs() < 1e-6 {
+                    return;
+                }
+                let (_, right, up) = self.basis();
+                let hw = old_hh * aspect;
+                let dvec = right * (ndc_x * hw) + up * (ndc_y * old_hh);
+                self.target += dvec * (1.0 - actual_scale);
+            }
+        }
     }
 
     /// Free-fly movement (WASD + Q/E while holding RMB).
@@ -217,7 +358,7 @@ impl SelectorCamera {
     /// Half-height of the orthographic frustum in world blocks.
     #[inline]
     pub fn ortho_half_height(&self) -> f32 {
-        (self.distance * 0.65).clamp(4.0, 2200.0)
+        (self.distance * 0.65).clamp(MIN_DISTANCE, 2200.0)
     }
 
     /// View matrix (right-handed).
@@ -490,5 +631,93 @@ mod tests {
             .expect("target in front");
         assert!((screen.x - 640.0).abs() < 1.0);
         assert!((screen.y - 360.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn auto_depth_orbit_keeps_offcenter_pivot_pinned_on_screen() {
+        let mut cam = SelectorCamera::new(Vec3::new(0.0, 64.0, 0.0), 200.0);
+        let w = 1280.0;
+        let h = 720.0;
+        // Pick an off-center surface point far from the screen center and at a different depth.
+        let ray = cam.screen_to_ray(0.45, -0.30, w / h);
+        let pivot = ray.origin + ray.dir * 135.0;
+
+        let eye_before = cam.eye_position();
+        let screen_before = cam
+            .project_to_screen(pivot, w, h)
+            .expect("pivot visible before orbit");
+
+        let mut anchor = cam.begin_orbit(Some(pivot));
+
+        // 1. Retargeting depth along the view ray must NOT move the eye or jump any screen pixel.
+        assert!((cam.eye_position() - eye_before).length() < 1e-3);
+        let screen_after_init = cam
+            .project_to_screen(pivot, w, h)
+            .expect("pivot visible right after begin_orbit");
+        assert!((screen_after_init - screen_before).length() < 1e-2);
+
+        // 2. Orbiting arbitrarily (including multiple steps) keeps pivot pinned to the exact screen pixel
+        //    and preserves constant Euclidean distance from eye to pivot.
+        let radius_init = (cam.eye_position() - pivot).length();
+        for (dx, dy) in [(45.0, 20.0), (120.0, -35.0), (-200.0, 60.0), (310.0, -15.0)] {
+            cam.orbit_with_anchor(&mut anchor, dx, dy);
+            let screen_now = cam
+                .project_to_screen(pivot, w, h)
+                .expect("pivot stays visible during orbit");
+            assert!(
+                (screen_now - screen_before).length() < 0.25,
+                "pivot drifted on screen: before={screen_before:?}, now={screen_now:?}"
+            );
+            let radius_now = (cam.eye_position() - pivot).length();
+            assert!(
+                (radius_now - radius_init).abs() < 1e-2,
+                "orbit radius drifted: init={radius_init}, now={radius_now}"
+            );
+        }
+    }
+
+    #[test]
+    fn zoom_at_ndc_keeps_cursor_point_pinned_in_persp_and_ortho() {
+        let w = 1280.0;
+        let h = 720.0;
+        let aspect = w / h;
+        let ndc_x = -0.35;
+        let ndc_y = 0.25;
+
+        // Perspective3D
+        let mut cam = SelectorCamera::new(Vec3::new(100.0, 70.0, -50.0), 180.0);
+        let ray = cam.screen_to_ray(ndc_x, ndc_y, aspect);
+        let pivot = ray.origin + ray.dir * 260.0;
+        cam.retarget_depth_along_view(pivot);
+        let screen_before = cam
+            .project_to_screen(pivot, w, h)
+            .expect("pivot visible before zoom");
+
+        for _ in 0..5 {
+            cam.zoom_at_ndc(1.0 / WHEEL_ZOOM_FACTOR, ndc_x, ndc_y, aspect);
+        }
+        let screen_after = cam
+            .project_to_screen(pivot, w, h)
+            .expect("pivot visible after zoom");
+        assert!(
+            (screen_after - screen_before).length() < 0.5,
+            "persp zoom-to-mouse drifted: before={screen_before:?}, after={screen_after:?}"
+        );
+
+        // TopDownOrtho
+        cam.set_mode(ViewMode::TopDownOrtho);
+        let ortho_ray = cam.screen_to_ray(ndc_x, ndc_y, aspect);
+        let ortho_pivot = Vec3::new(ortho_ray.origin.x, 70.0, ortho_ray.origin.z);
+        let ortho_before = cam
+            .project_to_screen(ortho_pivot, w, h)
+            .expect("ortho pivot visible");
+        cam.zoom_at_ndc(WHEEL_ZOOM_FACTOR, ndc_x, ndc_y, aspect);
+        let ortho_after = cam
+            .project_to_screen(ortho_pivot, w, h)
+            .expect("ortho pivot visible after zoom");
+        assert!(
+            (ortho_after - ortho_before).length() < 0.5,
+            "ortho zoom-to-mouse drifted: before={ortho_before:?}, after={ortho_after:?}"
+        );
     }
 }
