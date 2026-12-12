@@ -170,16 +170,18 @@ impl SelectorRenderer {
     pub fn evict_tiles(
         &mut self,
         frustum: &crate::camera::Frustum,
+        viewport_xz: (f32, f32, f32, f32),
+        eye_pos: glam::Vec3,
         target_pos: glam::Vec3,
-        keep_radius_blocks: f32,
         near_keep_blocks: f32,
         top_down_ortho: bool,
         ortho_half_height: f32,
     ) -> voxel_pass::EvictResult {
         self.voxel_pass.evict_tiles(
             frustum,
+            viewport_xz,
+            eye_pos,
             target_pos,
-            keep_radius_blocks,
             near_keep_blocks,
             top_down_ortho,
             ortho_half_height,

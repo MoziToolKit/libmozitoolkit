@@ -6,10 +6,10 @@ use glam::{Vec2, Vec3};
 use crate::camera::SelectorCamera;
 use crate::protocol::SelectionBox;
 
-/// Exact Yefira `SelectionStyle.HANDLE_AXIS_RATIO` (15% of camera distance).
-pub const HANDLE_AXIS_RATIO: f32 = 0.15;
-/// Exact Yefira `SelectionStyle.HANDLE_CENTER_RATIO`.
-pub const HANDLE_CENTER_RATIO: f32 = 0.018;
+/// Screen-proportional axis length ratio (sleek non-overlapping proportions at both close & overview zoom).
+pub const HANDLE_AXIS_RATIO: f32 = 0.105;
+/// Screen-proportional corner hub half-extent ratio.
+pub const HANDLE_CENTER_RATIO: f32 = 0.011;
 
 /// World-space ray in Minecraft coordinates (`+X` East, `+Y` Up, `+Z` South).
 #[derive(Debug, Clone, Copy)]
@@ -152,7 +152,7 @@ pub fn pick_gizmo_handle(
         };
         let dist_to_eye = (origin - eye).length().max(0.5);
         let axis_len = if top_down_ortho {
-            (camera.ortho_half_height() * 0.22).max(2.0)
+            (camera.ortho_half_height() * 0.15).max(2.0)
         } else {
             dist_to_eye * HANDLE_AXIS_RATIO
         };

@@ -193,13 +193,13 @@ impl SelectorCamera {
     /// Smooth multiplicative scroll zoom.
     pub fn zoom(&mut self, scroll_delta: f32) {
         let factor = (-scroll_delta * 0.12).exp();
-        self.distance = (self.distance * factor).clamp(4.0, 2048.0);
+        self.distance = (self.distance * factor).clamp(4.0, 3600.0);
     }
 
     /// Blender Ctrl+MMB vertical drag zoom using logical-pixel delta.
     pub fn zoom_drag(&mut self, logical_dy: f32) {
         let factor = (logical_dy * 0.008).exp();
-        self.distance = (self.distance * factor).clamp(4.0, 2048.0);
+        self.distance = (self.distance * factor).clamp(4.0, 3600.0);
     }
 
     /// Free-fly movement (WASD + Q/E while holding RMB).
@@ -217,7 +217,7 @@ impl SelectorCamera {
     /// Half-height of the orthographic frustum in world blocks.
     #[inline]
     pub fn ortho_half_height(&self) -> f32 {
-        (self.distance * 0.65).clamp(4.0, 1200.0)
+        (self.distance * 0.65).clamp(4.0, 2200.0)
     }
 
     /// View matrix (right-handed).
@@ -234,13 +234,96 @@ impl SelectorCamera {
     pub fn proj_matrix(&self, aspect: f32) -> Mat4 {
         let aspect = aspect.max(0.05);
         match self.mode {
-            ViewMode::Perspective3D => perspective_rh_zo(self.fov_y, aspect, 0.25, 4096.0),
+            ViewMode::Perspective3D => perspective_rh_zo(self.fov_y, aspect, 0.25, 8192.0),
             ViewMode::TopDownOrtho => {
                 let hh = self.ortho_half_height();
                 let hw = hh * aspect;
-                orthographic_rh_zo(-hw, hw, -hh, hh, 0.25, 4096.0)
+                orthographic_rh_zo(-hw, hw, -hh, hh, 0.25, 8192.0)
             }
         }
+    }
+
+    /// Computes the horizontal world-space XZ footprint `(min_x, max_x, min_z, max_z)` actually
+    /// visible inside the current viewport window, clamped to `max_horizon_blocks` from the camera.
+    ///
+    /// This lets streaming fill the entire window viewport (no artificial small circle borders)
+    /// in both Top-Down Ortho and 3D Perspective modes.
+    pub fn visible_xz_footprint(
+        &self,
+        aspect: f32,
+        max_horizon_blocks: f32,
+    ) -> (f32, f32, f32, f32) {
+        let aspect = aspect.max(0.05);
+        let horizon = max_horizon_blocks.max(128.0);
+
+        if self.mode == ViewMode::TopDownOrtho {
+            let hh = self.ortho_half_height().min(horizon);
+            let hw = (hh * aspect).min(horizon * aspect.max(1.0));
+            return (
+                self.target.x - hw,
+                self.target.x + hw,
+                self.target.z - hh,
+                self.target.z + hh,
+            );
+        }
+
+        let eye = self.eye_position();
+        let mut min_x = self.target.x.min(eye.x);
+        let mut max_x = self.target.x.max(eye.x);
+        let mut min_z = self.target.z.min(eye.z);
+        let mut max_z = self.target.z.max(eye.z);
+
+        // Cast 9 viewport sample rays (4 corners, 4 edge midpoints, center) against the Minecraft
+        // world Y slab (`[-64, target.y, 320]`) and horizon sphere to tightly bound visible XZ.
+        let sample_ndc: [(f32, f32); 9] = [
+            (-1.0, -1.0),
+            (1.0, -1.0),
+            (1.0, 1.0),
+            (-1.0, 1.0),
+            (0.0, -1.0),
+            (0.0, 1.0),
+            (-1.0, 0.0),
+            (1.0, 0.0),
+            (0.0, 0.0),
+        ];
+        let planes_y = [-64.0_f32, self.target.y.clamp(-64.0, 320.0), 320.0_f32];
+
+        for (nx, ny) in sample_ndc {
+            let ray = self.screen_to_ray(nx, ny, aspect);
+            let mut hit_any = false;
+            for &py in &planes_y {
+                if ray.dir.y.abs() > 1e-4 {
+                    let t = (py - ray.origin.y) / ray.dir.y;
+                    if t > 0.0 {
+                        let clamped_t = t.min(horizon);
+                        let p = ray.origin + ray.dir * clamped_t;
+                        min_x = min_x.min(p.x);
+                        max_x = max_x.max(p.x);
+                        min_z = min_z.min(p.z);
+                        max_z = max_z.max(p.z);
+                        hit_any = true;
+                    }
+                }
+            }
+            if !hit_any {
+                // Ray pointing nearly horizontally / skyward: extend to horizon along XZ.
+                let p = ray.origin + ray.dir * horizon;
+                min_x = min_x.min(p.x);
+                max_x = max_x.max(p.x);
+                min_z = min_z.min(p.z);
+                max_z = max_z.max(p.z);
+            }
+        }
+
+        // Clamp final XZ box so extreme grazing horizon angles stay bounded around the camera/target.
+        let cx = eye.x.clamp(min_x, max_x);
+        let cz = eye.z.clamp(min_z, max_z);
+        (
+            min_x.max(cx - horizon),
+            max_x.min(cx + horizon),
+            min_z.max(cz - horizon),
+            max_z.min(cz + horizon),
+        )
     }
 
     /// Combined `proj * view` matrix.

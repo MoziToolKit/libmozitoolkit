@@ -336,14 +336,14 @@ impl GizmoPass {
                     let origin = anchor.world_origin(effective_sel);
                     let dist = (origin - eye).length().max(0.5);
                     let axis_len = if top_down_ortho {
-                        (camera.ortho_half_height() * 0.20).max(2.0)
+                        (camera.ortho_half_height() * 0.15).max(2.0)
                     } else {
                         dist * HANDLE_AXIS_RATIO
                     };
                     let hub_half = if top_down_ortho {
-                        (camera.ortho_half_height() * 0.022).max(0.35)
+                        (camera.ortho_half_height() * 0.015).max(0.28)
                     } else {
-                        (dist * HANDLE_CENTER_RATIO).max(0.22)
+                        (dist * HANDLE_CENTER_RATIO).max(0.18)
                     };
 
                     let is_center_anchor = anchor == GizmoAnchor::Center;
@@ -404,9 +404,9 @@ impl GizmoPass {
                         };
 
                         let width_scale = if is_center_anchor { 0.72 } else { 1.0 };
-                        let shaft_r = axis_len * if hot { 0.042 } else { 0.028 } * width_scale;
-                        let cone_r = axis_len * if hot { 0.11 } else { 0.082 } * width_scale;
-                        let cone_len = axis_len * 0.26;
+                        let shaft_r = axis_len * if hot { 0.028 } else { 0.018 } * width_scale;
+                        let cone_r = axis_len * if hot { 0.075 } else { 0.054 } * width_scale;
+                        let cone_len = axis_len * 0.24;
                         push_3d_arrow(
                             &mut overlay_tris,
                             origin,

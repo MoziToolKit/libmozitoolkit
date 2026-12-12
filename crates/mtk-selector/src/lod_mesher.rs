@@ -28,6 +28,8 @@ pub enum LodLevel {
     Mid = 1,
     /// `2x2x2` downsampled 6-face cubes with `.mtkcache` `average_color`, 2D greedy-meshed.
     Far = 2,
+    /// `4x4x4` downsampled macro-voxels with `.mtkcache` `average_color` for massive viewport horizons.
+    UltraFar = 3,
 }
 
 /// Compact 20-byte vertex for textureless flat-color LOD rendering (3.6x smaller than `VoxelVertex`).
@@ -122,6 +124,9 @@ pub fn mesh_tile_lod(
     }
 
     match lod {
+        LodLevel::UltraFar => {
+            mesh_tile_lod_grid::<4>(&mut out, target_coords, section_lookup, resolver, 4.0);
+        }
         LodLevel::Far => {
             mesh_tile_lod_grid::<8>(&mut out, target_coords, section_lookup, resolver, 2.0);
         }
@@ -753,9 +758,13 @@ mod tests {
         assert_eq!(mesh.opaque_indices.len(), 36);
         assert!(mesh.translucent_indices.is_empty());
 
-        // LOD 2 (2x2x2 downsampled) also collapses into 6 greedy quads.
+        // LOD 2 (2x2x2) and LOD 3 (4x4x4) also collapse into 6 greedy quads.
         let mesh_far = mesh_tile_lod(&[IVec3::ZERO], &map, &resolver, LodLevel::Far);
         assert_eq!(mesh_far.opaque_top_index_count, 6);
         assert_eq!(mesh_far.opaque_indices.len(), 36);
+
+        let mesh_ultra = mesh_tile_lod(&[IVec3::ZERO], &map, &resolver, LodLevel::UltraFar);
+        assert_eq!(mesh_ultra.opaque_top_index_count, 6);
+        assert_eq!(mesh_ultra.opaque_indices.len(), 36);
     }
 }

@@ -43,9 +43,9 @@ use crate::state::gizmo::Ray;
 pub const TILE_CHUNKS: i32 = 2;
 pub const TILE_BLOCKS: i32 = TILE_CHUNKS * 16;
 
-/// Maximum render radius in chunks supported by the multi-LOD streamer.
-pub const MAX_RENDER_RADIUS_CHUNKS: i32 = 64;
-/// Maximum near-detail (LOD 0 full model + atlas) radius in chunks.
+/// Maximum horizon cap in chunks supported by the multi-LOD viewport streamer (128 ch = 2048 blocks).
+pub const MAX_RENDER_RADIUS_CHUNKS: i32 = 128;
+/// Maximum near-detail (LOD 0 full model + atlas) radius in chunks around the camera eye.
 pub const MAX_DETAIL_RADIUS_CHUNKS: i32 = 16;
 
 /// Preloaded asset bundle read once from `.mtkcache` (albedo & overlay atlases only).
@@ -155,11 +155,13 @@ pub struct StreamedTile {
     pub unknown_states: Option<Vec<String>>,
 }
 
-/// View snapshot driving strict frustum streaming & LOD tier selection.
+/// View snapshot driving strict viewport-footprint streaming & camera-eye LOD tier selection.
 #[derive(Debug, Clone)]
 pub struct StreamViewParams {
     pub dimension: String,
     pub frustum: Frustum,
+    /// Horizontal world-space XZ footprint `(min_x, max_x, min_z, max_z)` visible in the window.
+    pub viewport_xz: (f32, f32, f32, f32),
     pub eye_pos: Vec3,
     pub target_pos: Vec3,
     pub yaw: f32,
@@ -184,30 +186,54 @@ enum StreamCommand {
     Shutdown,
 }
 
-/// Computes the target LOD tier for a tile at `dist_blocks` from the camera focus.
+/// Computes the 3D distance from the camera `eye_pos` to the nearest point on tile `(tx, tz)`
+/// at the terrain elevation band `[-64, ref_y]`.
+///
+/// Using camera-eye distance (rather than orbit-pivot distance) guarantees that in 3D mode the
+/// blocks closest to the camera lens ALWAYS receive LOD 0 detail first, while zooming far out
+/// naturally shifts distant terrain into LOD 1/2/3.
+#[inline]
+pub fn tile_distance_to_eye(tx: i32, tz: i32, eye_pos: Vec3, ref_y: f32) -> f32 {
+    let x0 = (tx * TILE_BLOCKS) as f32;
+    let z0 = (tz * TILE_BLOCKS) as f32;
+    let nx = eye_pos.x.clamp(x0, x0 + TILE_BLOCKS as f32);
+    let nz = eye_pos.z.clamp(z0, z0 + TILE_BLOCKS as f32);
+    let top_y = ref_y.clamp(-64.0, 256.0);
+    let ny = eye_pos.y.clamp(-64.0, top_y);
+    Vec3::new(nx - eye_pos.x, ny - eye_pos.y, nz - eye_pos.z).length()
+}
+
+/// Computes the target LOD tier for a tile based on camera-eye 3D distance (in 3D mode) or
+/// screen-space projection density `ortho_half_height` (in Top-Down Ortho mode).
 #[inline]
 pub fn desired_tile_lod(
-    dist_blocks: f32,
+    dist_eye_blocks: f32,
     detail_radius_blocks: f32,
     mid_radius_blocks: f32,
+    far_radius_blocks: f32,
     top_down_ortho: bool,
     ortho_half_height: f32,
 ) -> LodLevel {
     if top_down_ortho {
-        // When zoomed far out in Top-Down Ortho, flat-color LOD eliminates atlas shimmer and GPU lag.
+        if ortho_half_height > 480.0 {
+            return LodLevel::UltraFar;
+        }
         if ortho_half_height > 200.0 {
             return LodLevel::Far;
         }
-        if ortho_half_height > 75.0 {
+        if ortho_half_height > 80.0 {
             return LodLevel::Mid;
         }
+        return LodLevel::Near;
     }
-    if dist_blocks <= detail_radius_blocks {
+    if dist_eye_blocks <= detail_radius_blocks {
         LodLevel::Near
-    } else if dist_blocks <= mid_radius_blocks {
+    } else if dist_eye_blocks <= mid_radius_blocks {
         LodLevel::Mid
-    } else {
+    } else if dist_eye_blocks <= far_radius_blocks {
         LodLevel::Far
+    } else {
+        LodLevel::UltraFar
     }
 }
 
@@ -223,6 +249,7 @@ pub struct ChunkStreamer {
     last_radius: i32,
     last_detail_radius: i32,
     last_ortho_state: (bool, i32),
+    last_viewport_xz: Option<(f32, f32, f32, f32)>,
     /// Fast terrain heightmaps for instant raycast picking.
     pub heightmaps: HashMap<(i32, i32), TileHeightmap>,
 }
@@ -265,6 +292,7 @@ impl ChunkStreamer {
             last_radius: 0,
             last_detail_radius: 0,
             last_ortho_state: (false, 0),
+            last_viewport_xz: None,
             heightmaps: HashMap::new(),
         }
     }
@@ -283,11 +311,19 @@ impl ChunkStreamer {
         });
         let ortho_bucket = (params.ortho_half_height / 24.0) as i32;
         let ortho_changed = self.last_ortho_state != (params.top_down_ortho, ortho_bucket);
+        let vp = params.viewport_xz;
+        let viewport_changed = self.last_viewport_xz.is_none_or(|p| {
+            (p.0 - vp.0).abs() > 24.0
+                || (p.1 - vp.1).abs() > 24.0
+                || (p.2 - vp.2).abs() > 24.0
+                || (p.3 - vp.3).abs() > 24.0
+        });
 
         if !dim_changed
             && !moved_enough
             && !turned_enough
             && !ortho_changed
+            && !viewport_changed
             && self.last_radius == params.radius_chunks
             && self.last_detail_radius == params.detail_radius_chunks
         {
@@ -304,6 +340,7 @@ impl ChunkStreamer {
         self.last_radius = params.radius_chunks;
         self.last_detail_radius = params.detail_radius_chunks;
         self.last_ortho_state = (params.top_down_ortho, ortho_bucket);
+        self.last_viewport_xz = Some(vp);
 
         let _ = self.cmd_tx.send(StreamCommand::UpdateView {
             generation: self.generation,
@@ -452,6 +489,7 @@ fn worker_loop(
     let mut active_gen: u64 = 0;
     let mut active_dim = String::new();
     let mut loader: Option<SaveBoxStreamLoader> = None;
+    let mut existing_regions: Option<FxHashSet<(i32, i32)>> = None;
 
     // Zero-copy shared decoded chunk sections (`(cx, cz)` -> `Arc<Vec<Arc<SectionStorage>>>`).
     let mut decoded_chunks: FxHashMap<(i32, i32), Arc<Vec<Arc<SectionStorage>>>> =
@@ -460,8 +498,8 @@ fn worker_loop(
     let mut tile_states: FxHashMap<(i32, i32), TileBuildState> = FxHashMap::default();
     let mut queue: VecDeque<TileJob> = VecDeque::new();
 
-    const MAX_DECODED_CHUNKS: usize = 8192;
-    const LOD_BATCH_SIZE: usize = 16;
+    const MAX_DECODED_CHUNKS: usize = 16384;
+    const LOD_BATCH_SIZE: usize = 24;
     const NEAR_BATCH_SIZE: usize = 4;
 
     loop {
@@ -513,6 +551,7 @@ fn worker_loop(
                     decoded_chunks.clear();
                     decoded_order.clear();
                     tile_states.clear();
+                    existing_regions = discover_existing_mca_regions(&world_dir, &params.dimension);
                     loader = SaveBoxStreamLoader::open(
                         &world_dir,
                         &params.dimension,
@@ -523,7 +562,12 @@ fn worker_loop(
                     .ok();
                 }
 
-                rebuild_strict_frustum_queue(&params, &tile_states, &mut queue);
+                rebuild_strict_frustum_queue(
+                    &params,
+                    existing_regions.as_ref(),
+                    &tile_states,
+                    &mut queue,
+                );
             }
         }
 
@@ -716,50 +760,108 @@ fn worker_loop(
     }
 }
 
-/// Builds a strictly frustum-filtered, progressive multi-LOD queue:
-/// 1. Visible tiles with NO mesh yet (instant LOD `Mid`/`Far`, closest first).
-/// 2. Visible tiles needing an upgrade to `Near` (LOD 0 full models + textures, closest first).
-/// 3. Visible tiles needing an upgrade from `Far` -> `Mid` (or `Mid` -> `Far` when zoomed out in Ortho).
+/// Scans existing `r.<rx>.<rz>.mca` filenames once per dimension so ungenerated void tiles
+/// outside the save are skipped in O(1) without touching disk or consuming GPU slots.
+fn discover_existing_mca_regions(
+    world_dir: &Path,
+    dimension: &str,
+) -> Option<FxHashSet<(i32, i32)>> {
+    let dim = dimension.trim().to_lowercase();
+    let candidates: Vec<PathBuf> = match dim.as_str() {
+        "overworld" | "minecraft:overworld" => vec![
+            world_dir.join("region"),
+            world_dir.join("dimensions/minecraft/overworld/region"),
+        ],
+        "the_nether" | "nether" | "minecraft:the_nether" | "dim-1" => vec![
+            world_dir.join("dimensions/minecraft/the_nether/region"),
+            world_dir.join("DIM-1/region"),
+        ],
+        "the_end" | "end" | "minecraft:the_end" | "dim1" => vec![
+            world_dir.join("dimensions/minecraft/the_end/region"),
+            world_dir.join("DIM1/region"),
+        ],
+        other => {
+            if let Some((ns, name)) = other.split_once(':') {
+                vec![world_dir.join(format!("dimensions/{ns}/{name}/region"))]
+            } else {
+                vec![world_dir.join(format!("dimensions/minecraft/{other}/region"))]
+            }
+        }
+    };
+
+    let region_dir = candidates.into_iter().find(|p| p.is_dir())?;
+    let entries = std::fs::read_dir(&region_dir).ok()?;
+    let mut regions = FxHashSet::default();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(s) = name.to_str() else {
+            continue;
+        };
+        let Some(stem) = s.strip_prefix("r.").and_then(|v| v.strip_suffix(".mca")) else {
+            continue;
+        };
+        if let Some((rx_s, rz_s)) = stem.split_once('.') {
+            if let (Ok(rx), Ok(rz)) = (rx_s.parse::<i32>(), rz_s.parse::<i32>()) {
+                regions.insert((rx, rz));
+            }
+        }
+    }
+    (!regions.is_empty()).then_some(regions)
+}
+
+/// Builds a viewport-footprint frustum-filtered, progressive 4-tier LOD queue:
+/// 1. Visible tiles in the window viewport with NO mesh yet (instant LOD `Mid`/`Far`/`UltraFar`).
+/// 2. Visible tiles closest to the camera eye needing an upgrade to `Near` (LOD 0 full models + textures).
+/// 3. Visible tiles whose coarse LOD needs refinement (e.g. `UltraFar -> Far -> Mid` on zoom-in).
 fn rebuild_strict_frustum_queue(
     params: &StreamViewParams,
+    existing_regions: Option<&FxHashSet<(i32, i32)>>,
     tile_states: &FxHashMap<(i32, i32), TileBuildState>,
     queue: &mut VecDeque<TileJob>,
 ) {
     queue.clear();
 
-    let rad_chunks = params.radius_chunks.clamp(4, MAX_RENDER_RADIUS_CHUNKS);
     let detail_chunks = params
         .detail_radius_chunks
-        .clamp(2, MAX_DETAIL_RADIUS_CHUNKS)
-        .min(rad_chunks);
-    let mid_chunks = (detail_chunks + 10).max(16).min(rad_chunks);
+        .clamp(2, MAX_DETAIL_RADIUS_CHUNKS);
+    let mid_chunks = (detail_chunks + 12).max(20);
+    let far_chunks = (mid_chunks + 28).max(48);
 
-    let tile_rad = (rad_chunks + TILE_CHUNKS - 1) / TILE_CHUNKS;
-    let max_dist_blocks = (rad_chunks * 16) as f32;
-    let max_dist_sq = max_dist_blocks * max_dist_blocks;
     let detail_dist_blocks = (detail_chunks * 16) as f32;
     let mid_dist_blocks = (mid_chunks * 16) as f32;
+    let far_dist_blocks = (far_chunks * 16) as f32;
 
-    let tgt_tx = (params.target_pos.x.floor() as i32).div_euclid(TILE_BLOCKS);
-    let tgt_tz = (params.target_pos.z.floor() as i32).div_euclid(TILE_BLOCKS);
+    let (vx_min, vx_max, vz_min, vz_max) = params.viewport_xz;
+    let scan_lo_tx = (vx_min.floor() as i32).div_euclid(TILE_BLOCKS) - 1;
+    let scan_hi_tx = (vx_max.ceil() as i32).div_euclid(TILE_BLOCKS) + 1;
+    let scan_lo_tz = (vz_min.floor() as i32).div_euclid(TILE_BLOCKS) - 1;
+    let scan_hi_tz = (vz_max.ceil() as i32).div_euclid(TILE_BLOCKS) + 1;
 
-    let scan_lo_tx = tgt_tx - tile_rad;
-    let scan_hi_tx = tgt_tx + tile_rad;
-    let scan_lo_tz = tgt_tz - tile_rad;
-    let scan_hi_tz = tgt_tz + tile_rad;
+    const MAX_SCAN_HALF: i32 = 130;
+    let anchor = if params.top_down_ortho {
+        params.target_pos
+    } else {
+        params.eye_pos.lerp(params.target_pos, 0.5)
+    };
+    let anc_tx = (anchor.x.floor() as i32).div_euclid(TILE_BLOCKS);
+    let anc_tz = (anchor.z.floor() as i32).div_euclid(TILE_BLOCKS);
+    let lo_tx = scan_lo_tx.max(anc_tx - MAX_SCAN_HALF);
+    let hi_tx = scan_hi_tx.min(anc_tx + MAX_SCAN_HALF);
+    let lo_tz = scan_lo_tz.max(anc_tz - MAX_SCAN_HALF);
+    let hi_tz = scan_hi_tz.min(anc_tz + MAX_SCAN_HALF);
 
     let mut stage1_fill: Vec<(f32, TileJob)> = Vec::new();
     let mut stage2_near: Vec<(f32, TileJob)> = Vec::new();
     let mut stage3_refine: Vec<(f32, TileJob)> = Vec::new();
 
-    for tz in scan_lo_tz..=scan_hi_tz {
-        for tx in scan_lo_tx..=scan_hi_tx {
-            let cx = (tx * TILE_BLOCKS) as f32 + TILE_BLOCKS as f32 * 0.5;
-            let cz = (tz * TILE_BLOCKS) as f32 + TILE_BLOCKS as f32 * 0.5;
-            let dist_tgt_sq =
-                (cx - params.target_pos.x).powi(2) + (cz - params.target_pos.z).powi(2);
-            if dist_tgt_sq > max_dist_sq {
-                continue;
+    for tz in lo_tz..=hi_tz {
+        let mca_rz = tz.div_euclid(16);
+        for tx in lo_tx..=hi_tx {
+            if let Some(regions) = existing_regions {
+                let mca_rx = tx.div_euclid(16);
+                if !regions.contains(&(mca_rx, mca_rz)) {
+                    continue;
+                }
             }
 
             // STRICT frustum filter: never load chunks outside the camera view frustum.
@@ -768,25 +870,33 @@ fn rebuild_strict_frustum_queue(
                 continue;
             }
 
-            let dist_tgt = dist_tgt_sq.sqrt();
+            let dist_eye = tile_distance_to_eye(tx, tz, params.eye_pos, params.target_pos.y);
             let desired = desired_tile_lod(
-                dist_tgt,
+                dist_eye,
                 detail_dist_blocks,
                 mid_dist_blocks,
+                far_dist_blocks,
                 params.top_down_ortho,
                 params.ortho_half_height,
             );
 
+            let priority = if params.top_down_ortho {
+                let cx = (tx * TILE_BLOCKS) as f32 + TILE_BLOCKS as f32 * 0.5;
+                let cz = (tz * TILE_BLOCKS) as f32 + TILE_BLOCKS as f32 * 0.5;
+                (cx - params.target_pos.x).powi(2) + (cz - params.target_pos.z).powi(2)
+            } else {
+                dist_eye * dist_eye
+            };
+
             let st = tile_states.get(&(tx, tz)).copied().unwrap_or_default();
 
             if st.lod.is_none() && !st.has_near {
-                // Stage 1: Instant coarse LOD fill so the visible world appears with zero holes.
                 let initial_lod = match desired {
                     LodLevel::Near => LodLevel::Mid,
                     other => other,
                 };
                 stage1_fill.push((
-                    dist_tgt_sq,
+                    priority,
                     TileJob {
                         tx,
                         tz,
@@ -795,7 +905,7 @@ fn rebuild_strict_frustum_queue(
                 ));
                 if desired == LodLevel::Near {
                     stage2_near.push((
-                        dist_tgt_sq,
+                        priority,
                         TileJob {
                             tx,
                             tz,
@@ -805,7 +915,7 @@ fn rebuild_strict_frustum_queue(
                 }
             } else if desired == LodLevel::Near && !st.has_near {
                 stage2_near.push((
-                    dist_tgt_sq,
+                    priority,
                     TileJob {
                         tx,
                         tz,
@@ -814,7 +924,7 @@ fn rebuild_strict_frustum_queue(
                 ));
             } else if desired != LodLevel::Near && st.lod != Some(desired) {
                 stage3_refine.push((
-                    dist_tgt_sq,
+                    priority,
                     TileJob {
                         tx,
                         tz,
@@ -940,25 +1050,33 @@ mod tests {
     #[test]
     fn desired_lod_switches_cleanly_for_distance_and_ortho_zoom() {
         assert_eq!(
-            desired_tile_lod(40.0, 96.0, 256.0, false, 50.0),
+            desired_tile_lod(40.0, 96.0, 320.0, 768.0, false, 50.0),
             LodLevel::Near
         );
         assert_eq!(
-            desired_tile_lod(150.0, 96.0, 256.0, false, 50.0),
+            desired_tile_lod(150.0, 96.0, 320.0, 768.0, false, 50.0),
             LodLevel::Mid
         );
         assert_eq!(
-            desired_tile_lod(400.0, 96.0, 256.0, false, 50.0),
+            desired_tile_lod(400.0, 96.0, 320.0, 768.0, false, 50.0),
             LodLevel::Far
         );
-        // Zoomed-out Top-Down Ortho automatically forces LOD Mid/Far even near target!
         assert_eq!(
-            desired_tile_lod(10.0, 96.0, 256.0, true, 120.0),
+            desired_tile_lod(900.0, 96.0, 320.0, 768.0, false, 50.0),
+            LodLevel::UltraFar
+        );
+        // Zoomed-out Top-Down Ortho automatically forces LOD Mid/Far/UltraFar uniformly!
+        assert_eq!(
+            desired_tile_lod(10.0, 96.0, 320.0, 768.0, true, 120.0),
             LodLevel::Mid
         );
         assert_eq!(
-            desired_tile_lod(10.0, 96.0, 256.0, true, 260.0),
+            desired_tile_lod(10.0, 96.0, 320.0, 768.0, true, 260.0),
             LodLevel::Far
+        );
+        assert_eq!(
+            desired_tile_lod(10.0, 96.0, 320.0, 768.0, true, 600.0),
+            LodLevel::UltraFar
         );
     }
 
@@ -969,21 +1087,23 @@ mod tests {
         cam.pitch = 0.25;
         let frustum = cam.frustum(16.0 / 9.0);
         let eye = cam.eye_position();
+        let viewport_xz = cam.visible_xz_footprint(16.0 / 9.0, 512.0);
         let params = StreamViewParams {
             dimension: "overworld".to_string(),
             frustum,
+            viewport_xz,
             eye_pos: eye,
             target_pos: cam.target,
             yaw: cam.yaw,
             pitch: cam.pitch,
-            radius_chunks: 16,
+            radius_chunks: 32,
             detail_radius_chunks: 6,
             top_down_ortho: false,
             ortho_half_height: cam.ortho_half_height(),
         };
 
         let mut queue = VecDeque::new();
-        rebuild_strict_frustum_queue(&params, &FxHashMap::default(), &mut queue);
+        rebuild_strict_frustum_queue(&params, None, &FxHashMap::default(), &mut queue);
         assert!(!queue.is_empty());
         for job in &queue {
             let (mn, mx) = tile_world_aabb(job.tx, job.tz);
@@ -994,5 +1114,17 @@ mod tests {
                 job.tz
             );
         }
+    }
+
+    #[test]
+    fn zoomed_out_3d_camera_uses_eye_distance_so_far_target_stays_lod() {
+        // Camera is 500 blocks above city center (like overview screenshot): target tile is far from eye!
+        let eye = Vec3::new(0.0, 500.0, 300.0);
+        let d_target_tile = tile_distance_to_eye(0, 0, eye, 70.0);
+        assert!(d_target_tile > 400.0);
+        assert_eq!(
+            desired_tile_lod(d_target_tile, 128.0, 320.0, 768.0, false, 100.0),
+            LodLevel::Far
+        );
     }
 }

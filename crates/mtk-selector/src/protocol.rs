@@ -176,8 +176,8 @@ impl Default for SessionConfig {
             language: "en_US".to_string(),
             ui_scale: 1.0,
             theme: ThemePalette::default(),
-            render_radius_chunks: 24,
-            detail_radius_chunks: 6,
+            render_radius_chunks: 64,
+            detail_radius_chunks: 8,
         }
     }
 }

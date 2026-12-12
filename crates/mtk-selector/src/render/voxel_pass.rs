@@ -14,11 +14,11 @@ use rustc_hash::FxHashMap;
 use wgpu::util::DeviceExt;
 
 use crate::camera::Frustum;
-use crate::chunk_stream::TILE_BLOCKS;
+use crate::chunk_stream::{tile_distance_to_eye, TILE_BLOCKS};
 use crate::lod_mesher::{LodLevel, LodMeshData, LodVertex};
 
-/// Generous GPU cache cap for tiny textureless LOD tiles (~2500 tiles ≈ 30–60 MB VRAM).
-const MAX_GPU_TILES: usize = 2500;
+/// Generous GPU cache cap for tiny textureless LOD tiles (~4096 tiles ≈ 20–50 MB VRAM).
+const MAX_GPU_TILES: usize = 4096;
 /// Cap for heavier textured LOD 0 (`Near`) tiles.
 const MAX_NEAR_TILES: usize = 128;
 
@@ -440,44 +440,61 @@ impl VoxelPass {
         entry.near = Some(gpu_batches);
     }
 
-    /// Distance-hysteresis & LRU eviction:
-    /// - Keeps loaded LOD tiles warm when you briefly look away (eliminates jarring pop-in/out).
-    /// - Only evicts tiles beyond `keep_radius_blocks` or when exceeding `MAX_GPU_TILES`
-    ///   (evicting out-of-frustum farthest tiles first).
-    /// - Gracefully downgrades heavy `Near` (LOD 0) meshes back to `Mid` when moving away.
+    /// Viewport-footprint & LRU hysteresis eviction:
+    /// - Keeps all tiles inside the padded window viewport footprint warm (never clips visible world!).
+    /// - Evicts far off-viewport tiles only beyond the padded footprint or when exceeding `MAX_GPU_TILES`.
+    /// - Gracefully downgrades heavy `Near` (LOD 0) meshes back to cached `Mid/Far` based on
+    ///   camera-eye 3D distance (in 3D mode) or ortho zoom (in Top-Down Ortho).
     #[allow(clippy::too_many_arguments)]
     pub fn evict_tiles(
         &mut self,
         frustum: &Frustum,
+        viewport_xz: (f32, f32, f32, f32),
+        eye_pos: Vec3,
         target_pos: Vec3,
-        keep_radius_blocks: f32,
         near_keep_blocks: f32,
         top_down_ortho: bool,
         ortho_half_height: f32,
     ) -> EvictResult {
         let mut res = EvictResult::default();
-        let keep_sq = keep_radius_blocks * keep_radius_blocks;
-        let near_keep_sq = near_keep_blocks * near_keep_blocks;
         let force_lod_ortho = top_down_ortho && ortho_half_height > 110.0;
+        let pad = 256.0_f32;
+        let (vx_min, vx_max, vz_min, vz_max) = (
+            viewport_xz.0 - pad,
+            viewport_xz.1 + pad,
+            viewport_xz.2 - pad,
+            viewport_xz.3 + pad,
+        );
 
-        // 1. Evict tiles well outside the hysteresis outer radius (never evict visible tiles inside cap).
+        // 1. Evict tiles well outside the padded viewport footprint (and keep visible tiles safe).
         self.tiles.retain(|&key, tile| {
             let (cx, cz) = tile.center_xz();
-            let dist_sq = (cx - target_pos.x).powi(2) + (cz - target_pos.z).powi(2);
-            if dist_sq > keep_sq {
-                res.full_evicts.push(key);
-                return false;
+            let in_footprint = cx >= vx_min && cx <= vx_max && cz >= vz_min && cz <= vz_max;
+            if !in_footprint {
+                let (mn, mx) = tile.world_aabb();
+                if !frustum.intersects_aabb(mn, mx) {
+                    res.full_evicts.push(key);
+                    return false;
+                }
             }
-            // Downgrade heavy Near (LOD 0) buffers when far or zoomed out in Top-Down Ortho,
+            // Downgrade heavy Near (LOD 0) buffers based on camera-eye 3D distance or ortho zoom,
             // keeping `tile.lod` intact so there is zero void flicker.
-            if tile.near.is_some() && (force_lod_ortho || dist_sq > near_keep_sq) {
-                tile.near = None;
-                res.near_evicts.push(key);
+            if tile.near.is_some() {
+                let dist_eye = tile_distance_to_eye(tile.tx, tile.tz, eye_pos, target_pos.y);
+                let downgrade = if top_down_ortho {
+                    force_lod_ortho
+                } else {
+                    dist_eye > near_keep_blocks
+                };
+                if downgrade {
+                    tile.near = None;
+                    res.near_evicts.push(key);
+                }
             }
             true
         });
 
-        // 2. Enforce MAX_NEAR_TILES budget by downgrading farthest out-of-frustum Near tiles first.
+        // 2. Enforce MAX_NEAR_TILES budget by downgrading farthest-from-eye Near tiles first.
         let near_count = self.tiles.values().filter(|t| t.near.is_some()).count();
         if near_count > MAX_NEAR_TILES {
             let mut near_scored: Vec<(bool, f32, (i32, i32))> = self
@@ -485,11 +502,10 @@ impl VoxelPass {
                 .iter()
                 .filter(|(_, t)| t.near.is_some())
                 .map(|(&key, tile)| {
-                    let (cx, cz) = tile.center_xz();
-                    let dist_sq = (cx - target_pos.x).powi(2) + (cz - target_pos.z).powi(2);
+                    let dist = tile_distance_to_eye(tile.tx, tile.tz, eye_pos, target_pos.y);
                     let (mn, mx) = tile.world_aabb();
                     let visible = frustum.intersects_aabb(mn, mx);
-                    (visible, dist_sq, key)
+                    (visible, dist, key)
                 })
                 .collect();
             near_scored.sort_by(|a, b| {
@@ -588,8 +604,7 @@ impl VoxelPass {
         top_down_ortho: bool,
         ortho_half_height: f32,
     ) {
-        let use_lod_for_ortho = top_down_ortho && ortho_half_height > 85.0;
-        let near_cutoff_sq = (detail_radius_blocks + TILE_BLOCKS as f32).powi(2);
+        let near_cutoff_eye = detail_radius_blocks + TILE_BLOCKS as f32;
 
         let mut visible_near: Vec<(f32, &'a [GpuBatch])> = Vec::new();
         let mut visible_lod: Vec<(f32, &'a GpuLodMesh)> = Vec::new();
@@ -601,9 +616,13 @@ impl VoxelPass {
             }
             let (cx, cz) = tile.center_xz();
             let dist_eye_sq = (cx - eye_pos.x).powi(2) + (cz - eye_pos.z).powi(2);
-            let dist_tgt_sq = (cx - target_pos.x).powi(2) + (cz - target_pos.z).powi(2);
+            let dist_eye_3d = tile_distance_to_eye(tile.tx, tile.tz, eye_pos, target_pos.y);
 
-            let prefer_near = !use_lod_for_ortho && dist_tgt_sq <= near_cutoff_sq;
+            let prefer_near = if top_down_ortho {
+                ortho_half_height <= 85.0
+            } else {
+                dist_eye_3d <= near_cutoff_eye
+            };
             if prefer_near {
                 if let Some(ref near_batches) = tile.near {
                     if !near_batches.is_empty() {

@@ -129,20 +129,20 @@ pub fn draw_top_bar(ctx: &egui::Context, state: &mut SelectorState) -> UiAction 
                     action = UiAction::FocusBox;
                 }
 
-                // Right-aligned LOD render radius & near-detail radius controls
+                // Right-aligned viewport horizon cap & near-detail radius controls
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add(
                         egui::DragValue::new(&mut state.config.render_radius_chunks)
-                            .range(4..=MAX_RENDER_RADIUS_CHUNKS)
+                            .range(16..=MAX_RENDER_RADIUS_CHUNKS)
                             .suffix(if zh { " 区块" } else { " ch" }),
                     )
                     .on_hover_text(if zh {
-                        "LOD 远景最大视距（远处自动采用平均色 6 面体）"
+                        "窗口视野自动填充地平线上限（远景自动降级为平均色 6 面体，消除拉远黑边）"
                     } else {
-                        "Max LOD render distance (distant tiles use average-color 6-face cubes)"
+                        "Max viewport horizon cap (automatically fills window with average-color LOD)"
                     });
                     ui.label(
-                        RichText::new(if zh { "视距" } else { "LOD" })
+                        RichText::new(if zh { "视野上限" } else { "Horizon" })
                             .color(rgba_to_color32(theme.text)),
                     );
 
@@ -154,9 +154,9 @@ pub fn draw_top_bar(ctx: &egui::Context, state: &mut SelectorState) -> UiAction 
                             .suffix(if zh { " 区块" } else { " ch" }),
                     )
                     .on_hover_text(if zh {
-                        "近景精细半径（仅在此范围内实例化完整方块模型与贴图图集）"
+                        "相机近景精细半径（距离相机镜头此范围内实例化完整方块模型与贴图图集）"
                     } else {
-                        "Near detail radius (full block models & atlas textures within this range)"
+                        "Camera-eye near detail radius (full block models & atlas textures within this range)"
                     });
                     ui.label(
                         RichText::new(if zh { "精细" } else { "Detail" })
@@ -188,9 +188,9 @@ pub fn draw_side_panel(ctx: &egui::Context, state: &mut SelectorState) -> UiActi
                     .add_enabled(
                         state.selection.is_some(),
                         egui::Button::new(if zh {
-                            "✕ 清空选区 (X)"
+                            "× 清空选区 (X)"
                         } else {
-                            "✕ Clear (X)"
+                            "× Clear (X)"
                         }),
                     )
                     .on_hover_text(if zh {
@@ -204,9 +204,9 @@ pub fn draw_side_panel(ctx: &egui::Context, state: &mut SelectorState) -> UiActi
                 }
                 if ui
                     .button(if zh {
-                        "📦 16³ 预设 (C)"
+                        "+ 16³ 预设 (C)"
                     } else {
-                        "📦 16³ Preset (C)"
+                        "+ 16³ Preset (C)"
                     })
                     .on_hover_text(if zh {
                         "在鼠标悬停方块或视角焦点处快速生成 16×16×16 选区"
@@ -436,9 +436,11 @@ fn draw_yefira_viewport_pill(ctx: &egui::Context, state: &SelectorState) {
                 )
             }
         } else if zh {
-            format!("📦 正在拖拽选区: {sx}×{sy}×{sz} ({vol} 方块) [松开左键完成，右键/ESC 取消]")
+            format!(
+                "[框选] 正在拖拽选区: {sx}×{sy}×{sz} ({vol} 方块) [松开左键完成，右键/ESC 取消]"
+            )
         } else {
-            format!("📦 Drag-Selecting: {sx}x{sy}x{sz} ({vol} blocks) [Release LMB to finish, RMB/ESC cancel]")
+            format!("[Select] Drag-Selecting: {sx}x{sy}x{sz} ({vol} blocks) [Release LMB to finish, RMB/ESC cancel]")
         };
         let bg = if oversized {
             Color32::from_rgba_unmultiplied(85, 0, 0, 220)
@@ -522,9 +524,12 @@ fn draw_yefira_viewport_pill(ctx: &egui::Context, state: &SelectorState) {
                 egui::Frame::NONE
                     .fill(bg)
                     .corner_radius(4.0)
-                    .inner_margin(egui::Margin::symmetric(8, 4))
+                    .inner_margin(egui::Margin::symmetric(10, 5))
                     .show(ui, |ui| {
-                        ui.label(RichText::new(text).small().strong().color(fg));
+                        ui.add(
+                            egui::Label::new(RichText::new(text).small().strong().color(fg))
+                                .extend(),
+                        );
                     });
             });
     }

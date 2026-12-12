@@ -439,13 +439,14 @@ impl SelectorApp {
         }
 
         if let Some(ref mut renderer) = self.renderer {
-            let frustum = self.camera.frustum(renderer.aspect());
+            let aspect = renderer.aspect();
+            let frustum = self.camera.frustum(aspect);
             let eye_pos = self.camera.eye_position();
-            let radius_chunks = self
+            let horizon_chunks = self
                 .state
                 .config
                 .render_radius_chunks
-                .clamp(4, MAX_RENDER_RADIUS_CHUNKS);
+                .clamp(16, MAX_RENDER_RADIUS_CHUNKS);
             let detail_chunks = self
                 .state
                 .config
@@ -454,21 +455,37 @@ impl SelectorApp {
             let top_down_ortho = self.state.view_mode == ViewMode::TopDownOrtho;
             let ortho_hh = self.camera.ortho_half_height();
 
+            // Window-viewport-driven footprint: fills the entire visible window automatically
+            // (expanding with zoom in both Ortho and 3D) up to the horizon cap.
+            let max_cap_blocks = (MAX_RENDER_RADIUS_CHUNKS * 16) as f32;
+            let horizon_blocks = (horizon_chunks * 16) as f32;
+            let effective_horizon = if top_down_ortho {
+                (ortho_hh * aspect.max(1.0) + 128.0)
+                    .max(horizon_blocks)
+                    .min(max_cap_blocks)
+            } else {
+                (self.camera.distance * 2.2)
+                    .max(horizon_blocks)
+                    .min(max_cap_blocks)
+            };
+            let viewport_xz = self.camera.visible_xz_footprint(aspect, effective_horizon);
+
             self.streamer.update_view(StreamViewParams {
                 dimension: self.state.dimension.clone(),
                 frustum,
+                viewport_xz,
                 eye_pos,
                 target_pos: self.camera.target,
                 yaw: self.camera.yaw,
                 pitch: self.camera.pitch,
-                radius_chunks,
+                radius_chunks: horizon_chunks,
                 detail_radius_chunks: detail_chunks,
                 top_down_ortho,
                 ortho_half_height: ortho_hh,
             });
 
-            // Upload up to 24 lightweight LOD tiles / Near upgrades per frame.
-            let ready_tiles = self.streamer.poll_tiles(24);
+            // Upload up to 32 lightweight LOD tiles / Near upgrades per frame.
+            let ready_tiles = self.streamer.poll_tiles(32);
             for tile in ready_tiles {
                 if let Some(unknowns) = tile.unknown_states {
                     self.state
@@ -485,15 +502,14 @@ impl SelectorApp {
                 }
             }
 
-            // Distance-hysteresis LRU eviction: keeps nearby turned-away tiles warm; gracefully
-            // downgrades heavy Near tiles back to cached Mid LOD without void flashing.
-            let keep_blocks =
-                ((radius_chunks as f32 * 1.45).max(radius_chunks as f32 + 8.0)) * 16.0;
+            // Viewport-footprint LRU eviction: keeps visible tiles warm; gracefully downgrades
+            // heavy Near tiles based on camera-eye 3D distance without void flashing.
             let near_keep_blocks = ((detail_chunks + 4) * 16) as f32;
             let evict = renderer.evict_tiles(
                 &frustum,
+                viewport_xz,
+                eye_pos,
                 self.camera.target,
-                keep_blocks,
                 near_keep_blocks,
                 top_down_ortho,
                 ortho_hh,
