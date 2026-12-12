@@ -35,7 +35,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::camera::Frustum;
-use crate::lod_mesher::{mesh_tile_lod, LodLevel, LodMeshData};
+use crate::lod_mesher::{mesh_tile_clip_cap, mesh_tile_lod, LodLevel, LodMeshData};
 use crate::lod_palette::LodPaletteResolver;
 use crate::state::gizmo::Ray;
 
@@ -141,8 +141,10 @@ impl TileHeightmap {
 pub enum StreamedTilePayload {
     /// LOD 0: full textured models (`RenderBatch`es).
     Near(Vec<RenderBatch>),
-    /// LOD 1 / LOD 2: flat `average_color` greedy-meshed 6-face cubes.
+    /// LOD 1 / LOD 2 / LOD 3: flat `average_color` greedy-meshed 6-face cubes.
     Lod { level: LodLevel, mesh: LodMeshData },
+    /// Single-slice `+Y` cross-section cap sealing cut-open underground blocks at `clip_y`.
+    ClipCap { clip_y: i32, mesh: LodMeshData },
 }
 
 /// Completed meshed tile ready for GPU upload.
@@ -170,6 +172,8 @@ pub struct StreamViewParams {
     pub detail_radius_chunks: i32,
     pub top_down_ortho: bool,
     pub ortho_half_height: f32,
+    /// Active Y-clip ceiling cut (`Some(y)` triggers solid cross-section cap streaming at `y`).
+    pub y_clip: Option<i32>,
 }
 
 /// Commands sent from UI/main thread to the background chunk streamer.
@@ -250,6 +254,7 @@ pub struct ChunkStreamer {
     last_detail_radius: i32,
     last_ortho_state: (bool, i32),
     last_viewport_xz: Option<(f32, f32, f32, f32)>,
+    last_y_clip: Option<i32>,
     /// Fast terrain heightmaps for instant raycast picking.
     pub heightmaps: HashMap<(i32, i32), TileHeightmap>,
 }
@@ -293,6 +298,7 @@ impl ChunkStreamer {
             last_detail_radius: 0,
             last_ortho_state: (false, 0),
             last_viewport_xz: None,
+            last_y_clip: None,
             heightmaps: HashMap::new(),
         }
     }
@@ -319,11 +325,14 @@ impl ChunkStreamer {
                 || (p.3 - vp.3).abs() > 24.0
         });
 
+        let y_clip_changed = self.last_y_clip != params.y_clip;
+
         if !dim_changed
             && !moved_enough
             && !turned_enough
             && !ortho_changed
             && !viewport_changed
+            && !y_clip_changed
             && self.last_radius == params.radius_chunks
             && self.last_detail_radius == params.detail_radius_chunks
         {
@@ -341,6 +350,7 @@ impl ChunkStreamer {
         self.last_detail_radius = params.detail_radius_chunks;
         self.last_ortho_state = (params.top_down_ortho, ortho_bucket);
         self.last_viewport_xz = Some(vp);
+        self.last_y_clip = params.y_clip;
 
         let _ = self.cmd_tx.send(StreamCommand::UpdateView {
             generation: self.generation,
@@ -433,17 +443,25 @@ fn tile_world_aabb(tx: i32, tz: i32) -> (Vec3, Vec3) {
 
 #[derive(Debug, Clone, Copy, Default)]
 struct TileBuildState {
-    /// Coarse LOD currently built on GPU (`Mid` or `Far`).
+    /// Coarse LOD currently built on GPU (`Mid`, `Far`, or `UltraFar`).
     lod: Option<LodLevel>,
     /// Whether detailed LOD 0 (`Near`) is currently built on GPU.
     has_near: bool,
+    /// Height `clip_y` of the currently built cross-section cap on GPU (if any).
+    cap_y: Option<i32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JobKind {
+    Lod(LodLevel),
+    ClipCap(i32),
 }
 
 #[derive(Debug, Clone, Copy)]
 struct TileJob {
     tx: i32,
     tz: i32,
-    target_lod: LodLevel,
+    kind: JobKind,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -499,6 +517,7 @@ fn worker_loop(
     let mut queue: VecDeque<TileJob> = VecDeque::new();
 
     const MAX_DECODED_CHUNKS: usize = 16384;
+    const CAP_BATCH_SIZE: usize = 64;
     const LOD_BATCH_SIZE: usize = 24;
     const NEAR_BATCH_SIZE: usize = 4;
 
@@ -578,12 +597,17 @@ fn worker_loop(
             continue;
         };
 
-        // Coalesce homogeneous jobs (either fast LOD batch or Near detail batch) for parallel Rayon execution.
-        let is_near_batch = first_job.target_lod == LodLevel::Near;
-        let max_batch = if is_near_batch {
-            NEAR_BATCH_SIZE
-        } else {
-            LOD_BATCH_SIZE
+        // Coalesce homogeneous jobs (ClipCap / fast LOD / Near detail) for parallel Rayon execution.
+        let batch_tag = |k: JobKind| match k {
+            JobKind::ClipCap(_) => 0u8,
+            JobKind::Lod(LodLevel::Near) => 2u8,
+            JobKind::Lod(_) => 1u8,
+        };
+        let first_tag = batch_tag(first_job.kind);
+        let max_batch = match first_tag {
+            0 => CAP_BATCH_SIZE,
+            1 => LOD_BATCH_SIZE,
+            _ => NEAR_BATCH_SIZE,
         };
         let mut batch: Vec<TileJob> = Vec::with_capacity(max_batch);
         if job_still_needed(&first_job, &tile_states) {
@@ -593,7 +617,7 @@ fn worker_loop(
             let Some(&next) = queue.front() else {
                 break;
             };
-            if (next.target_lod == LodLevel::Near) != is_near_batch {
+            if batch_tag(next.kind) != first_tag {
                 break;
             }
             let job = queue.pop_front().unwrap();
@@ -602,6 +626,89 @@ fn worker_loop(
             }
         }
         if batch.is_empty() {
+            continue;
+        }
+
+        // Fast path for single-slice Y-Clip cross-section caps (no neighbor apron needed!).
+        if first_tag == 0 {
+            let mut missing_set: FxHashSet<(i32, i32)> = FxHashSet::default();
+            for job in &batch {
+                let base_cx = job.tx * TILE_CHUNKS;
+                let base_cz = job.tz * TILE_CHUNKS;
+                for cz in base_cz..(base_cz + TILE_CHUNKS) {
+                    for cx in base_cx..(base_cx + TILE_CHUNKS) {
+                        if !decoded_chunks.contains_key(&(cx, cz)) {
+                            missing_set.insert((cx, cz));
+                        }
+                    }
+                }
+            }
+            if !missing_set.is_empty() {
+                let missing_vec: Vec<(i32, i32)> = missing_set.iter().copied().collect();
+                let loaded_sections = stream_loader.load_chunk_sections_only(&missing_vec);
+                let mut grouped: FxHashMap<(i32, i32), Vec<Arc<SectionStorage>>> =
+                    FxHashMap::default();
+                for &coord in &missing_vec {
+                    grouped.insert(coord, Vec::new());
+                }
+                for (_coord, sec) in loaded_sections {
+                    let key = (sec.coord.x, sec.coord.z);
+                    grouped.entry(key).or_default().push(Arc::new(sec));
+                }
+                for (key, secs) in grouped {
+                    decoded_chunks.insert(key, Arc::new(secs));
+                    decoded_order.push_back(key);
+                }
+                while decoded_order.len() > MAX_DECODED_CHUNKS {
+                    if let Some(evict) = decoded_order.pop_front() {
+                        decoded_chunks.remove(&evict);
+                    }
+                }
+            }
+
+            let cap_inputs: Vec<_> = batch
+                .iter()
+                .filter_map(|&job| {
+                    let JobKind::ClipCap(clip_y) = job.kind else {
+                        return None;
+                    };
+                    let base_cx = job.tx * TILE_CHUNKS;
+                    let base_cz = job.tz * TILE_CHUNKS;
+                    let chunks: [Option<Arc<Vec<Arc<SectionStorage>>>>; 4] = [
+                        decoded_chunks.get(&(base_cx, base_cz)).cloned(),
+                        decoded_chunks.get(&(base_cx + 1, base_cz)).cloned(),
+                        decoded_chunks.get(&(base_cx, base_cz + 1)).cloned(),
+                        decoded_chunks.get(&(base_cx + 1, base_cz + 1)).cloned(),
+                    ];
+                    Some((job.tx, job.tz, clip_y, chunks))
+                })
+                .collect();
+
+            let built_caps: Vec<StreamedTile> = mtk_core::threading::install(|| {
+                cap_inputs
+                    .into_par_iter()
+                    .map(|(tx, tz, clip_y, chunks)| {
+                        let mesh = mesh_tile_clip_cap(tx, tz, clip_y, &chunks, &lod_resolver);
+                        StreamedTile {
+                            generation: active_gen,
+                            tx,
+                            tz,
+                            payload: StreamedTilePayload::ClipCap { clip_y, mesh },
+                            heightmap: None,
+                            unknown_states: None,
+                        }
+                    })
+                    .collect()
+            });
+
+            for tile in built_caps {
+                if let StreamedTilePayload::ClipCap { clip_y, .. } = &tile.payload {
+                    tile_states.entry((tile.tx, tile.tz)).or_default().cap_y = Some(*clip_y);
+                }
+                if tile_tx.send(tile).is_err() {
+                    return;
+                }
+            }
             continue;
         }
 
@@ -712,8 +819,8 @@ fn worker_loop(
                         None
                     };
 
-                    let payload = match job.target_lod {
-                        LodLevel::Near => {
+                    let payload = match job.kind {
+                        JobKind::Lod(LodLevel::Near) => {
                             let batches = build_near_batches(
                                 &target_coords,
                                 &neighborhood,
@@ -724,11 +831,15 @@ fn worker_loop(
                             );
                             StreamedTilePayload::Near(batches)
                         }
-                        lod => {
+                        JobKind::Lod(lod) => {
                             let mesh =
                                 mesh_tile_lod(&target_coords, &neighborhood, &lod_resolver, lod);
                             StreamedTilePayload::Lod { level: lod, mesh }
                         }
+                        JobKind::ClipCap(clip_y) => StreamedTilePayload::ClipCap {
+                            clip_y,
+                            mesh: LodMeshData::default(),
+                        },
                     };
 
                     StreamedTile {
@@ -751,6 +862,9 @@ fn worker_loop(
                 }
                 StreamedTilePayload::Lod { level, .. } => {
                     entry.lod = Some(*level);
+                }
+                StreamedTilePayload::ClipCap { clip_y, .. } => {
+                    entry.cap_y = Some(*clip_y);
                 }
             }
             if tile_tx.send(tile).is_err() {
@@ -850,7 +964,9 @@ fn rebuild_strict_frustum_queue(
     let lo_tz = scan_lo_tz.max(anc_tz - MAX_SCAN_HALF);
     let hi_tz = scan_hi_tz.min(anc_tz + MAX_SCAN_HALF);
 
+    let mut stage0_caps: Vec<(f32, TileJob)> = Vec::new();
     let mut stage1_fill: Vec<(f32, TileJob)> = Vec::new();
+    let mut stage1_new_caps: Vec<(f32, TileJob)> = Vec::new();
     let mut stage2_near: Vec<(f32, TileJob)> = Vec::new();
     let mut stage3_refine: Vec<(f32, TileJob)> = Vec::new();
 
@@ -900,37 +1016,62 @@ fn rebuild_strict_frustum_queue(
                     TileJob {
                         tx,
                         tz,
-                        target_lod: initial_lod,
+                        kind: JobKind::Lod(initial_lod),
                     },
                 ));
+                if let Some(clip_y) = params.y_clip {
+                    stage1_new_caps.push((
+                        priority,
+                        TileJob {
+                            tx,
+                            tz,
+                            kind: JobKind::ClipCap(clip_y),
+                        },
+                    ));
+                }
                 if desired == LodLevel::Near {
                     stage2_near.push((
                         priority,
                         TileJob {
                             tx,
                             tz,
-                            target_lod: LodLevel::Near,
+                            kind: JobKind::Lod(LodLevel::Near),
                         },
                     ));
                 }
-            } else if desired == LodLevel::Near && !st.has_near {
-                stage2_near.push((
-                    priority,
-                    TileJob {
-                        tx,
-                        tz,
-                        target_lod: LodLevel::Near,
-                    },
-                ));
-            } else if desired != LodLevel::Near && st.lod != Some(desired) {
-                stage3_refine.push((
-                    priority,
-                    TileJob {
-                        tx,
-                        tz,
-                        target_lod: desired,
-                    },
-                ));
+            } else {
+                // Already-loaded tile: update its Y-clip solid cross-section cap FIRST for instant slider response!
+                if let Some(clip_y) = params.y_clip {
+                    if st.cap_y != Some(clip_y) {
+                        stage0_caps.push((
+                            priority,
+                            TileJob {
+                                tx,
+                                tz,
+                                kind: JobKind::ClipCap(clip_y),
+                            },
+                        ));
+                    }
+                }
+                if desired == LodLevel::Near && !st.has_near {
+                    stage2_near.push((
+                        priority,
+                        TileJob {
+                            tx,
+                            tz,
+                            kind: JobKind::Lod(LodLevel::Near),
+                        },
+                    ));
+                } else if desired != LodLevel::Near && st.lod != Some(desired) {
+                    stage3_refine.push((
+                        priority,
+                        TileJob {
+                            tx,
+                            tz,
+                            kind: JobKind::Lod(desired),
+                        },
+                    ));
+                }
             }
         }
     }
@@ -938,11 +1079,19 @@ fn rebuild_strict_frustum_queue(
     let cmp = |a: &(f32, TileJob), b: &(f32, TileJob)| {
         a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)
     };
+    stage0_caps.sort_by(cmp);
     stage1_fill.sort_by(cmp);
+    stage1_new_caps.sort_by(cmp);
     stage2_near.sort_by(cmp);
     stage3_refine.sort_by(cmp);
 
+    for (_, j) in stage0_caps {
+        queue.push_back(j);
+    }
     for (_, j) in stage1_fill {
+        queue.push_back(j);
+    }
+    for (_, j) in stage1_new_caps {
         queue.push_back(j);
     }
     for (_, j) in stage2_near {
@@ -959,9 +1108,10 @@ fn job_still_needed(job: &TileJob, tile_states: &FxHashMap<(i32, i32), TileBuild
         .get(&(job.tx, job.tz))
         .copied()
         .unwrap_or_default();
-    match job.target_lod {
-        LodLevel::Near => !st.has_near,
-        other => st.lod != Some(other),
+    match job.kind {
+        JobKind::Lod(LodLevel::Near) => !st.has_near,
+        JobKind::Lod(other) => st.lod != Some(other),
+        JobKind::ClipCap(clip_y) => st.cap_y != Some(clip_y),
     }
 }
 
@@ -1100,6 +1250,7 @@ mod tests {
             detail_radius_chunks: 6,
             top_down_ortho: false,
             ortho_half_height: cam.ortho_half_height(),
+            y_clip: None,
         };
 
         let mut queue = VecDeque::new();

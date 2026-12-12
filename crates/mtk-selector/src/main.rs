@@ -470,6 +470,7 @@ impl SelectorApp {
             };
             let viewport_xz = self.camera.visible_xz_footprint(aspect, effective_horizon);
 
+            let y_clip = self.state.y_clip_enabled.then_some(self.state.y_clip_max);
             self.streamer.update_view(StreamViewParams {
                 dimension: self.state.dimension.clone(),
                 frustum,
@@ -482,10 +483,11 @@ impl SelectorApp {
                 detail_radius_chunks: detail_chunks,
                 top_down_ortho,
                 ortho_half_height: ortho_hh,
+                y_clip,
             });
 
-            // Upload up to 32 lightweight LOD tiles / Near upgrades per frame.
-            let ready_tiles = self.streamer.poll_tiles(32);
+            // Upload up to 128 lightweight tiles/caps per frame so Y-Clip slider updates feel instant.
+            let ready_tiles = self.streamer.poll_tiles(128);
             for tile in ready_tiles {
                 if let Some(unknowns) = tile.unknown_states {
                     self.state
@@ -498,6 +500,9 @@ impl SelectorApp {
                     }
                     StreamedTilePayload::Near(batches) => {
                         renderer.upload_tile_near(tile.tx, tile.tz, batches);
+                    }
+                    StreamedTilePayload::ClipCap { clip_y, mesh } => {
+                        renderer.upload_tile_cap(tile.tx, tile.tz, clip_y, mesh);
                     }
                 }
             }

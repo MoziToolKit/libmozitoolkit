@@ -166,6 +166,17 @@ impl SelectorRenderer {
             .upload_tile_lod(&self.device, tx, tz, level, mesh);
     }
 
+    pub fn upload_tile_cap(
+        &mut self,
+        tx: i32,
+        tz: i32,
+        clip_y: i32,
+        mesh: crate::lod_mesher::LodMeshData,
+    ) {
+        self.voxel_pass
+            .upload_tile_cap(&self.device, tx, tz, clip_y, mesh);
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn evict_tiles(
         &mut self,
@@ -221,7 +232,8 @@ impl SelectorRenderer {
             view_proj: vp.to_cols_array_2d(),
             flags: [
                 if state.y_clip_enabled { 1.0 } else { 0.0 },
-                (state.y_clip_max + 1) as f32,
+                // +0.002 prevents floating-point interpolation stipple on real +Y faces sitting exactly at y_clip_max + 1.0.
+                (state.y_clip_max + 1) as f32 + 0.002,
                 if state.view_mode == ViewMode::TopDownOrtho {
                     1.0
                 } else {
@@ -283,6 +295,7 @@ impl SelectorRenderer {
             let eye_pos = camera.eye_position();
             let top_down_ortho = state.view_mode == ViewMode::TopDownOrtho;
             let detail_blocks = (state.config.detail_radius_chunks.clamp(2, 16) * 16) as f32;
+            let y_clip = state.y_clip_enabled.then_some(state.y_clip_max);
             self.voxel_pass.draw(
                 &mut rpass,
                 &self.camera_bg,
@@ -292,6 +305,7 @@ impl SelectorRenderer {
                 detail_blocks,
                 top_down_ortho,
                 camera.ortho_half_height(),
+                y_clip,
             );
             let logical_h = (self.config.height as f32) / pixels_per_point.max(1.0);
             self.gizmo_pass.draw(

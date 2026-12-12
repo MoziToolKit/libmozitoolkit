@@ -84,6 +84,8 @@ struct GpuTile {
     tz: i32,
     lod: Option<GpuLodMesh>,
     near: Option<Vec<GpuBatch>>,
+    /// Single-slice `+Y` cross-section cap `(clip_y, mesh)` when Y-Clip is active.
+    cap: Option<(i32, GpuLodMesh)>,
 }
 
 impl GpuTile {
@@ -292,7 +294,7 @@ impl VoxelPass {
         (total, near)
     }
 
-    /// Uploads a LOD 1/2 (`average_color`) tile mesh while preserving any existing `Near` mesh.
+    /// Uploads a LOD 1/2/3 (`average_color`) tile mesh while preserving any existing `Near` or `cap` mesh.
     pub fn upload_tile_lod(
         &mut self,
         device: &wgpu::Device,
@@ -301,69 +303,35 @@ impl VoxelPass {
         level: LodLevel,
         mesh: LodMeshData,
     ) {
-        let opaque_index_count = mesh.opaque_indices.len() as u32;
-        let (opaque_vb, opaque_ib) = if !mesh.opaque_indices.is_empty() {
-            (
-                Some(
-                    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("lod_opaque_vb"),
-                        contents: bytemuck::cast_slice(&mesh.opaque_vertices),
-                        usage: wgpu::BufferUsages::VERTEX,
-                    }),
-                ),
-                Some(
-                    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("lod_opaque_ib"),
-                        contents: bytemuck::cast_slice(&mesh.opaque_indices),
-                        usage: wgpu::BufferUsages::INDEX,
-                    }),
-                ),
-            )
-        } else {
-            (None, None)
-        };
-
-        let translucent_index_count = mesh.translucent_indices.len() as u32;
-        let (translucent_vb, translucent_ib) = if !mesh.translucent_indices.is_empty() {
-            (
-                Some(
-                    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("lod_trans_vb"),
-                        contents: bytemuck::cast_slice(&mesh.translucent_vertices),
-                        usage: wgpu::BufferUsages::VERTEX,
-                    }),
-                ),
-                Some(
-                    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("lod_trans_ib"),
-                        contents: bytemuck::cast_slice(&mesh.translucent_indices),
-                        usage: wgpu::BufferUsages::INDEX,
-                    }),
-                ),
-            )
-        } else {
-            (None, None)
-        };
-
-        let gpu_lod = GpuLodMesh {
-            level,
-            opaque_vb,
-            opaque_ib,
-            opaque_index_count,
-            opaque_top_index_count: mesh.opaque_top_index_count,
-            translucent_vb,
-            translucent_ib,
-            translucent_index_count,
-            translucent_top_index_count: mesh.translucent_top_index_count,
-        };
-
+        let gpu_lod = upload_lod_mesh_buffers(device, level, mesh);
         let entry = self.tiles.entry((tx, tz)).or_insert_with(|| GpuTile {
             tx,
             tz,
             lod: None,
             near: None,
+            cap: None,
         });
         entry.lod = Some(gpu_lod);
+    }
+
+    /// Uploads a single-slice `+Y` Y-Clip cross-section cap for tile `(tx, tz)` at `clip_y`.
+    pub fn upload_tile_cap(
+        &mut self,
+        device: &wgpu::Device,
+        tx: i32,
+        tz: i32,
+        clip_y: i32,
+        mesh: LodMeshData,
+    ) {
+        let gpu_cap = upload_lod_mesh_buffers(device, LodLevel::Mid, mesh);
+        let entry = self.tiles.entry((tx, tz)).or_insert_with(|| GpuTile {
+            tx,
+            tz,
+            lod: None,
+            near: None,
+            cap: None,
+        });
+        entry.cap = Some((clip_y, gpu_cap));
     }
 
     /// Uploads a LOD 0 (`Near`) textured tile while retaining its lightweight `lod` fallback.
@@ -436,6 +404,7 @@ impl VoxelPass {
             tz,
             lod: None,
             near: None,
+            cap: None,
         });
         entry.near = Some(gpu_batches);
     }
@@ -590,8 +559,8 @@ impl VoxelPass {
         idx
     }
 
-    /// Frustum-culls tiles and renders Near (textured LOD 0) + Distant (flat average-color LOD 1/2)
-    /// in two depth-sorted passes (opaque front-to-back, then translucent back-to-front).
+    /// Frustum-culls tiles and renders Near (textured LOD 0) + Distant (flat average-color LOD 1/2/3)
+    /// + optional Y-Clip cross-section cap slices in two depth-sorted passes.
     #[allow(clippy::too_many_arguments)]
     pub fn draw<'a>(
         &'a self,
@@ -603,11 +572,13 @@ impl VoxelPass {
         detail_radius_blocks: f32,
         top_down_ortho: bool,
         ortho_half_height: f32,
+        y_clip: Option<i32>,
     ) {
         let near_cutoff_eye = detail_radius_blocks + TILE_BLOCKS as f32;
 
         let mut visible_near: Vec<(f32, &'a [GpuBatch])> = Vec::new();
         let mut visible_lod: Vec<(f32, &'a GpuLodMesh)> = Vec::new();
+        let mut visible_caps: Vec<(f32, &'a GpuLodMesh)> = Vec::new();
 
         for tile in self.tiles.values() {
             let (mn, mx) = tile.world_aabb();
@@ -617,6 +588,16 @@ impl VoxelPass {
             let (cx, cz) = tile.center_xz();
             let dist_eye_sq = (cx - eye_pos.x).powi(2) + (cz - eye_pos.z).powi(2);
             let dist_eye_3d = tile_distance_to_eye(tile.tx, tile.tz, eye_pos, target_pos.y);
+
+            if let Some(clip_y) = y_clip {
+                if let Some((cy, ref cap)) = tile.cap {
+                    if cy == clip_y
+                        && (cap.opaque_index_count > 0 || cap.translucent_index_count > 0)
+                    {
+                        visible_caps.push((dist_eye_sq, cap));
+                    }
+                }
+            }
 
             let prefer_near = if top_down_ortho {
                 ortho_half_height <= 85.0
@@ -647,6 +628,7 @@ impl VoxelPass {
         let cmp = |a: f32, b: f32| a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal);
         visible_near.sort_by(|a, b| cmp(a.0, b.0));
         visible_lod.sort_by(|a, b| cmp(a.0, b.0));
+        visible_caps.sort_by(|a, b| cmp(a.0, b.0));
 
         // Pass 1A-Near: Textured Opaque + Cutout.
         if !visible_near.is_empty() {
@@ -662,8 +644,8 @@ impl VoxelPass {
             }
         }
 
-        // Pass 1A-LOD: Textureless flat average-color Opaque (single pipeline, zero texture binds).
-        if !visible_lod.is_empty() {
+        // Pass 1A-LOD + Y-Clip Solid Cross-Section Caps (single pipeline, zero texture binds).
+        if !visible_lod.is_empty() || !visible_caps.is_empty() {
             rpass.set_pipeline(&self.lod_opaque_pipeline);
             rpass.set_bind_group(0, camera_bg, &[]);
             for &(_, lod) in &visible_lod {
@@ -681,10 +663,20 @@ impl VoxelPass {
                     rpass.draw_indexed(0..count, 0, 0..1);
                 }
             }
+            for &(_, cap) in &visible_caps {
+                if cap.opaque_index_count == 0 {
+                    continue;
+                }
+                if let (Some(vb), Some(ib)) = (&cap.opaque_vb, &cap.opaque_ib) {
+                    rpass.set_vertex_buffer(0, vb.slice(..));
+                    rpass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                    rpass.draw_indexed(0..cap.opaque_index_count, 0, 0..1);
+                }
+            }
         }
 
-        // Pass 1B-LOD: Textureless flat average-color Translucent (back-to-front, skips empty tiles).
-        if !visible_lod.is_empty() {
+        // Pass 1B-LOD + Y-Clip Translucent Caps (back-to-front, skips empty tiles).
+        if !visible_lod.is_empty() || !visible_caps.is_empty() {
             let mut bound = false;
             for &(_, lod) in visible_lod.iter().rev() {
                 let count = if top_down_ortho {
@@ -706,6 +698,21 @@ impl VoxelPass {
                     rpass.draw_indexed(0..count, 0, 0..1);
                 }
             }
+            for &(_, cap) in visible_caps.iter().rev() {
+                if cap.translucent_index_count == 0 {
+                    continue;
+                }
+                if let (Some(vb), Some(ib)) = (&cap.translucent_vb, &cap.translucent_ib) {
+                    if !bound {
+                        rpass.set_pipeline(&self.lod_translucent_pipeline);
+                        rpass.set_bind_group(0, camera_bg, &[]);
+                        bound = true;
+                    }
+                    rpass.set_vertex_buffer(0, vb.slice(..));
+                    rpass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                    rpass.draw_indexed(0..cap.translucent_index_count, 0, 0..1);
+                }
+            }
         }
 
         // Pass 1B-Near: Textured Translucent (back-to-front).
@@ -721,6 +728,68 @@ impl VoxelPass {
                 }
             }
         }
+    }
+}
+
+fn upload_lod_mesh_buffers(
+    device: &wgpu::Device,
+    level: LodLevel,
+    mesh: LodMeshData,
+) -> GpuLodMesh {
+    let opaque_index_count = mesh.opaque_indices.len() as u32;
+    let (opaque_vb, opaque_ib) = if !mesh.opaque_indices.is_empty() {
+        (
+            Some(
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("lod_opaque_vb"),
+                    contents: bytemuck::cast_slice(&mesh.opaque_vertices),
+                    usage: wgpu::BufferUsages::VERTEX,
+                }),
+            ),
+            Some(
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("lod_opaque_ib"),
+                    contents: bytemuck::cast_slice(&mesh.opaque_indices),
+                    usage: wgpu::BufferUsages::INDEX,
+                }),
+            ),
+        )
+    } else {
+        (None, None)
+    };
+
+    let translucent_index_count = mesh.translucent_indices.len() as u32;
+    let (translucent_vb, translucent_ib) = if !mesh.translucent_indices.is_empty() {
+        (
+            Some(
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("lod_trans_vb"),
+                    contents: bytemuck::cast_slice(&mesh.translucent_vertices),
+                    usage: wgpu::BufferUsages::VERTEX,
+                }),
+            ),
+            Some(
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("lod_trans_ib"),
+                    contents: bytemuck::cast_slice(&mesh.translucent_indices),
+                    usage: wgpu::BufferUsages::INDEX,
+                }),
+            ),
+        )
+    } else {
+        (None, None)
+    };
+
+    GpuLodMesh {
+        level,
+        opaque_vb,
+        opaque_ib,
+        opaque_index_count,
+        opaque_top_index_count: mesh.opaque_top_index_count,
+        translucent_vb,
+        translucent_ib,
+        translucent_index_count,
+        translucent_top_index_count: mesh.translucent_top_index_count,
     }
 }
 

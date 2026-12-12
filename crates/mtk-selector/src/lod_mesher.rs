@@ -137,6 +137,188 @@ pub fn mesh_tile_lod(
     out
 }
 
+/// Builds a single-slice `+Y` horizontal cross-section cap at world height `clip_y` for the
+/// `2x2` chunk tile `(tx, tz)` using prebaked `.mtkcache` `average_color` + biome tints.
+///
+/// Placed `0.004` blocks below `(clip_y + 1).0` so GPU depth testing automatically preserves
+/// already-exposed textured `+Y` surfaces at `clip_y` while solidly sealing every cut-open
+/// underground block (stone, deepslate, ores, walls, lava) across all LOD tiers.
+pub fn mesh_tile_clip_cap(
+    tx: i32,
+    tz: i32,
+    clip_y: i32,
+    tile_chunks: &[Option<Arc<Vec<Arc<SectionStorage>>>>; 4],
+    resolver: &LodPaletteResolver,
+) -> LodMeshData {
+    let mut out = LodMeshData::default();
+    let sec_y = clip_y.div_euclid(16);
+    let ly = clip_y.rem_euclid(16) as usize;
+    let above_y = clip_y + 1;
+    let above_sec_y = above_y.div_euclid(16);
+    let above_ly = above_y.rem_euclid(16) as usize;
+
+    let base_cx = tx * 2;
+    let base_cz = tz * 2;
+    // With `slice = 0, scale = 1.0`, `emit_lod_quad(DIR_POS_Y)` places faces at `origin[1] + 1.0`.
+    let cap_origin_y = (clip_y as f32) - 0.004;
+
+    let mut mask_opaque = [0u32; 256];
+    let mut mask_trans = [0u32; 256];
+    let default_b = BiomeLodColors::default();
+
+    for dz in 0..2 {
+        for dx in 0..2 {
+            let slot = (dz * 2 + dx) as usize;
+            let Some(secs) = tile_chunks[slot].as_deref() else {
+                continue;
+            };
+            let Some(sec) = secs.iter().find(|s| s.coord.y == sec_y) else {
+                continue;
+            };
+            if sec.non_air_count == 0 {
+                continue;
+            }
+
+            let pal_info: Vec<LodBlockInfo> = sec
+                .palette
+                .iter()
+                .map(|s| resolver.resolve_block(s))
+                .collect();
+            let has_any_trans = pal_info
+                .iter()
+                .any(|info| info.kind == LodBlockKind::Translucent);
+
+            // Only fetch the neighbor section above if translucent blocks exist (to avoid double-blending exposed water).
+            let above_sec = if has_any_trans {
+                if above_sec_y == sec_y {
+                    Some(sec.as_ref())
+                } else {
+                    secs.iter()
+                        .find(|s| s.coord.y == above_sec_y)
+                        .map(Arc::as_ref)
+                }
+            } else {
+                None
+            };
+            let above_pal_kinds: Vec<u8> = if let Some(asec) = above_sec {
+                if above_sec_y == sec_y {
+                    pal_info.iter().map(|i| i.kind as u8).collect()
+                } else {
+                    asec.palette
+                        .iter()
+                        .map(|s| resolver.resolve_block(s).kind as u8)
+                        .collect()
+                }
+            } else {
+                Vec::new()
+            };
+
+            let (uniform_biome, biome_lut): (Option<BiomeLodColors>, Vec<BiomeLodColors>) =
+                match sec.biomes.as_ref() {
+                    Some(sb) if sb.palette.len() == 1 => {
+                        (Some(resolver.resolve_biome(&sb.palette[0])), Vec::new())
+                    }
+                    Some(sb) if !sb.palette.is_empty() => (
+                        None,
+                        sb.palette
+                            .iter()
+                            .map(|b| resolver.resolve_biome(b))
+                            .collect(),
+                    ),
+                    _ => (Some(default_b), Vec::new()),
+                };
+
+            let prebaked_top: Option<Vec<u32>> = uniform_biome.map(|bcols| {
+                pal_info
+                    .iter()
+                    .map(|&info| {
+                        if info.is_air() {
+                            0
+                        } else {
+                            info.packed_color_for_face(0, &bcols)
+                        }
+                    })
+                    .collect()
+            });
+
+            mask_opaque.fill(0);
+            mask_trans.fill(0);
+            let mut has_o = false;
+            let mut has_t = false;
+            let sb = sec.biomes.as_ref();
+
+            for lz in 0..16 {
+                for lx in 0..16 {
+                    let p = sec.voxels[block_index(lx, ly, lz)] as usize;
+                    if p == 0 || p >= pal_info.len() {
+                        continue;
+                    }
+                    let info = pal_info[p];
+                    if info.is_air() {
+                        continue;
+                    }
+
+                    let col = if let Some(ref cols) = prebaked_top {
+                        cols[p]
+                    } else {
+                        let bcols = sample_section_biome(sb, &biome_lut, &default_b, lx, ly, lz);
+                        info.packed_color_for_face(0, bcols)
+                    };
+
+                    if info.kind == LodBlockKind::Translucent {
+                        // Only cap translucent blocks whose +Y face was occluded from above.
+                        let above_kind = above_sec
+                            .map(|asec| {
+                                let ap = asec.voxels[block_index(lx, above_ly, lz)] as usize;
+                                above_pal_kinds.get(ap).copied().unwrap_or(0)
+                            })
+                            .unwrap_or(0);
+                        if !should_emit_face(info.kind as u8, above_kind) {
+                            mask_trans[lz * 16 + lx] = col;
+                            has_t = true;
+                        }
+                    } else {
+                        mask_opaque[lz * 16 + lx] = col;
+                        has_o = true;
+                    }
+                }
+            }
+
+            let origin = [
+                ((base_cx + dx) * 16) as f32,
+                cap_origin_y,
+                ((base_cz + dz) * 16) as f32,
+            ];
+            if has_o {
+                greedy_emit_slice::<16>(
+                    &mut mask_opaque,
+                    DIR_POS_Y,
+                    0,
+                    origin,
+                    1.0,
+                    &mut out.opaque_vertices,
+                    &mut out.opaque_indices,
+                );
+            }
+            if has_t {
+                greedy_emit_slice::<16>(
+                    &mut mask_trans,
+                    DIR_POS_Y,
+                    0,
+                    origin,
+                    1.0,
+                    &mut out.translucent_vertices,
+                    &mut out.translucent_indices,
+                );
+            }
+        }
+    }
+
+    out.opaque_top_index_count = out.opaque_indices.len() as u32;
+    out.translucent_top_index_count = out.translucent_indices.len() as u32;
+    out
+}
+
 /// Generic `N x N x N` (`N = 16` for LOD 1, `N = 8` for LOD 2) 6-face greedy mesher.
 ///
 /// Emits `+Y` faces first across all sections, records `*_top_index_count`, then emits the
@@ -766,5 +948,23 @@ mod tests {
         let mesh_ultra = mesh_tile_lod(&[IVec3::ZERO], &map, &resolver, LodLevel::UltraFar);
         assert_eq!(mesh_ultra.opaque_top_index_count, 6);
         assert_eq!(mesh_ultra.opaque_indices.len(), 36);
+    }
+
+    #[test]
+    fn clip_cap_seals_cut_solid_stone_layer_with_single_greedy_quad() {
+        let mut sec = SectionStorage::new(IVec3::ZERO);
+        sec.palette.push("minecraft:stone".to_string());
+        sec.voxels.fill(1);
+        sec.non_air_count = 4096;
+
+        let chunks: [Option<Arc<Vec<Arc<SectionStorage>>>>; 4] =
+            [Some(Arc::new(vec![Arc::new(sec)])), None, None, None];
+        let resolver = LodPaletteResolver::new(None, None, None, None);
+
+        let cap = mesh_tile_clip_cap(0, 0, 7, &chunks, &resolver);
+        assert_eq!(cap.opaque_indices.len(), 6);
+        assert_eq!(cap.opaque_top_index_count, 6);
+        assert!((cap.opaque_vertices[0].position[1] - 7.996).abs() < 1e-4);
+        assert!(cap.translucent_indices.is_empty());
     }
 }
