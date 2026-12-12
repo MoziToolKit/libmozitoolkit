@@ -1,4 +1,4 @@
-//! Application state for `mtk-selector` (selection, undo/redo, view mode, unknown blocks).
+//! Application state for `mtk-selector` (selection, clear/preset, undo/redo, view mode, unknown blocks).
 
 pub mod gizmo;
 pub mod history;
@@ -9,7 +9,7 @@ use mtk_save::{LevelData, PlayerLocation};
 
 use crate::protocol::{SelectionBox, SessionConfig};
 use gizmo::{ActiveDrag, GizmoHandle};
-use history::SelectionHistory;
+use history::{HistoryEntry, SelectionHistory};
 
 /// Viewport projection / surface visualization mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,11 +23,8 @@ pub enum ViewMode {
 /// Tracks unknown blockstates encountered across currently loaded chunks.
 #[derive(Debug, Clone, Default)]
 pub struct UnknownBlocksTracker {
-    /// Per-chunk map of unknown blockstate names so evicted chunks can be pruned cleanly.
     by_chunk: BTreeMap<(i32, i32), Vec<String>>,
-    /// Deduplicated set of all currently visible unknown blockstates.
     unique_states: BTreeSet<String>,
-    /// Grouped namespace counts for concise status bar tooltips.
     by_namespace: BTreeMap<String, usize>,
 }
 
@@ -93,12 +90,18 @@ impl UnknownBlocksTracker {
     }
 }
 
-/// Active box-creation gesture (click-drag on terrain / plane to create a brand new box).
+/// Active box-creation gesture (Yefira-aligned click-drag on terrain to create a new box).
 #[derive(Debug, Clone, Copy)]
 pub struct BoxCreateDrag {
     pub start_block: [i32; 3],
     pub current_block: [i32; 3],
     pub plane_y: f32,
+}
+
+impl BoxCreateDrag {
+    pub fn preview_box(&self, dimension: &str) -> SelectionBox {
+        SelectionBox::from_corners(dimension, self.start_block, self.current_block)
+    }
 }
 
 /// Complete non-GPU state of the 3D selector application.
@@ -108,8 +111,12 @@ pub struct SelectorState {
     pub dimensions: Vec<String>,
     pub players: Vec<PlayerLocation>,
     pub history: SelectionHistory,
-    /// Live working selection (equals `history.current()` when not actively dragging).
-    pub selection: SelectionBox,
+    /// Currently active Minecraft dimension (persists even when selection is cleared).
+    pub dimension: String,
+    /// Committed active selection (`None` when cleared via `X`).
+    pub selection: Option<SelectionBox>,
+    /// Live drag preview box during Gizmo manipulation (rendered in Yefira lime green alongside committed cyan box).
+    pub drag_preview: Option<SelectionBox>,
     pub view_mode: ViewMode,
     /// Optional Y-axis ceiling clip (culls geometry above `y_clip_max`, essential for Nether/caves).
     pub y_clip_enabled: bool,
@@ -120,7 +127,8 @@ pub struct SelectorState {
     pub box_create: Option<BoxCreateDrag>,
     pub unknown_blocks: UnknownBlocksTracker,
     pub show_unknown_popover: bool,
-    pub loaded_chunk_count: usize,
+    pub loaded_tile_count: usize,
+    pub near_tile_count: usize,
     pub host_busy: bool,
     pub status_message: String,
     pub should_close: bool,
@@ -134,17 +142,22 @@ impl SelectorState {
         level_data: LevelData,
         dimensions: Vec<String>,
         players: Vec<PlayerLocation>,
-        initial_selection: SelectionBox,
+        dimension: String,
+        initial_selection: Option<SelectionBox>,
     ) -> Self {
-        let is_nether = initial_selection.dimension == "the_nether";
-        let history = SelectionHistory::new(initial_selection.clone());
+        let is_nether = dimension == "the_nether";
+        let init_entry = HistoryEntry::new(dimension.clone(), initial_selection);
+        let selection = init_entry.selection.clone();
+        let history = SelectionHistory::new(init_entry);
         Self {
             config,
             level_data,
             dimensions,
             players,
             history,
-            selection: initial_selection,
+            dimension,
+            selection,
+            drag_preview: None,
             view_mode: ViewMode::Perspective3D,
             y_clip_enabled: is_nether,
             y_clip_max: if is_nether { 120 } else { 320 },
@@ -154,7 +167,8 @@ impl SelectorState {
             box_create: None,
             unknown_blocks: UnknownBlocksTracker::default(),
             show_unknown_popover: false,
-            loaded_chunk_count: 0,
+            loaded_tile_count: 0,
+            near_tile_count: 0,
             host_busy: false,
             status_message: String::new(),
             should_close: false,
@@ -162,22 +176,85 @@ impl SelectorState {
         }
     }
 
-    /// Commits the current `selection` into the Undo/Redo history stack.
+    /// Returns the effective selection for Gizmo display (`drag_preview` during drag, otherwise `selection`).
+    #[inline]
+    pub fn effective_selection(&self) -> Option<&SelectionBox> {
+        self.drag_preview.as_ref().or(self.selection.as_ref())
+    }
+
+    /// Commits the current `selection` and `dimension` into the Undo/Redo history stack.
     pub fn commit_selection(&mut self) -> bool {
-        self.selection.normalize();
-        self.history.push(self.selection.clone())
+        if let Some(ref mut sel) = self.selection {
+            sel.dimension = self.dimension.clone();
+            sel.normalize();
+        }
+        self.history.push(HistoryEntry::new(
+            self.dimension.clone(),
+            self.selection.clone(),
+        ))
+    }
+
+    /// Replaces the active selection with `sel` and pushes an Undo entry.
+    pub fn set_selection(&mut self, mut sel: SelectionBox) {
+        let prev_dim = self.dimension.clone();
+        sel.normalize();
+        self.dimension = sel.dimension.clone();
+        self.selection = Some(sel);
+        self.drag_preview = None;
+        self.active_drag = None;
+        self.box_create = None;
+        self.commit_selection();
+        if self.dimension != prev_dim {
+            self.on_dimension_changed();
+        }
+    }
+
+    /// Yefira `X` action: clears the active selection (undoable via Ctrl+Z).
+    pub fn clear_selection(&mut self) {
+        self.active_drag = None;
+        self.drag_preview = None;
+        self.box_create = None;
+        self.hovered_handle = None;
+        if self.selection.is_some() {
+            self.selection = None;
+            self.commit_selection();
+        }
+    }
+
+    /// Yefira `C` action: creates a `size x size x size` preset box anchored at `base` extending upward.
+    pub fn create_preset_box(&mut self, base: [i32; 3], size: i32) {
+        let preset = SelectionBox::preset_above(self.dimension.clone(), base, size);
+        self.set_selection(preset);
+    }
+
+    /// Cancels any in-progress gizmo drag or box creation without modifying the committed selection.
+    pub fn cancel_active_gesture(&mut self) -> bool {
+        let a = self.active_drag.take().is_some();
+        let b = self.drag_preview.take().is_some();
+        let c = self.box_create.take().is_some();
+        a || b || c
     }
 
     /// Switches dimension, pushing a history entry and flagging the chunk stream to reload.
     pub fn switch_dimension(&mut self, new_dim: String) {
-        if self.selection.dimension == new_dim {
+        if self.dimension == new_dim {
             return;
         }
-        self.selection.dimension = new_dim.clone();
+        self.dimension = new_dim;
+        if let Some(ref mut sel) = self.selection {
+            sel.dimension = self.dimension.clone();
+        }
+        self.active_drag = None;
+        self.drag_preview = None;
+        self.box_create = None;
         self.commit_selection();
+        self.on_dimension_changed();
+    }
+
+    fn on_dimension_changed(&mut self) {
         self.unknown_blocks.clear();
         self.dimension_dirty = true;
-        if new_dim == "the_nether" {
+        if self.dimension == "the_nether" {
             self.y_clip_enabled = true;
             self.y_clip_max = 120;
         } else {
@@ -186,40 +263,37 @@ impl SelectorState {
         }
     }
 
+    fn apply_history_entry(&mut self, entry: HistoryEntry) {
+        let prev_dim = self.dimension.clone();
+        self.dimension = entry.dimension;
+        self.selection = entry.selection;
+        self.drag_preview = None;
+        self.active_drag = None;
+        self.box_create = None;
+        if self.dimension != prev_dim {
+            self.on_dimension_changed();
+        }
+    }
+
     pub fn undo(&mut self) -> bool {
-        let prev_dim = self.selection.dimension.clone();
         if let Some(restored) = self.history.undo() {
-            if restored.dimension != prev_dim {
-                self.unknown_blocks.clear();
-                self.dimension_dirty = true;
-            }
-            self.selection = restored;
+            self.apply_history_entry(restored);
             return true;
         }
         false
     }
 
     pub fn redo(&mut self) -> bool {
-        let prev_dim = self.selection.dimension.clone();
         if let Some(restored) = self.history.redo() {
-            if restored.dimension != prev_dim {
-                self.unknown_blocks.clear();
-                self.dimension_dirty = true;
-            }
-            self.selection = restored;
+            self.apply_history_entry(restored);
             return true;
         }
         false
     }
 
     pub fn reset_selection(&mut self) -> bool {
-        let prev_dim = self.selection.dimension.clone();
         if let Some(restored) = self.history.reset_to_initial() {
-            if restored.dimension != prev_dim {
-                self.unknown_blocks.clear();
-                self.dimension_dirty = true;
-            }
-            self.selection = restored;
+            self.apply_history_entry(restored);
             return true;
         }
         false

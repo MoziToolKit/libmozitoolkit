@@ -1,7 +1,16 @@
-//! Frustum-aware background streaming `.mca` chunk loader, fast preview mesher,
-//! heightmap cache, synchronized eviction, and unknown block collector.
+//! Strict frustum-driven multi-LOD background `.mca` chunk streamer.
+//!
+//! Architecture inspired by Distant Horizons and Horizon-Rust:
+//! - Only streams tiles that intersect the active camera frustum (never wastes work loading
+//!   hidden rings behind the camera).
+//! - Batches disk reads by `.mca` region file and runs Zlib/LZ4 decompression, NBT parsing,
+//!   and tile meshing in parallel via Rayon with per-chunk fault isolation (one bad chunk never
+//!   causes empty holes in neighboring chunks).
+//! - Progressive LOD: rapidly fills the visible horizon with lightweight `.mtkcache`
+//!   `average_color` 6-face cubes (LOD 1 / LOD 2), then seamlessly upgrades nearby tiles to
+//!   full `BakedModelDatabase` + atlas-textured meshes (LOD 0) in-place.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
@@ -22,13 +31,22 @@ use mtk_voxel::{
     UnknownBlockStrategy, VoxelWorld,
 };
 use mtk_voxel_storage::{SectionStorage, VoxelStorage};
+use rayon::prelude::*;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::camera::Frustum;
+use crate::lod_mesher::{mesh_tile_lod, LodLevel, LodMeshData};
+use crate::lod_palette::LodPaletteResolver;
 use crate::state::gizmo::Ray;
 
 /// Each streamed GPU tile covers `TILE_CHUNKS x TILE_CHUNKS` Minecraft chunks (`32 x 32` blocks).
 pub const TILE_CHUNKS: i32 = 2;
 pub const TILE_BLOCKS: i32 = TILE_CHUNKS * 16;
+
+/// Maximum render radius in chunks supported by the multi-LOD streamer.
+pub const MAX_RENDER_RADIUS_CHUNKS: i32 = 64;
+/// Maximum near-detail (LOD 0 full model + atlas) radius in chunks.
+pub const MAX_DETAIL_RADIUS_CHUNKS: i32 = 16;
 
 /// Preloaded asset bundle read once from `.mtkcache` (albedo & overlay atlases only).
 pub struct SelectorAssets {
@@ -119,31 +137,78 @@ impl TileHeightmap {
     }
 }
 
+/// Payload carried by a completed streamed tile.
+pub enum StreamedTilePayload {
+    /// LOD 0: full textured models (`RenderBatch`es).
+    Near(Vec<RenderBatch>),
+    /// LOD 1 / LOD 2: flat `average_color` greedy-meshed 6-face cubes.
+    Lod { level: LodLevel, mesh: LodMeshData },
+}
+
 /// Completed meshed tile ready for GPU upload.
 pub struct StreamedTile {
     pub generation: u64,
     pub tx: i32,
     pub tz: i32,
-    pub batches: Vec<RenderBatch>,
-    pub heightmap: TileHeightmap,
-    pub unknown_states: Vec<String>,
+    pub payload: StreamedTilePayload,
+    pub heightmap: Option<TileHeightmap>,
+    pub unknown_states: Option<Vec<String>>,
+}
+
+/// View snapshot driving strict frustum streaming & LOD tier selection.
+#[derive(Debug, Clone)]
+pub struct StreamViewParams {
+    pub dimension: String,
+    pub frustum: Frustum,
+    pub eye_pos: Vec3,
+    pub target_pos: Vec3,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub radius_chunks: i32,
+    pub detail_radius_chunks: i32,
+    pub top_down_ortho: bool,
+    pub ortho_half_height: f32,
 }
 
 /// Commands sent from UI/main thread to the background chunk streamer.
-pub enum StreamCommand {
+enum StreamCommand {
     UpdateView {
         generation: u64,
-        dimension: String,
-        frustum: Frustum,
-        eye_pos: Vec3,
-        target_pos: Vec3,
-        radius_chunks: i32,
+        params: StreamViewParams,
     },
     EvictTiles {
         generation: u64,
-        tiles: Vec<(i32, i32)>,
+        full_evicts: Vec<(i32, i32)>,
+        near_evicts: Vec<(i32, i32)>,
     },
     Shutdown,
+}
+
+/// Computes the target LOD tier for a tile at `dist_blocks` from the camera focus.
+#[inline]
+pub fn desired_tile_lod(
+    dist_blocks: f32,
+    detail_radius_blocks: f32,
+    mid_radius_blocks: f32,
+    top_down_ortho: bool,
+    ortho_half_height: f32,
+) -> LodLevel {
+    if top_down_ortho {
+        // When zoomed far out in Top-Down Ortho, flat-color LOD eliminates atlas shimmer and GPU lag.
+        if ortho_half_height > 200.0 {
+            return LodLevel::Far;
+        }
+        if ortho_half_height > 75.0 {
+            return LodLevel::Mid;
+        }
+    }
+    if dist_blocks <= detail_radius_blocks {
+        LodLevel::Near
+    } else if dist_blocks <= mid_radius_blocks {
+        LodLevel::Mid
+    } else {
+        LodLevel::Far
+    }
 }
 
 /// Background chunk streaming handle consumed by the render loop.
@@ -156,6 +221,8 @@ pub struct ChunkStreamer {
     last_target: Option<Vec3>,
     last_yaw_pitch: Option<(f32, f32)>,
     last_radius: i32,
+    last_detail_radius: i32,
+    last_ortho_state: (bool, i32),
     /// Fast terrain heightmaps for instant raycast picking.
     pub heightmaps: HashMap<(i32, i32), TileHeightmap>,
 }
@@ -196,68 +263,66 @@ impl ChunkStreamer {
             last_target: None,
             last_yaw_pitch: None,
             last_radius: 0,
+            last_detail_radius: 0,
+            last_ortho_state: (false, 0),
             heightmaps: HashMap::new(),
         }
     }
 
-    /// Updates streaming frustum/focus whenever dimension changes or camera moves/rotates meaningfully.
-    #[allow(clippy::too_many_arguments)]
-    pub fn update_view(
-        &mut self,
-        dimension: &str,
-        frustum: Frustum,
-        eye_pos: Vec3,
-        target_pos: Vec3,
-        yaw: f32,
-        pitch: f32,
-        radius_chunks: i32,
-    ) {
-        let dim_changed = self.last_dimension != dimension;
+    /// Updates streaming frustum/focus whenever dimension changes or camera moves/rotates/zooms.
+    pub fn update_view(&mut self, params: StreamViewParams) {
+        let dim_changed = self.last_dimension != params.dimension;
         let moved_enough = self
             .last_eye
-            .is_none_or(|e| e.distance_squared(eye_pos) > 16.0)
+            .is_none_or(|e| e.distance_squared(params.eye_pos) > 16.0)
             || self
                 .last_target
-                .is_none_or(|t| t.distance_squared(target_pos) > 16.0);
-        let turned_enough = self
-            .last_yaw_pitch
-            .is_none_or(|(ly, lp)| (ly - yaw).abs() > 0.03 || (lp - pitch).abs() > 0.03);
+                .is_none_or(|t| t.distance_squared(params.target_pos) > 16.0);
+        let turned_enough = self.last_yaw_pitch.is_none_or(|(ly, lp)| {
+            (ly - params.yaw).abs() > 0.03 || (lp - params.pitch).abs() > 0.03
+        });
+        let ortho_bucket = (params.ortho_half_height / 24.0) as i32;
+        let ortho_changed = self.last_ortho_state != (params.top_down_ortho, ortho_bucket);
 
-        if !dim_changed && !moved_enough && !turned_enough && self.last_radius == radius_chunks {
+        if !dim_changed
+            && !moved_enough
+            && !turned_enough
+            && !ortho_changed
+            && self.last_radius == params.radius_chunks
+            && self.last_detail_radius == params.detail_radius_chunks
+        {
             return;
         }
         if dim_changed {
             self.generation += 1;
-            self.last_dimension = dimension.to_string();
+            self.last_dimension = params.dimension.clone();
             self.heightmaps.clear();
         }
-        self.last_eye = Some(eye_pos);
-        self.last_target = Some(target_pos);
-        self.last_yaw_pitch = Some((yaw, pitch));
-        self.last_radius = radius_chunks;
+        self.last_eye = Some(params.eye_pos);
+        self.last_target = Some(params.target_pos);
+        self.last_yaw_pitch = Some((params.yaw, params.pitch));
+        self.last_radius = params.radius_chunks;
+        self.last_detail_radius = params.detail_radius_chunks;
+        self.last_ortho_state = (params.top_down_ortho, ortho_bucket);
 
         let _ = self.cmd_tx.send(StreamCommand::UpdateView {
             generation: self.generation,
-            dimension: dimension.to_string(),
-            frustum,
-            eye_pos,
-            target_pos,
-            radius_chunks,
+            params,
         });
     }
 
-    /// Informs the background streamer that the GPU cache evicted these tiles so they can be
-    /// re-streamed whenever they re-enter the camera frustum.
-    pub fn notify_evicted(&mut self, tiles: &[(i32, i32)]) {
-        if tiles.is_empty() {
+    /// Synchronizes GPU evictions (full evictions and LOD 0 downgrades) back to the worker.
+    pub fn notify_evicted(&mut self, full_evicts: &[(i32, i32)], near_evicts: &[(i32, i32)]) {
+        if full_evicts.is_empty() && near_evicts.is_empty() {
             return;
         }
-        for key in tiles {
+        for key in full_evicts {
             self.heightmaps.remove(key);
         }
         let _ = self.cmd_tx.send(StreamCommand::EvictTiles {
             generation: self.generation,
-            tiles: tiles.to_vec(),
+            full_evicts: full_evicts.to_vec(),
+            near_evicts: near_evicts.to_vec(),
         });
     }
 
@@ -271,8 +336,9 @@ impl ChunkStreamer {
             if tile.generation != self.generation {
                 continue;
             }
-            self.heightmaps
-                .insert((tile.tx, tile.tz), tile.heightmap.clone());
+            if let Some(ref hm) = tile.heightmap {
+                self.heightmaps.insert((tile.tx, tile.tz), hm.clone());
+            }
             out.push(tile);
         }
         out
@@ -318,6 +384,7 @@ impl Drop for ChunkStreamer {
     }
 }
 
+#[inline]
 fn tile_world_aabb(tx: i32, tz: i32) -> (Vec3, Vec3) {
     let x0 = (tx * TILE_BLOCKS) as f32;
     let z0 = (tz * TILE_BLOCKS) as f32;
@@ -325,6 +392,21 @@ fn tile_world_aabb(tx: i32, tz: i32) -> (Vec3, Vec3) {
         Vec3::new(x0, -64.0, z0),
         Vec3::new(x0 + TILE_BLOCKS as f32, 320.0, z0 + TILE_BLOCKS as f32),
     )
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct TileBuildState {
+    /// Coarse LOD currently built on GPU (`Mid` or `Far`).
+    lod: Option<LodLevel>,
+    /// Whether detailed LOD 0 (`Near`) is currently built on GPU.
+    has_near: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct TileJob {
+    tx: i32,
+    tz: i32,
+    target_lod: LodLevel,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -339,7 +421,13 @@ fn worker_loop(
     tile_tx: Sender<StreamedTile>,
 ) {
     let culler = FaceCuller::default();
-    let config = MesherConfig {
+    let lod_resolver = Arc::new(LodPaletteResolver::new(
+        model_db.clone(),
+        atlas_map.clone(),
+        biome_resolver.clone(),
+        colormaps.clone(),
+    ));
+    let mesher_config = MesherConfig {
         coordinate_system: CoordinateSystem::Minecraft,
         origin_centered: false,
         weld_mode: WeldMode::None,
@@ -364,12 +452,17 @@ fn worker_loop(
     let mut active_gen: u64 = 0;
     let mut active_dim = String::new();
     let mut loader: Option<SaveBoxStreamLoader> = None;
-    let mut decoded_chunks: HashMap<(i32, i32), Vec<(IVec3, SectionStorage)>> = HashMap::new();
-    let mut decoded_order: VecDeque<(i32, i32)> = VecDeque::new();
-    let mut built_tiles: HashSet<(i32, i32)> = HashSet::new();
-    let mut queue: VecDeque<(i32, i32)> = VecDeque::new();
 
-    const MAX_DECODED_CHUNKS: usize = 1024;
+    // Zero-copy shared decoded chunk sections (`(cx, cz)` -> `Arc<Vec<Arc<SectionStorage>>>`).
+    let mut decoded_chunks: FxHashMap<(i32, i32), Arc<Vec<Arc<SectionStorage>>>> =
+        FxHashMap::default();
+    let mut decoded_order: VecDeque<(i32, i32)> = VecDeque::new();
+    let mut tile_states: FxHashMap<(i32, i32), TileBuildState> = FxHashMap::default();
+    let mut queue: VecDeque<TileJob> = VecDeque::new();
+
+    const MAX_DECODED_CHUNKS: usize = 8192;
+    const LOD_BATCH_SIZE: usize = 16;
+    const NEAR_BATCH_SIZE: usize = 4;
 
     loop {
         let first_cmd = if queue.is_empty() {
@@ -387,41 +480,42 @@ fn worker_loop(
                 pending_cmds.push(next_cmd);
             }
 
-            let mut latest_view = None;
+            let mut latest_view: Option<(u64, StreamViewParams)> = None;
             for c in pending_cmds {
                 match c {
                     StreamCommand::Shutdown => return,
-                    StreamCommand::EvictTiles { generation, tiles } => {
+                    StreamCommand::EvictTiles {
+                        generation,
+                        full_evicts,
+                        near_evicts,
+                    } => {
                         if generation == active_gen {
-                            for key in tiles {
-                                built_tiles.remove(&key);
+                            for key in full_evicts {
+                                tile_states.remove(&key);
+                            }
+                            for key in near_evicts {
+                                if let Some(st) = tile_states.get_mut(&key) {
+                                    st.has_near = false;
+                                }
                             }
                         }
                     }
-                    StreamCommand::UpdateView { .. } => {
-                        latest_view = Some(c);
+                    StreamCommand::UpdateView { generation, params } => {
+                        latest_view = Some((generation, params));
                     }
                 }
             }
 
-            if let Some(StreamCommand::UpdateView {
-                generation,
-                dimension,
-                frustum,
-                eye_pos,
-                target_pos,
-                radius_chunks,
-            }) = latest_view
-            {
-                if generation != active_gen || dimension != active_dim {
+            if let Some((generation, params)) = latest_view {
+                if generation != active_gen || params.dimension != active_dim {
                     active_gen = generation;
-                    active_dim = dimension.clone();
+                    active_dim = params.dimension.clone();
                     decoded_chunks.clear();
                     decoded_order.clear();
-                    built_tiles.clear();
+                    tile_states.clear();
                     loader = SaveBoxStreamLoader::open(
                         &world_dir,
-                        &dimension,
+                        &params.dimension,
                         IVec3::new(-30_000_000, -64, -30_000_000),
                         IVec3::new(30_000_000, 320, 30_000_000),
                         target_data_version,
@@ -429,195 +523,380 @@ fn worker_loop(
                     .ok();
                 }
 
-                // Build a frustum-prioritized streaming queue centered on what the user is looking at (`target_pos`).
-                queue.clear();
-                let rad_chunks = radius_chunks.clamp(4, 28);
-                let tile_rad = (rad_chunks + TILE_CHUNKS - 1) / TILE_CHUNKS;
-                let max_dist_blocks = (rad_chunks * 16) as f32;
-                let max_dist_sq = max_dist_blocks * max_dist_blocks;
-                let safety_ring_sq = (TILE_BLOCKS as f32 * 2.2).powi(2);
-
-                let tgt_tx = (target_pos.x.floor() as i32).div_euclid(TILE_BLOCKS);
-                let tgt_tz = (target_pos.z.floor() as i32).div_euclid(TILE_BLOCKS);
-                let eye_tx = (eye_pos.x.floor() as i32).div_euclid(TILE_BLOCKS);
-                let eye_tz = (eye_pos.z.floor() as i32).div_euclid(TILE_BLOCKS);
-
-                let scan_lo_tx = (tgt_tx - tile_rad).min(eye_tx - tile_rad).max(tgt_tx - 24);
-                let scan_hi_tx = (tgt_tx + tile_rad).max(eye_tx + tile_rad).min(tgt_tx + 24);
-                let scan_lo_tz = (tgt_tz - tile_rad).min(eye_tz - tile_rad).max(tgt_tz - 24);
-                let scan_hi_tz = (tgt_tz + tile_rad).max(eye_tz + tile_rad).min(tgt_tz + 24);
-
-                let mut visible_candidates: Vec<(f32, (i32, i32))> = Vec::new();
-                let mut ring_candidates: Vec<(f32, (i32, i32))> = Vec::new();
-
-                for tz in scan_lo_tz..=scan_hi_tz {
-                    for tx in scan_lo_tx..=scan_hi_tx {
-                        let key = (tx, tz);
-                        if built_tiles.contains(&key) {
-                            continue;
-                        }
-                        let cx = (tx * TILE_BLOCKS) as f32 + TILE_BLOCKS as f32 * 0.5;
-                        let cz = (tz * TILE_BLOCKS) as f32 + TILE_BLOCKS as f32 * 0.5;
-                        let dist_eye_sq = (cx - eye_pos.x).powi(2) + (cz - eye_pos.z).powi(2);
-                        let dist_tgt_sq = (cx - target_pos.x).powi(2) + (cz - target_pos.z).powi(2);
-                        let min_d_sq = dist_tgt_sq.min(dist_eye_sq);
-
-                        if min_d_sq > max_dist_sq {
-                            continue;
-                        }
-
-                        let (mn, mx) = tile_world_aabb(tx, tz);
-                        if frustum.intersects_aabb(mn, mx) {
-                            // Prioritize visible tiles closest to the user's focal target first.
-                            visible_candidates.push((dist_tgt_sq, key));
-                        } else if dist_tgt_sq <= safety_ring_sq {
-                            // Small safety ring around orbit pivot streams after visible tiles.
-                            ring_candidates.push((dist_tgt_sq, key));
-                        }
-                    }
-                }
-
-                visible_candidates
-                    .sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-                ring_candidates
-                    .sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-
-                for (_, key) in visible_candidates {
-                    queue.push_back(key);
-                }
-                for (_, key) in ring_candidates {
-                    queue.push_back(key);
-                }
+                rebuild_strict_frustum_queue(&params, &tile_states, &mut queue);
             }
         }
 
-        let Some((tx, tz)) = queue.pop_front() else {
+        let Some(first_job) = queue.pop_front() else {
             continue;
         };
-        if built_tiles.contains(&(tx, tz)) {
-            continue;
-        }
         let Some(ref mut stream_loader) = loader else {
             continue;
         };
 
-        // Ensure the 4x4 chunk neighborhood (inner 2x2 tile + 1-chunk neighbor apron) is decoded.
-        let base_cx = tx * TILE_CHUNKS;
-        let base_cz = tz * TILE_CHUNKS;
-        let mut missing = Vec::new();
-        for cz in (base_cz - 1)..=(base_cz + TILE_CHUNKS) {
-            for cx in (base_cx - 1)..=(base_cx + TILE_CHUNKS) {
-                if !decoded_chunks.contains_key(&(cx, cz)) {
-                    missing.push((cx, cz));
-                }
+        // Coalesce homogeneous jobs (either fast LOD batch or Near detail batch) for parallel Rayon execution.
+        let is_near_batch = first_job.target_lod == LodLevel::Near;
+        let max_batch = if is_near_batch {
+            NEAR_BATCH_SIZE
+        } else {
+            LOD_BATCH_SIZE
+        };
+        let mut batch: Vec<TileJob> = Vec::with_capacity(max_batch);
+        if job_still_needed(&first_job, &tile_states) {
+            batch.push(first_job);
+        }
+        while batch.len() < max_batch {
+            let Some(&next) = queue.front() else {
+                break;
+            };
+            if (next.target_lod == LodLevel::Near) != is_near_batch {
+                break;
+            }
+            let job = queue.pop_front().unwrap();
+            if job_still_needed(&job, &tile_states) {
+                batch.push(job);
             }
         }
+        if batch.is_empty() {
+            continue;
+        }
 
-        if !missing.is_empty() {
-            if let Ok(window) = stream_loader.load_chunks(&missing) {
-                let mut grouped: HashMap<(i32, i32), Vec<(IVec3, SectionStorage)>> = HashMap::new();
-                for &(cx, cz) in &missing {
-                    grouped.insert((cx, cz), Vec::new());
-                }
-                for (coord, sec) in window.sections {
-                    grouped
-                        .entry((coord.x, coord.z))
-                        .or_default()
-                        .push((coord, sec));
-                }
-                for (key, secs) in grouped {
-                    decoded_chunks.insert(key, secs);
-                    decoded_order.push_back(key);
-                }
-                while decoded_order.len() > MAX_DECODED_CHUNKS {
-                    if let Some(evict) = decoded_order.pop_front() {
-                        decoded_chunks.remove(&evict);
+        // Gather all missing chunks across the whole batch (inner tiles + 1-chunk neighbor apron).
+        let mut missing_set: FxHashSet<(i32, i32)> = FxHashSet::default();
+        for job in &batch {
+            let base_cx = job.tx * TILE_CHUNKS;
+            let base_cz = job.tz * TILE_CHUNKS;
+            for cz in (base_cz - 1)..=(base_cz + TILE_CHUNKS) {
+                for cx in (base_cx - 1)..=(base_cx + TILE_CHUNKS) {
+                    if !decoded_chunks.contains_key(&(cx, cz)) {
+                        missing_set.insert((cx, cz));
                     }
                 }
             }
         }
 
-        // Assemble temporary neighborhood VoxelStorage for seamless padded section extraction.
-        let mut tmp_storage = VoxelStorage::new();
-        let mut target_coords = Vec::new();
-        let mut target_sections_for_scan: Vec<&SectionStorage> = Vec::new();
-        let mut heightmap = vec![i16::MIN; (TILE_BLOCKS * TILE_BLOCKS) as usize];
+        if !missing_set.is_empty() {
+            let missing_vec: Vec<(i32, i32)> = missing_set.iter().copied().collect();
+            let loaded_sections = stream_loader.load_chunk_sections_only(&missing_vec);
 
-        for cz in (base_cz - 1)..=(base_cz + TILE_CHUNKS) {
-            for cx in (base_cx - 1)..=(base_cx + TILE_CHUNKS) {
-                let is_inner = cx >= base_cx
-                    && cx < base_cx + TILE_CHUNKS
-                    && cz >= base_cz
-                    && cz < base_cz + TILE_CHUNKS;
-                if let Some(secs) = decoded_chunks.get(&(cx, cz)) {
-                    for (coord, sec) in secs {
-                        tmp_storage.sections.insert(*coord, sec.clone());
-                        if is_inner {
-                            target_coords.push(*coord);
-                            target_sections_for_scan.push(sec);
-                            update_tile_heightmap(&mut heightmap, tx, tz, *coord, sec);
+            let mut grouped: FxHashMap<(i32, i32), Vec<Arc<SectionStorage>>> = FxHashMap::default();
+            for &coord in &missing_vec {
+                grouped.insert(coord, Vec::new());
+            }
+            for (_coord, sec) in loaded_sections {
+                let key = (sec.coord.x, sec.coord.z);
+                grouped.entry(key).or_default().push(Arc::new(sec));
+            }
+            for (key, secs) in grouped {
+                decoded_chunks.insert(key, Arc::new(secs));
+                decoded_order.push_back(key);
+            }
+            while decoded_order.len() > MAX_DECODED_CHUNKS {
+                if let Some(evict) = decoded_order.pop_front() {
+                    decoded_chunks.remove(&evict);
+                }
+            }
+        }
+
+        // Build per-tile Arc-shared section neighborhoods (zero voxel-array copies!).
+        let job_inputs: Vec<_> = batch
+            .iter()
+            .map(|&job| {
+                let base_cx = job.tx * TILE_CHUNKS;
+                let base_cz = job.tz * TILE_CHUNKS;
+                let mut neighborhood: FxHashMap<IVec3, Arc<SectionStorage>> = FxHashMap::default();
+                let mut target_coords: Vec<IVec3> = Vec::new();
+                let need_heightmap = !tile_states.contains_key(&(job.tx, job.tz));
+
+                for cz in (base_cz - 1)..=(base_cz + TILE_CHUNKS) {
+                    for cx in (base_cx - 1)..=(base_cx + TILE_CHUNKS) {
+                        let is_inner = cx >= base_cx
+                            && cx < base_cx + TILE_CHUNKS
+                            && cz >= base_cz
+                            && cz < base_cz + TILE_CHUNKS;
+                        if let Some(secs) = decoded_chunks.get(&(cx, cz)) {
+                            for sec in secs.iter() {
+                                neighborhood.insert(sec.coord, Arc::clone(sec));
+                                if is_inner {
+                                    target_coords.push(sec.coord);
+                                }
+                            }
                         }
                     }
                 }
-            }
-        }
+                (job, target_coords, neighborhood, need_heightmap)
+            })
+            .collect();
 
-        let unknown_states = if let (Some(mdb), Some(amap)) =
-            (model_db.as_deref(), atlas_map.as_deref())
-        {
-            scan_unknown_blocks_in_sections(target_sections_for_scan, Some(mdb), Some(amap), None)
-        } else {
-            Vec::new()
-        };
+        let built_results: Vec<StreamedTile> = mtk_core::threading::install(|| {
+            job_inputs
+                .into_par_iter()
+                .map(|(job, target_coords, neighborhood, need_heightmap)| {
+                    let heightmap = if need_heightmap {
+                        let mut hm = vec![i16::MIN; (TILE_BLOCKS * TILE_BLOCKS) as usize];
+                        for &coord in &target_coords {
+                            if let Some(sec) = neighborhood.get(&coord) {
+                                update_tile_heightmap(&mut hm, job.tx, job.tz, coord, sec);
+                            }
+                        }
+                        Some(TileHeightmap {
+                            tx: job.tx,
+                            tz: job.tz,
+                            max_y: hm,
+                        })
+                    } else {
+                        None
+                    };
 
-        let batches = if target_coords.is_empty() {
-            Vec::new()
-        } else {
-            let padded: Vec<_> = target_coords
-                .iter()
-                .map(|&coord| get_section_padded_array(&tmp_storage, coord))
-                .collect();
+                    let unknown_states = if need_heightmap {
+                        if let (Some(mdb), Some(amap)) = (model_db.as_deref(), atlas_map.as_deref())
+                        {
+                            let secs: Vec<&SectionStorage> = target_coords
+                                .iter()
+                                .filter_map(|c| neighborhood.get(c).map(Arc::as_ref))
+                                .collect();
+                            Some(scan_unknown_blocks_in_sections(
+                                secs,
+                                Some(mdb),
+                                Some(amap),
+                                None,
+                            ))
+                        } else {
+                            Some(Vec::new())
+                        }
+                    } else {
+                        None
+                    };
 
-            let meshed = SectionMesher::mesh_sections_parallel_with_source_and_progress(
-                &padded,
-                &culler,
-                |state| VoxelWorld::model_source_for_state(model_db.as_deref(), state),
-                &config,
-                None,
-                None,
-            )
-            .unwrap_or_default();
+                    let payload = match job.target_lod {
+                        LodLevel::Near => {
+                            let batches = build_near_batches(
+                                &target_coords,
+                                &neighborhood,
+                                &culler,
+                                model_db.as_deref(),
+                                atlas_map.as_deref(),
+                                &mesher_config,
+                            );
+                            StreamedTilePayload::Near(batches)
+                        }
+                        lod => {
+                            let mesh =
+                                mesh_tile_lod(&target_coords, &neighborhood, &lod_resolver, lod);
+                            StreamedTilePayload::Lod { level: lod, mesh }
+                        }
+                    };
 
-            let mut merged_mesh = mtk_core::MeshData::new();
-            for (_, sec_mesh) in meshed {
-                if !sec_mesh.is_empty() {
-                    merged_mesh.append_mesh(&sec_mesh);
+                    StreamedTile {
+                        generation: active_gen,
+                        tx: job.tx,
+                        tz: job.tz,
+                        payload,
+                        heightmap,
+                        unknown_states,
+                    }
+                })
+                .collect()
+        });
+
+        for tile in built_results {
+            let entry = tile_states.entry((tile.tx, tile.tz)).or_default();
+            match &tile.payload {
+                StreamedTilePayload::Near(_) => {
+                    entry.has_near = true;
+                }
+                StreamedTilePayload::Lod { level, .. } => {
+                    entry.lod = Some(*level);
                 }
             }
-
-            if merged_mesh.is_empty() {
-                Vec::new()
-            } else {
-                build_render_scene(&merged_mesh, atlas_map.as_deref(), WeldMode::None).batches
+            if tile_tx.send(tile).is_err() {
+                return;
             }
-        };
-
-        built_tiles.insert((tx, tz));
-        let tile = StreamedTile {
-            generation: active_gen,
-            tx,
-            tz,
-            batches,
-            heightmap: TileHeightmap {
-                tx,
-                tz,
-                max_y: heightmap,
-            },
-            unknown_states,
-        };
-        if tile_tx.send(tile).is_err() {
-            break;
         }
+    }
+}
+
+/// Builds a strictly frustum-filtered, progressive multi-LOD queue:
+/// 1. Visible tiles with NO mesh yet (instant LOD `Mid`/`Far`, closest first).
+/// 2. Visible tiles needing an upgrade to `Near` (LOD 0 full models + textures, closest first).
+/// 3. Visible tiles needing an upgrade from `Far` -> `Mid` (or `Mid` -> `Far` when zoomed out in Ortho).
+fn rebuild_strict_frustum_queue(
+    params: &StreamViewParams,
+    tile_states: &FxHashMap<(i32, i32), TileBuildState>,
+    queue: &mut VecDeque<TileJob>,
+) {
+    queue.clear();
+
+    let rad_chunks = params.radius_chunks.clamp(4, MAX_RENDER_RADIUS_CHUNKS);
+    let detail_chunks = params
+        .detail_radius_chunks
+        .clamp(2, MAX_DETAIL_RADIUS_CHUNKS)
+        .min(rad_chunks);
+    let mid_chunks = (detail_chunks + 10).max(16).min(rad_chunks);
+
+    let tile_rad = (rad_chunks + TILE_CHUNKS - 1) / TILE_CHUNKS;
+    let max_dist_blocks = (rad_chunks * 16) as f32;
+    let max_dist_sq = max_dist_blocks * max_dist_blocks;
+    let detail_dist_blocks = (detail_chunks * 16) as f32;
+    let mid_dist_blocks = (mid_chunks * 16) as f32;
+
+    let tgt_tx = (params.target_pos.x.floor() as i32).div_euclid(TILE_BLOCKS);
+    let tgt_tz = (params.target_pos.z.floor() as i32).div_euclid(TILE_BLOCKS);
+
+    let scan_lo_tx = tgt_tx - tile_rad;
+    let scan_hi_tx = tgt_tx + tile_rad;
+    let scan_lo_tz = tgt_tz - tile_rad;
+    let scan_hi_tz = tgt_tz + tile_rad;
+
+    let mut stage1_fill: Vec<(f32, TileJob)> = Vec::new();
+    let mut stage2_near: Vec<(f32, TileJob)> = Vec::new();
+    let mut stage3_refine: Vec<(f32, TileJob)> = Vec::new();
+
+    for tz in scan_lo_tz..=scan_hi_tz {
+        for tx in scan_lo_tx..=scan_hi_tx {
+            let cx = (tx * TILE_BLOCKS) as f32 + TILE_BLOCKS as f32 * 0.5;
+            let cz = (tz * TILE_BLOCKS) as f32 + TILE_BLOCKS as f32 * 0.5;
+            let dist_tgt_sq =
+                (cx - params.target_pos.x).powi(2) + (cz - params.target_pos.z).powi(2);
+            if dist_tgt_sq > max_dist_sq {
+                continue;
+            }
+
+            // STRICT frustum filter: never load chunks outside the camera view frustum.
+            let (mn, mx) = tile_world_aabb(tx, tz);
+            if !params.frustum.intersects_aabb(mn, mx) {
+                continue;
+            }
+
+            let dist_tgt = dist_tgt_sq.sqrt();
+            let desired = desired_tile_lod(
+                dist_tgt,
+                detail_dist_blocks,
+                mid_dist_blocks,
+                params.top_down_ortho,
+                params.ortho_half_height,
+            );
+
+            let st = tile_states.get(&(tx, tz)).copied().unwrap_or_default();
+
+            if st.lod.is_none() && !st.has_near {
+                // Stage 1: Instant coarse LOD fill so the visible world appears with zero holes.
+                let initial_lod = match desired {
+                    LodLevel::Near => LodLevel::Mid,
+                    other => other,
+                };
+                stage1_fill.push((
+                    dist_tgt_sq,
+                    TileJob {
+                        tx,
+                        tz,
+                        target_lod: initial_lod,
+                    },
+                ));
+                if desired == LodLevel::Near {
+                    stage2_near.push((
+                        dist_tgt_sq,
+                        TileJob {
+                            tx,
+                            tz,
+                            target_lod: LodLevel::Near,
+                        },
+                    ));
+                }
+            } else if desired == LodLevel::Near && !st.has_near {
+                stage2_near.push((
+                    dist_tgt_sq,
+                    TileJob {
+                        tx,
+                        tz,
+                        target_lod: LodLevel::Near,
+                    },
+                ));
+            } else if desired != LodLevel::Near && st.lod != Some(desired) {
+                stage3_refine.push((
+                    dist_tgt_sq,
+                    TileJob {
+                        tx,
+                        tz,
+                        target_lod: desired,
+                    },
+                ));
+            }
+        }
+    }
+
+    let cmp = |a: &(f32, TileJob), b: &(f32, TileJob)| {
+        a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)
+    };
+    stage1_fill.sort_by(cmp);
+    stage2_near.sort_by(cmp);
+    stage3_refine.sort_by(cmp);
+
+    for (_, j) in stage1_fill {
+        queue.push_back(j);
+    }
+    for (_, j) in stage2_near {
+        queue.push_back(j);
+    }
+    for (_, j) in stage3_refine {
+        queue.push_back(j);
+    }
+}
+
+#[inline]
+fn job_still_needed(job: &TileJob, tile_states: &FxHashMap<(i32, i32), TileBuildState>) -> bool {
+    let st = tile_states
+        .get(&(job.tx, job.tz))
+        .copied()
+        .unwrap_or_default();
+    match job.target_lod {
+        LodLevel::Near => !st.has_near,
+        other => st.lod != Some(other),
+    }
+}
+
+fn build_near_batches(
+    target_coords: &[IVec3],
+    neighborhood: &FxHashMap<IVec3, Arc<SectionStorage>>,
+    culler: &FaceCuller,
+    model_db: Option<&BakedModelDatabase>,
+    atlas_map: Option<&AtlasAddressMap>,
+    config: &MesherConfig,
+) -> Vec<RenderBatch> {
+    if target_coords.is_empty() {
+        return Vec::new();
+    }
+    let mut tmp_storage = VoxelStorage::new();
+    for (&coord, sec) in neighborhood {
+        tmp_storage.sections.insert(coord, (**sec).clone());
+    }
+
+    let padded: Vec<_> = target_coords
+        .iter()
+        .map(|&coord| get_section_padded_array(&tmp_storage, coord))
+        .collect();
+
+    let meshed = SectionMesher::mesh_sections_parallel_with_source_and_progress(
+        &padded,
+        culler,
+        |state| VoxelWorld::model_source_for_state(model_db, state),
+        config,
+        None,
+        None,
+    )
+    .unwrap_or_default();
+
+    let mut merged_mesh = mtk_core::MeshData::new();
+    for (_, sec_mesh) in meshed {
+        if !sec_mesh.is_empty() {
+            merged_mesh.append_mesh(&sec_mesh);
+        }
+    }
+
+    if merged_mesh.is_empty() {
+        Vec::new()
+    } else {
+        build_render_scene(&merged_mesh, atlas_map, WeldMode::None).batches
     }
 }
 
@@ -650,6 +929,70 @@ fn update_tile_heightmap(
                     heightmap[idx] = wy;
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn desired_lod_switches_cleanly_for_distance_and_ortho_zoom() {
+        assert_eq!(
+            desired_tile_lod(40.0, 96.0, 256.0, false, 50.0),
+            LodLevel::Near
+        );
+        assert_eq!(
+            desired_tile_lod(150.0, 96.0, 256.0, false, 50.0),
+            LodLevel::Mid
+        );
+        assert_eq!(
+            desired_tile_lod(400.0, 96.0, 256.0, false, 50.0),
+            LodLevel::Far
+        );
+        // Zoomed-out Top-Down Ortho automatically forces LOD Mid/Far even near target!
+        assert_eq!(
+            desired_tile_lod(10.0, 96.0, 256.0, true, 120.0),
+            LodLevel::Mid
+        );
+        assert_eq!(
+            desired_tile_lod(10.0, 96.0, 256.0, true, 260.0),
+            LodLevel::Far
+        );
+    }
+
+    #[test]
+    fn strict_frustum_queue_never_enqueues_tiles_behind_camera() {
+        let mut cam = crate::camera::SelectorCamera::new(Vec3::new(0.0, 64.0, 0.0), 40.0);
+        cam.yaw = 0.0;
+        cam.pitch = 0.25;
+        let frustum = cam.frustum(16.0 / 9.0);
+        let eye = cam.eye_position();
+        let params = StreamViewParams {
+            dimension: "overworld".to_string(),
+            frustum,
+            eye_pos: eye,
+            target_pos: cam.target,
+            yaw: cam.yaw,
+            pitch: cam.pitch,
+            radius_chunks: 16,
+            detail_radius_chunks: 6,
+            top_down_ortho: false,
+            ortho_half_height: cam.ortho_half_height(),
+        };
+
+        let mut queue = VecDeque::new();
+        rebuild_strict_frustum_queue(&params, &FxHashMap::default(), &mut queue);
+        assert!(!queue.is_empty());
+        for job in &queue {
+            let (mn, mx) = tile_world_aabb(job.tx, job.tz);
+            assert!(
+                frustum.intersects_aabb(mn, mx),
+                "tile ({}, {}) must intersect camera frustum",
+                job.tx,
+                job.tz
+            );
         }
     }
 }

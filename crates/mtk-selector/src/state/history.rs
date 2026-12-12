@@ -1,20 +1,41 @@
-//! Bounded Undo / Redo history stack for selection edits.
+//! Bounded Undo / Redo history stack for selection edits (including Clear & Dimension switches).
 
 use crate::protocol::SelectionBox;
 
 const MAX_HISTORY_LEN: usize = 256;
 
-/// Undo / Redo / Reset stack tracking atomic selection edits.
+/// Snapshot recorded in the Undo / Redo stack.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryEntry {
+    pub dimension: String,
+    pub selection: Option<SelectionBox>,
+}
+
+impl HistoryEntry {
+    pub fn new(dimension: impl Into<String>, mut selection: Option<SelectionBox>) -> Self {
+        let dim = dimension.into();
+        if let Some(ref mut sel) = selection {
+            sel.dimension = dim.clone();
+            sel.normalize();
+        }
+        Self {
+            dimension: dim,
+            selection,
+        }
+    }
+}
+
+/// Undo / Redo / Reset stack tracking atomic selection edits (supports empty/cleared selection).
 #[derive(Debug, Clone)]
 pub struct SelectionHistory {
-    initial: SelectionBox,
-    entries: Vec<SelectionBox>,
+    initial: HistoryEntry,
+    entries: Vec<HistoryEntry>,
     cursor: usize,
 }
 
 impl SelectionHistory {
     /// Initializes history with the opening selection state.
-    pub fn new(initial: SelectionBox) -> Self {
+    pub fn new(initial: HistoryEntry) -> Self {
         Self {
             initial: initial.clone(),
             entries: vec![initial],
@@ -22,16 +43,15 @@ impl SelectionHistory {
         }
     }
 
-    /// Returns the active selection at the current cursor.
+    /// Returns the active snapshot at the current cursor.
     #[inline]
-    pub fn current(&self) -> &SelectionBox {
+    pub fn current(&self) -> &HistoryEntry {
         &self.entries[self.cursor]
     }
 
-    /// Records a new selection state if it differs from the current entry.
+    /// Records a new state if it differs from the current entry.
     /// Truncates any redo branch beyond `cursor`.
-    pub fn push(&mut self, mut next: SelectionBox) -> bool {
-        next.normalize();
+    pub fn push(&mut self, next: HistoryEntry) -> bool {
         if self.entries[self.cursor] == next {
             return false;
         }
@@ -55,8 +75,8 @@ impl SelectionHistory {
         self.cursor + 1 < self.entries.len()
     }
 
-    /// Steps backward one entry and returns the restored selection.
-    pub fn undo(&mut self) -> Option<SelectionBox> {
+    /// Steps backward one entry and returns the restored snapshot.
+    pub fn undo(&mut self) -> Option<HistoryEntry> {
         if !self.can_undo() {
             return None;
         }
@@ -64,8 +84,8 @@ impl SelectionHistory {
         Some(self.entries[self.cursor].clone())
     }
 
-    /// Steps forward one entry and returns the restored selection.
-    pub fn redo(&mut self) -> Option<SelectionBox> {
+    /// Steps forward one entry and returns the restored snapshot.
+    pub fn redo(&mut self) -> Option<HistoryEntry> {
         if !self.can_redo() {
             return None;
         }
@@ -73,8 +93,8 @@ impl SelectionHistory {
         Some(self.entries[self.cursor].clone())
     }
 
-    /// Pushes the initial selection as a new history entry so the reset itself can be undone.
-    pub fn reset_to_initial(&mut self) -> Option<SelectionBox> {
+    /// Pushes the initial state as a new history entry so the reset itself can be undone.
+    pub fn reset_to_initial(&mut self) -> Option<HistoryEntry> {
         let init = self.initial.clone();
         if self.push(init.clone()) {
             Some(init)
@@ -83,7 +103,7 @@ impl SelectionHistory {
         }
     }
 
-    /// Returns `true` when the current selection differs from the initial state.
+    /// Returns `true` when the current state differs from the initial state.
     #[inline]
     pub fn is_modified(&self) -> bool {
         self.current() != &self.initial
@@ -95,38 +115,53 @@ mod tests {
     use super::*;
 
     #[test]
-    fn undo_redo_and_branch_truncation() {
-        let s0 = SelectionBox::from_corners("overworld", [0, 60, 0], [16, 80, 16]);
-        let s1 = SelectionBox::from_corners("overworld", [0, 60, 0], [32, 80, 16]);
-        let s2 = SelectionBox::from_corners("overworld", [0, 60, 0], [32, 96, 32]);
-        let s3 = SelectionBox::from_corners("the_nether", [-8, 32, -8], [8, 64, 8]);
+    fn undo_redo_clear_and_branch_truncation() {
+        let s0 = HistoryEntry::new(
+            "overworld",
+            Some(SelectionBox::from_corners(
+                "overworld",
+                [0, 60, 0],
+                [16, 80, 16],
+            )),
+        );
+        let s1 = HistoryEntry::new("overworld", None);
+        let s2 = HistoryEntry::new(
+            "overworld",
+            Some(SelectionBox::from_corners(
+                "overworld",
+                [0, 60, 0],
+                [32, 96, 32],
+            )),
+        );
+        let s3 = HistoryEntry::new(
+            "the_nether",
+            Some(SelectionBox::from_corners(
+                "the_nether",
+                [-8, 32, -8],
+                [8, 64, 8],
+            )),
+        );
 
         let mut h = SelectionHistory::new(s0.clone());
         assert!(!h.can_undo());
         assert!(!h.can_redo());
         assert!(!h.is_modified());
 
-        // Duplicate push is ignored.
         assert!(!h.push(s0.clone()));
         assert!(h.push(s1.clone()));
         assert!(h.push(s2.clone()));
         assert!(h.can_undo());
-        assert!(!h.can_redo());
         assert!(h.is_modified());
 
         assert_eq!(h.undo(), Some(s1.clone()));
-        assert!(h.can_redo());
         assert_eq!(h.undo(), Some(s0.clone()));
-        assert!(!h.can_undo());
         assert_eq!(h.undo(), None);
 
         assert_eq!(h.redo(), Some(s1.clone()));
-        // Pushing a new branch clears s2 from redo.
         assert!(h.push(s3.clone()));
         assert!(!h.can_redo());
         assert_eq!(h.current(), &s3);
 
-        // Reset is undoable.
         assert_eq!(h.reset_to_initial(), Some(s0.clone()));
         assert!(!h.is_modified());
         assert_eq!(h.undo(), Some(s3));

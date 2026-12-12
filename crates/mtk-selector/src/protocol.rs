@@ -26,6 +26,17 @@ impl SelectionBox {
         }
     }
 
+    /// Yefira-aligned preset cube anchored at `base` and extending upward (`SelectionBox.presetAbove`).
+    pub fn preset_above(dimension: impl Into<String>, base: [i32; 3], size: i32) -> Self {
+        let sz = size.max(1);
+        let half = (sz - 1) / 2;
+        let min_y = base[1].clamp(-64, 320);
+        let max_y = (min_y + sz - 1).min(320);
+        let p1 = [base[0] - half, min_y, base[2] - half];
+        let p2 = [p1[0] + sz - 1, max_y, p1[2] + sz - 1];
+        Self::from_corners(dimension, p1, p2)
+    }
+
     /// Normalizes bounds in place so `min <= max` along every axis.
     pub fn normalize(&mut self) {
         for i in 0..3 {
@@ -150,6 +161,7 @@ pub struct SessionConfig {
     pub ui_scale: f32,
     pub theme: ThemePalette,
     pub render_radius_chunks: i32,
+    pub detail_radius_chunks: i32,
 }
 
 impl Default for SessionConfig {
@@ -164,7 +176,8 @@ impl Default for SessionConfig {
             language: "en_US".to_string(),
             ui_scale: 1.0,
             theme: ThemePalette::default(),
-            render_radius_chunks: 14,
+            render_radius_chunks: 24,
+            detail_radius_chunks: 6,
         }
     }
 }
@@ -294,6 +307,12 @@ mod tests {
         assert_eq!(b.size(), [13, 21, 10]);
         assert_eq!(b.volume(), 2730);
         assert!(!b.is_oversized());
+
+        // Yefira `SelectionBox.presetAbove(base, 16)` parity: half = (16 - 1) / 2 = 7.
+        let p = SelectionBox::preset_above("overworld", [100, 64, -50], 16);
+        assert_eq!(p.min, [93, 64, -57]);
+        assert_eq!(p.max, [108, 79, -42]);
+        assert_eq!(p.size(), [16, 16, 16]);
     }
 
     #[test]
@@ -309,6 +328,7 @@ mod tests {
             ui_scale: 1.25,
             theme: ThemePalette::default(),
             render_radius_chunks: 8,
+            detail_radius_chunks: 6,
         };
         let raw = serde_json::to_string(&cfg).expect("serialize");
         let parsed: SessionConfig = serde_json::from_str(&raw).expect("deserialize");

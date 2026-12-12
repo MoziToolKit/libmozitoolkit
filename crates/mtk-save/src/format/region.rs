@@ -41,6 +41,13 @@ impl ChunkLocation {
     }
 }
 
+/// Raw compressed chunk payload read from an Anvil `.mca` sector or `.mcc` sidecar.
+#[derive(Debug)]
+pub(crate) struct RawCompressedChunk {
+    pub comp_type: u8,
+    pub data: Vec<u8>,
+}
+
 /// Source for optional `.mcc` external oversized chunk streams.
 #[derive(Debug)]
 pub(crate) enum ExternalChunkSource<'a> {
@@ -150,14 +157,14 @@ impl<'a, R: Read + Seek> RegionFile<'a, R> {
         self.locations[idx]
     }
 
-    /// Reads and decompresses chunk payload bytes for world chunk `(chunk_x, chunk_z)`.
+    /// Reads the raw compressed payload for world chunk `(chunk_x, chunk_z)` without decompressing.
     ///
     /// Returns `Ok(None)` if the chunk is not generated or empty.
-    pub(crate) fn read_chunk_decompressed(
+    pub(crate) fn read_chunk_raw(
         &mut self,
         chunk_x: i32,
         chunk_z: i32,
-    ) -> Result<Option<Vec<u8>>, SaveError> {
+    ) -> Result<Option<RawCompressedChunk>, SaveError> {
         let loc = self.chunk_location(chunk_x, chunk_z);
         if loc.is_empty() {
             return Ok(None);
@@ -233,7 +240,7 @@ impl<'a, R: Read + Seek> RegionFile<'a, R> {
         if (comp & EXTERNAL_STREAM_FLAG) != 0 {
             let inner_comp = comp & !EXTERNAL_STREAM_FLAG;
             return self
-                .read_external_chunk(chunk_x, chunk_z, inner_comp)
+                .read_external_chunk_raw(chunk_x, chunk_z, inner_comp)
                 .map(Some);
         }
 
@@ -241,15 +248,37 @@ impl<'a, R: Read + Seek> RegionFile<'a, R> {
         let mut compressed_data = vec![0u8; compressed_size];
         self.reader.read_exact(&mut compressed_data)?;
 
-        Self::decompress_payload(comp, &compressed_data).map(Some)
+        Ok(Some(RawCompressedChunk {
+            comp_type: comp,
+            data: compressed_data,
+        }))
     }
 
-    fn read_external_chunk(
+    /// Decompresses a previously read [`RawCompressedChunk`] (thread-safe, no file I/O).
+    pub(crate) fn decompress_raw(raw: &RawCompressedChunk) -> Result<Vec<u8>, SaveError> {
+        Self::decompress_payload(raw.comp_type, &raw.data)
+    }
+
+    /// Reads and decompresses chunk payload bytes for world chunk `(chunk_x, chunk_z)`.
+    ///
+    /// Returns `Ok(None)` if the chunk is not generated or empty.
+    pub(crate) fn read_chunk_decompressed(
+        &mut self,
+        chunk_x: i32,
+        chunk_z: i32,
+    ) -> Result<Option<Vec<u8>>, SaveError> {
+        let Some(raw) = self.read_chunk_raw(chunk_x, chunk_z)? else {
+            return Ok(None);
+        };
+        Self::decompress_raw(&raw).map(Some)
+    }
+
+    fn read_external_chunk_raw(
         &self,
         chunk_x: i32,
         chunk_z: i32,
         inner_comp: u8,
-    ) -> Result<Vec<u8>, SaveError> {
+    ) -> Result<RawCompressedChunk, SaveError> {
         let read_cap = if inner_comp == 3 {
             MAX_DECOMPRESSED_CHUNK_SIZE as u64
         } else {
@@ -275,7 +304,10 @@ impl<'a, R: Read + Seek> RegionFile<'a, R> {
                         read_cap
                     )));
                 }
-                Self::decompress_payload(inner_comp, &raw)
+                Ok(RawCompressedChunk {
+                    comp_type: inner_comp,
+                    data: raw,
+                })
             }
             ExternalChunkSource::Memory(chunks) => {
                 let raw = chunks.get(&(chunk_x, chunk_z)).ok_or_else(|| {
@@ -288,7 +320,10 @@ impl<'a, R: Read + Seek> RegionFile<'a, R> {
                         "External chunk c.{chunk_x}.{chunk_z}.mcc exceeds {read_cap} byte size limit"
                     )));
                 }
-                Self::decompress_payload(inner_comp, raw)
+                Ok(RawCompressedChunk {
+                    comp_type: inner_comp,
+                    data: raw.clone(),
+                })
             }
         }
     }

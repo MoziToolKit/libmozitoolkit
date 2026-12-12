@@ -16,6 +16,8 @@ pub enum UiAction {
     Apply,
     ApplyAndClose,
     Cancel,
+    ClearSelection,
+    CreatePresetBox,
     FocusBox,
     FocusPlayer(usize),
     FocusSpawn,

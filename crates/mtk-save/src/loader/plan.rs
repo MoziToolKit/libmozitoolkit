@@ -57,8 +57,9 @@ impl BoxSelectionBounds {
         let max_sec_y = true_max.y >> 4;
         let min_sec_z = true_min.z >> 4;
         let max_sec_z = true_max.z >> 4;
-        let total_chunks =
-            (((max_sec_x - min_sec_x + 1).max(1)) * ((max_sec_z - min_sec_z + 1).max(1))) as usize;
+        let span_x = (max_sec_x as i64 - min_sec_x as i64 + 1).max(1) as usize;
+        let span_z = (max_sec_z as i64 - min_sec_z as i64 + 1).max(1) as usize;
+        let total_chunks = span_x.saturating_mul(span_z);
         Self {
             true_min,
             true_max,

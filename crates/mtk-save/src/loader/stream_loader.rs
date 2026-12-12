@@ -10,9 +10,10 @@ use super::region_io::{parse_and_clip_chunk_sections, parse_and_clip_chunk_stati
 use super::SaveLoader;
 use crate::entities::map::FilledMapData;
 use crate::error::SaveError;
-use crate::format::region::RegionFile;
+use crate::format::chunk::ChunkParser;
+use crate::format::region::{RawCompressedChunk, RegionFile};
 
-const MAX_CACHED_MCA_FILES: usize = 16;
+const MAX_CACHED_MCA_FILES: usize = 64;
 
 struct RegionHandleCache {
     dir: PathBuf,
@@ -140,31 +141,40 @@ impl SaveBoxStreamLoader {
     }
 
     /// Decodes only the requested chunk columns `(cx, cz)` falling inside the selection bounds.
+    ///
+    /// Groups disk reads by `.mca` region file, then runs decompression and NBT parsing in parallel.
     pub fn load_chunks(&mut self, chunks: &[(i32, i32)]) -> Result<LoadedChunkWindow, SaveError> {
-        let mut raw_chunks: Vec<(Option<Vec<u8>>, Option<Vec<u8>>)> = Vec::new();
-        for &(cx, cz) in chunks {
-            if cx < self.bounds.min_sec_x
-                || cx > self.bounds.max_sec_x
-                || cz < self.bounds.min_sec_z
-                || cz > self.bounds.max_sec_z
-            {
-                continue;
-            }
+        let mut sorted: Vec<(i32, i32)> = chunks
+            .iter()
+            .copied()
+            .filter(|&(cx, cz)| {
+                cx >= self.bounds.min_sec_x
+                    && cx <= self.bounds.max_sec_x
+                    && cz >= self.bounds.min_sec_z
+                    && cz <= self.bounds.max_sec_z
+            })
+            .collect();
+        sorted.sort_unstable_by_key(|&(cx, cz)| (cx >> 5, cz >> 5, cz, cx));
+        sorted.dedup();
+
+        let mut raw_chunks: Vec<(Option<RawCompressedChunk>, Option<RawCompressedChunk>)> =
+            Vec::with_capacity(sorted.len());
+        for (cx, cz) in sorted {
             let mca_rx = cx >> 5;
             let mca_rz = cz >> 5;
-            let chunk_bytes = if let Some(rf) = self.region_cache.get_or_open(mca_rx, mca_rz) {
+            let chunk_raw = if let Some(rf) = self.region_cache.get_or_open(mca_rx, mca_rz) {
                 if rf.has_chunk(cx, cz) {
-                    rf.read_chunk_decompressed(cx, cz)?
+                    rf.read_chunk_raw(cx, cz)?
                 } else {
                     None
                 }
             } else {
                 None
             };
-            let entity_bytes = if let Some(ref mut ec) = self.entity_cache {
+            let entity_raw = if let Some(ref mut ec) = self.entity_cache {
                 if let Some(erf) = ec.get_or_open(mca_rx, mca_rz) {
                     if erf.has_chunk(cx, cz) {
-                        erf.read_chunk_decompressed(cx, cz)?
+                        erf.read_chunk_raw(cx, cz)?
                     } else {
                         None
                     }
@@ -174,8 +184,8 @@ impl SaveBoxStreamLoader {
             } else {
                 None
             };
-            if chunk_bytes.is_some() || entity_bytes.is_some() {
-                raw_chunks.push((chunk_bytes, entity_bytes));
+            if chunk_raw.is_some() || entity_raw.is_some() {
+                raw_chunks.push((chunk_raw, entity_raw));
             }
         }
 
@@ -190,18 +200,30 @@ impl SaveBoxStreamLoader {
         let sel = self.bounds;
         let target_dv = self.target_data_version;
 
-        let parse_one = |(chunk_opt, ent_opt): &(Option<Vec<u8>>, Option<Vec<u8>>)| -> Result<
+        let parse_one = |(chunk_opt, ent_opt): &(
+            Option<RawCompressedChunk>,
+            Option<RawCompressedChunk>,
+        )|
+         -> Result<
             (
                 Vec<(IVec3, SectionStorage)>,
                 Vec<mtk_model::StaticEntityData>,
             ),
             SaveError,
         > {
-            let secs = match chunk_opt.as_deref() {
+            let chunk_bytes = match chunk_opt.as_ref() {
+                Some(raw) => Some(RegionFile::<File>::decompress_raw(raw)?),
+                None => None,
+            };
+            let ent_bytes = match ent_opt.as_ref() {
+                Some(raw) => Some(RegionFile::<File>::decompress_raw(raw)?),
+                None => None,
+            };
+            let secs = match chunk_bytes.as_deref() {
                 Some(bytes) => parse_and_clip_chunk_sections(bytes, &sel, target_dv)?,
                 None => Vec::new(),
             };
-            let ent_bytes_opt = ent_opt.as_deref().or(chunk_opt.as_deref());
+            let ent_bytes_opt = ent_bytes.as_deref().or(chunk_bytes.as_deref());
             let ents = match ent_bytes_opt {
                 Some(bytes) => parse_and_clip_chunk_static_entities(bytes, &sel, target_dv)?,
                 None => Vec::new(),
@@ -266,5 +288,78 @@ impl SaveBoxStreamLoader {
             static_entities,
             filled_maps,
         })
+    }
+
+    /// Fast block-only chunk decoder with per-chunk fault isolation (skips `entities/*.mca`
+    /// and filled maps) for real-time viewport streaming.
+    ///
+    /// A corrupted or unreadable chunk is skipped individually instead of failing the batch,
+    /// and all Zlib/LZ4 decompression and NBT section parsing execute in parallel.
+    pub fn load_chunk_sections_only(
+        &mut self,
+        chunks: &[(i32, i32)],
+    ) -> Vec<(IVec3, SectionStorage)> {
+        let mut sorted: Vec<(i32, i32)> = chunks
+            .iter()
+            .copied()
+            .filter(|&(cx, cz)| {
+                cx >= self.bounds.min_sec_x
+                    && cx <= self.bounds.max_sec_x
+                    && cz >= self.bounds.min_sec_z
+                    && cz <= self.bounds.max_sec_z
+            })
+            .collect();
+        sorted.sort_unstable_by_key(|&(cx, cz)| (cx >> 5, cz >> 5, cz, cx));
+        sorted.dedup();
+
+        let mut raw_chunks: Vec<RawCompressedChunk> = Vec::with_capacity(sorted.len());
+        for (cx, cz) in sorted {
+            let mca_rx = cx >> 5;
+            let mca_rz = cz >> 5;
+            if let Some(rf) = self.region_cache.get_or_open(mca_rx, mca_rz) {
+                if rf.has_chunk(cx, cz) {
+                    if let Ok(Some(raw)) = rf.read_chunk_raw(cx, cz) {
+                        raw_chunks.push(raw);
+                    }
+                }
+            }
+        }
+
+        if raw_chunks.is_empty() {
+            return Vec::new();
+        }
+
+        let min_sec_y = self.bounds.min_sec_y;
+        let max_sec_y = self.bounds.max_sec_y;
+        let target_dv = self.target_data_version;
+
+        let decode_one = |raw: &RawCompressedChunk| -> Vec<(IVec3, SectionStorage)> {
+            let Ok(bytes) = RegionFile::<File>::decompress_raw(raw) else {
+                return Vec::new();
+            };
+            let Ok(sections) =
+                ChunkParser::parse_chunk_to_target(&bytes, min_sec_y, max_sec_y, target_dv)
+            else {
+                return Vec::new();
+            };
+            sections.into_iter().map(|s| (s.coord, s)).collect()
+        };
+
+        #[cfg(feature = "parallel")]
+        let decoded: Vec<Vec<(IVec3, SectionStorage)>> = {
+            use rayon::prelude::*;
+            mtk_core::threading::install(|| raw_chunks.par_iter().map(decode_one).collect())
+        };
+
+        #[cfg(not(feature = "parallel"))]
+        let decoded: Vec<Vec<(IVec3, SectionStorage)>> =
+            raw_chunks.iter().map(decode_one).collect();
+
+        let total: usize = decoded.iter().map(Vec::len).sum();
+        let mut out = Vec::with_capacity(total);
+        for secs in decoded {
+            out.extend(secs);
+        }
+        out
     }
 }

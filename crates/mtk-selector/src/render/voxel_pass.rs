@@ -1,5 +1,8 @@
-//! wgpu voxel tile cache, atlas texture bind groups, frustum culling,
-//! and two-pass (opaque/cutout + back-to-front translucent) rendering pipelines.
+//! Multi-LOD `wgpu` voxel renderer:
+//! - LOD 0 (`Near`): full `BakedModelDatabase` + Albedo/Overlay atlas textures (opaque + translucent).
+//! - LOD 1/2 (`Mid` / `Far`): compact 20-byte textureless `average_color` greedy meshes with
+//!   dedicated `+Y` index prefix so Top-Down Ortho skips 100% of side/bottom vertices.
+//! - Hysteresis-based LRU tile caching & graceful `Near -> Mid` downgrade (never flashes to void).
 
 use std::collections::HashMap;
 
@@ -7,12 +10,17 @@ use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
 use libmtk::RenderBatch;
 use mtk_texture::RgbaBuffer;
+use rustc_hash::FxHashMap;
 use wgpu::util::DeviceExt;
 
 use crate::camera::Frustum;
 use crate::chunk_stream::TILE_BLOCKS;
+use crate::lod_mesher::{LodLevel, LodMeshData, LodVertex};
 
-const MAX_GPU_TILES: usize = 640;
+/// Generous GPU cache cap for tiny textureless LOD tiles (~2500 tiles ≈ 30–60 MB VRAM).
+const MAX_GPU_TILES: usize = 2500;
+/// Cap for heavier textured LOD 0 (`Near`) tiles.
+const MAX_NEAR_TILES: usize = 128;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
@@ -53,17 +61,29 @@ impl VoxelVertex {
 }
 
 struct GpuBatch {
-    albedo_key: String,
-    overlay_key: Option<String>,
+    bg_idx: usize,
     vertex_buf: wgpu::Buffer,
     index_buf: wgpu::Buffer,
     index_count: u32,
 }
 
+struct GpuLodMesh {
+    level: LodLevel,
+    opaque_vb: Option<wgpu::Buffer>,
+    opaque_ib: Option<wgpu::Buffer>,
+    opaque_index_count: u32,
+    opaque_top_index_count: u32,
+    translucent_vb: Option<wgpu::Buffer>,
+    translucent_ib: Option<wgpu::Buffer>,
+    translucent_index_count: u32,
+    translucent_top_index_count: u32,
+}
+
 struct GpuTile {
     tx: i32,
     tz: i32,
-    batches: Vec<GpuBatch>,
+    lod: Option<GpuLodMesh>,
+    near: Option<Vec<GpuBatch>>,
 }
 
 impl GpuTile {
@@ -86,17 +106,27 @@ impl GpuTile {
     }
 }
 
-/// Manages GPU atlas textures, bind groups, and frustum-culled two-pass tile rendering.
+/// Eviction outcome synced back to [`crate::chunk_stream::ChunkStreamer`].
+#[derive(Debug, Default)]
+pub struct EvictResult {
+    pub full_evicts: Vec<(i32, i32)>,
+    pub near_evicts: Vec<(i32, i32)>,
+}
+
+/// Manages GPU atlas textures, bind groups, LOD/Near pipelines, and frustum-culled rendering.
 pub struct VoxelPass {
     opaque_pipeline: wgpu::RenderPipeline,
     translucent_pipeline: wgpu::RenderPipeline,
+    lod_opaque_pipeline: wgpu::RenderPipeline,
+    lod_translucent_pipeline: wgpu::RenderPipeline,
     atlas_bind_group_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     textures: HashMap<String, wgpu::TextureView>,
     fallback_white_view: wgpu::TextureView,
     transparent_dummy_view: wgpu::TextureView,
-    bind_groups: HashMap<(String, Option<String>), wgpu::BindGroup>,
-    tiles: HashMap<(i32, i32), GpuTile>,
+    bind_group_lookup: HashMap<(String, Option<String>), usize>,
+    bind_groups: Vec<wgpu::BindGroup>,
+    tiles: FxHashMap<(i32, i32), GpuTile>,
 }
 
 impl VoxelPass {
@@ -141,98 +171,71 @@ impl VoxelPass {
                 ],
             });
 
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let voxel_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("voxel_shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/voxel.wgsl").into()),
         });
-
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        let voxel_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("voxel_pipeline_layout"),
             bind_group_layouts: &[camera_bind_group_layout, &atlas_bind_group_layout],
             push_constant_ranges: &[],
         });
 
-        // Pass 1A: Opaque + Alpha-Cutout (no alpha blending, full depth write).
-        let opaque_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("voxel_opaque_pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                buffers: &[VoxelVertex::layout()],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_opaque"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: surface_format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                strip_index_format: None,
-                front_face: wgpu::FrontFace::Ccw,
-                cull_mode: Some(wgpu::Face::Back),
-                polygon_mode: wgpu::PolygonMode::Fill,
-                unclipped_depth: false,
-                conservative: false,
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: depth_format,
-                depth_write_enabled: true,
-                depth_compare: wgpu::CompareFunction::LessEqual,
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            multiview: None,
-            cache: None,
+        let opaque_pipeline = build_voxel_pipeline(
+            device,
+            "voxel_opaque_pipeline",
+            &voxel_layout,
+            &voxel_shader,
+            "fs_opaque",
+            VoxelVertex::layout(),
+            surface_format,
+            depth_format,
+            false,
+        );
+        let translucent_pipeline = build_voxel_pipeline(
+            device,
+            "voxel_translucent_pipeline",
+            &voxel_layout,
+            &voxel_shader,
+            "fs_translucent",
+            VoxelVertex::layout(),
+            surface_format,
+            depth_format,
+            true,
+        );
+
+        let lod_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("lod_shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/lod.wgsl").into()),
+        });
+        let lod_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("lod_pipeline_layout"),
+            bind_group_layouts: &[camera_bind_group_layout],
+            push_constant_ranges: &[],
         });
 
-        // Pass 1B: Translucent (water, glass, ice) with alpha blending, depth test only (depth_write = false).
-        let translucent_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("voxel_translucent_pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                buffers: &[VoxelVertex::layout()],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_translucent"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: surface_format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                strip_index_format: None,
-                front_face: wgpu::FrontFace::Ccw,
-                cull_mode: None,
-                polygon_mode: wgpu::PolygonMode::Fill,
-                unclipped_depth: false,
-                conservative: false,
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: depth_format,
-                depth_write_enabled: false,
-                depth_compare: wgpu::CompareFunction::LessEqual,
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            multiview: None,
-            cache: None,
-        });
+        let lod_opaque_pipeline = build_voxel_pipeline(
+            device,
+            "lod_opaque_pipeline",
+            &lod_layout,
+            &lod_shader,
+            "fs_opaque",
+            LodVertex::layout(),
+            surface_format,
+            depth_format,
+            false,
+        );
+        let lod_translucent_pipeline = build_voxel_pipeline(
+            device,
+            "lod_translucent_pipeline",
+            &lod_layout,
+            &lod_shader,
+            "fs_translucent",
+            LodVertex::layout(),
+            surface_format,
+            depth_format,
+            true,
+        );
 
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("voxel_atlas_sampler"),
@@ -265,13 +268,16 @@ impl VoxelPass {
         Self {
             opaque_pipeline,
             translucent_pipeline,
+            lod_opaque_pipeline,
+            lod_translucent_pipeline,
             atlas_bind_group_layout,
             sampler,
             textures,
             fallback_white_view,
             transparent_dummy_view,
-            bind_groups: HashMap::new(),
-            tiles: HashMap::new(),
+            bind_group_lookup: HashMap::new(),
+            bind_groups: Vec::new(),
+            tiles: FxHashMap::default(),
         }
     }
 
@@ -279,12 +285,89 @@ impl VoxelPass {
         self.tiles.clear();
     }
 
-    pub fn loaded_tile_count(&self) -> usize {
-        self.tiles.len()
+    /// Returns `(total_loaded_tiles, near_detailed_tiles)`.
+    pub fn tile_counts(&self) -> (usize, usize) {
+        let total = self.tiles.len();
+        let near = self.tiles.values().filter(|t| t.near.is_some()).count();
+        (total, near)
     }
 
-    /// Uploads a streamed tile's render batches to GPU buffers.
-    pub fn upload_tile(
+    /// Uploads a LOD 1/2 (`average_color`) tile mesh while preserving any existing `Near` mesh.
+    pub fn upload_tile_lod(
+        &mut self,
+        device: &wgpu::Device,
+        tx: i32,
+        tz: i32,
+        level: LodLevel,
+        mesh: LodMeshData,
+    ) {
+        let opaque_index_count = mesh.opaque_indices.len() as u32;
+        let (opaque_vb, opaque_ib) = if !mesh.opaque_indices.is_empty() {
+            (
+                Some(
+                    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("lod_opaque_vb"),
+                        contents: bytemuck::cast_slice(&mesh.opaque_vertices),
+                        usage: wgpu::BufferUsages::VERTEX,
+                    }),
+                ),
+                Some(
+                    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("lod_opaque_ib"),
+                        contents: bytemuck::cast_slice(&mesh.opaque_indices),
+                        usage: wgpu::BufferUsages::INDEX,
+                    }),
+                ),
+            )
+        } else {
+            (None, None)
+        };
+
+        let translucent_index_count = mesh.translucent_indices.len() as u32;
+        let (translucent_vb, translucent_ib) = if !mesh.translucent_indices.is_empty() {
+            (
+                Some(
+                    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("lod_trans_vb"),
+                        contents: bytemuck::cast_slice(&mesh.translucent_vertices),
+                        usage: wgpu::BufferUsages::VERTEX,
+                    }),
+                ),
+                Some(
+                    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("lod_trans_ib"),
+                        contents: bytemuck::cast_slice(&mesh.translucent_indices),
+                        usage: wgpu::BufferUsages::INDEX,
+                    }),
+                ),
+            )
+        } else {
+            (None, None)
+        };
+
+        let gpu_lod = GpuLodMesh {
+            level,
+            opaque_vb,
+            opaque_ib,
+            opaque_index_count,
+            opaque_top_index_count: mesh.opaque_top_index_count,
+            translucent_vb,
+            translucent_ib,
+            translucent_index_count,
+            translucent_top_index_count: mesh.translucent_top_index_count,
+        };
+
+        let entry = self.tiles.entry((tx, tz)).or_insert_with(|| GpuTile {
+            tx,
+            tz,
+            lod: None,
+            near: None,
+        });
+        entry.lod = Some(gpu_lod);
+    }
+
+    /// Uploads a LOD 0 (`Near`) textured tile while retaining its lightweight `lod` fallback.
+    pub fn upload_tile_near(
         &mut self,
         device: &wgpu::Device,
         tx: i32,
@@ -328,7 +411,7 @@ impl VoxelPass {
 
             let albedo_key = batch.albedo_chunk_id.unwrap_or_default();
             let overlay_key = batch.overlay_chunk_id;
-            self.ensure_bind_group(device, &albedo_key, overlay_key.as_deref());
+            let bg_idx = self.ensure_bind_group(device, &albedo_key, overlay_key.as_deref());
 
             let vertex_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("tile_vb"),
@@ -341,79 +424,98 @@ impl VoxelPass {
                 usage: wgpu::BufferUsages::INDEX,
             });
             gpu_batches.push(GpuBatch {
-                albedo_key,
-                overlay_key,
+                bg_idx,
                 vertex_buf,
                 index_buf,
                 index_count: batch.indices.len() as u32,
             });
         }
 
-        self.tiles.insert(
-            (tx, tz),
-            GpuTile {
-                tx,
-                tz,
-                batches: gpu_batches,
-            },
-        );
+        let entry = self.tiles.entry((tx, tz)).or_insert_with(|| GpuTile {
+            tx,
+            tz,
+            lod: None,
+            near: None,
+        });
+        entry.near = Some(gpu_batches);
     }
 
-    /// Evicts tiles outside the camera frustum (and distant tiles beyond hysteresis keep radius),
-    /// returning evicted keys so the background streamer can re-stream them if revisited.
-    ///
-    /// Crucial invariant: distance is measured relative to BOTH `target_pos` (what the user is
-    /// looking at) and `eye_pos`, so zooming far out never evicts visible tiles at the screen center.
-    pub fn evict_out_of_view(
+    /// Distance-hysteresis & LRU eviction:
+    /// - Keeps loaded LOD tiles warm when you briefly look away (eliminates jarring pop-in/out).
+    /// - Only evicts tiles beyond `keep_radius_blocks` or when exceeding `MAX_GPU_TILES`
+    ///   (evicting out-of-frustum farthest tiles first).
+    /// - Gracefully downgrades heavy `Near` (LOD 0) meshes back to `Mid` when moving away.
+    #[allow(clippy::too_many_arguments)]
+    pub fn evict_tiles(
         &mut self,
         frustum: &Frustum,
-        eye_pos: Vec3,
         target_pos: Vec3,
         keep_radius_blocks: f32,
-    ) -> Vec<(i32, i32)> {
+        near_keep_blocks: f32,
+        top_down_ortho: bool,
+        ortho_half_height: f32,
+    ) -> EvictResult {
+        let mut res = EvictResult::default();
         let keep_sq = keep_radius_blocks * keep_radius_blocks;
-        let safety_ring_sq = (TILE_BLOCKS as f32 * 2.5).powi(2);
-        let mut evicted = Vec::new();
+        let near_keep_sq = near_keep_blocks * near_keep_blocks;
+        let force_lod_ortho = top_down_ortho && ortho_half_height > 110.0;
 
-        // 1. Evict out-of-frustum tiles outside the small safety ring around `target_pos`,
-        //    and evict tiles beyond the generous hysteresis outer cap from BOTH target & eye.
+        // 1. Evict tiles well outside the hysteresis outer radius (never evict visible tiles inside cap).
         self.tiles.retain(|&key, tile| {
             let (cx, cz) = tile.center_xz();
-            let dist_tgt_sq = (cx - target_pos.x).powi(2) + (cz - target_pos.z).powi(2);
-            let dist_eye_sq = (cx - eye_pos.x).powi(2) + (cz - eye_pos.z).powi(2);
-            let min_dist_sq = dist_tgt_sq.min(dist_eye_sq);
-
-            if dist_tgt_sq <= safety_ring_sq {
-                return true;
-            }
-            let (mn, mx) = tile.world_aabb();
-            // Pad AABB by 16 blocks during eviction for clean edge hysteresis.
-            let pad = Vec3::new(16.0, 0.0, 16.0);
-            let visible = frustum.intersects_aabb(mn - pad, mx + pad);
-            if !visible {
-                // Out of frustum and outside small orbit safety ring -> unload to free budget for visible tiles.
-                evicted.push(key);
+            let dist_sq = (cx - target_pos.x).powi(2) + (cz - target_pos.z).powi(2);
+            if dist_sq > keep_sq {
+                res.full_evicts.push(key);
                 return false;
             }
-            // Visible tile: keep as long as it is within the hysteresis cap of target or eye.
-            if min_dist_sq > keep_sq {
-                evicted.push(key);
-                return false;
+            // Downgrade heavy Near (LOD 0) buffers when far or zoomed out in Top-Down Ortho,
+            // keeping `tile.lod` intact so there is zero void flicker.
+            if tile.near.is_some() && (force_lod_ortho || dist_sq > near_keep_sq) {
+                tile.near = None;
+                res.near_evicts.push(key);
             }
             true
         });
 
-        // 2. If still above MAX_GPU_TILES, evict farthest out-of-frustum tiles first, then farthest visible from target.
+        // 2. Enforce MAX_NEAR_TILES budget by downgrading farthest out-of-frustum Near tiles first.
+        let near_count = self.tiles.values().filter(|t| t.near.is_some()).count();
+        if near_count > MAX_NEAR_TILES {
+            let mut near_scored: Vec<(bool, f32, (i32, i32))> = self
+                .tiles
+                .iter()
+                .filter(|(_, t)| t.near.is_some())
+                .map(|(&key, tile)| {
+                    let (cx, cz) = tile.center_xz();
+                    let dist_sq = (cx - target_pos.x).powi(2) + (cz - target_pos.z).powi(2);
+                    let (mn, mx) = tile.world_aabb();
+                    let visible = frustum.intersects_aabb(mn, mx);
+                    (visible, dist_sq, key)
+                })
+                .collect();
+            near_scored.sort_by(|a, b| {
+                a.0.cmp(&b.0)
+                    .then_with(|| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal))
+            });
+            let excess = near_count - MAX_NEAR_TILES;
+            for (_, _, key) in near_scored.into_iter().take(excess) {
+                if let Some(tile) = self.tiles.get_mut(&key) {
+                    tile.near = None;
+                    res.near_evicts.push(key);
+                }
+            }
+        }
+
+        // 3. Enforce MAX_GPU_TILES budget by evicting out-of-frustum farthest tiles first.
         if self.tiles.len() > MAX_GPU_TILES {
             let mut scored: Vec<(bool, f32, (i32, i32))> = self
                 .tiles
                 .iter()
                 .map(|(&key, tile)| {
                     let (cx, cz) = tile.center_xz();
-                    let dist_tgt_sq = (cx - target_pos.x).powi(2) + (cz - target_pos.z).powi(2);
+                    let dist_sq = (cx - target_pos.x).powi(2) + (cz - target_pos.z).powi(2);
                     let (mn, mx) = tile.world_aabb();
                     let visible = frustum.intersects_aabb(mn, mx);
-                    (visible, dist_tgt_sq, key)
+                    (visible, dist_sq, key)
                 })
                 .collect();
             scored.sort_by(|a, b| {
@@ -423,11 +525,11 @@ impl VoxelPass {
             let excess = self.tiles.len() - MAX_GPU_TILES;
             for (_, _, key) in scored.into_iter().take(excess) {
                 self.tiles.remove(&key);
-                evicted.push(key);
+                res.full_evicts.push(key);
             }
         }
 
-        evicted
+        res
     }
 
     fn ensure_bind_group(
@@ -435,10 +537,10 @@ impl VoxelPass {
         device: &wgpu::Device,
         albedo_key: &str,
         overlay_key: Option<&str>,
-    ) {
+    ) -> usize {
         let map_key = (albedo_key.to_string(), overlay_key.map(str::to_string));
-        if self.bind_groups.contains_key(&map_key) {
-            return;
+        if let Some(&idx) = self.bind_group_lookup.get(&map_key) {
+            return idx;
         }
         let albedo_view = self
             .textures
@@ -466,69 +568,194 @@ impl VoxelPass {
                 },
             ],
         });
-        self.bind_groups.insert(map_key, bg);
+        let idx = self.bind_groups.len();
+        self.bind_groups.push(bg);
+        self.bind_group_lookup.insert(map_key, idx);
+        idx
     }
 
-    /// Frustum-culls tiles, draws opaque/cutout pass front-to-back, then translucent pass back-to-front.
+    /// Frustum-culls tiles and renders Near (textured LOD 0) + Distant (flat average-color LOD 1/2)
+    /// in two depth-sorted passes (opaque front-to-back, then translucent back-to-front).
+    #[allow(clippy::too_many_arguments)]
     pub fn draw<'a>(
         &'a self,
         rpass: &mut wgpu::RenderPass<'a>,
         camera_bg: &'a wgpu::BindGroup,
         frustum: &Frustum,
         eye_pos: Vec3,
+        target_pos: Vec3,
+        detail_radius_blocks: f32,
+        top_down_ortho: bool,
+        ortho_half_height: f32,
     ) {
-        let mut visible: Vec<(f32, &'a GpuTile)> = self
-            .tiles
-            .values()
-            .filter_map(|tile| {
-                if tile.batches.is_empty() {
-                    return None;
-                }
-                let (mn, mx) = tile.world_aabb();
-                if !frustum.intersects_aabb(mn, mx) {
-                    return None;
-                }
-                let (cx, cz) = tile.center_xz();
-                let dist_sq = (cx - eye_pos.x).powi(2) + (cz - eye_pos.z).powi(2);
-                Some((dist_sq, tile))
-            })
-            .collect();
+        let use_lod_for_ortho = top_down_ortho && ortho_half_height > 85.0;
+        let near_cutoff_sq = (detail_radius_blocks + TILE_BLOCKS as f32).powi(2);
 
-        // Front-to-back for opaque pass (optimal Early-Z rejection).
-        visible.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        let mut visible_near: Vec<(f32, &'a [GpuBatch])> = Vec::new();
+        let mut visible_lod: Vec<(f32, &'a GpuLodMesh)> = Vec::new();
 
-        // Pass 1A: Opaque + Alpha-Cutout.
-        rpass.set_pipeline(&self.opaque_pipeline);
-        rpass.set_bind_group(0, camera_bg, &[]);
-        for &(_, tile) in &visible {
-            for batch in &tile.batches {
-                let key = (batch.albedo_key.clone(), batch.overlay_key.clone());
-                let Some(bg) = self.bind_groups.get(&key) else {
+        for tile in self.tiles.values() {
+            let (mn, mx) = tile.world_aabb();
+            if !frustum.intersects_aabb(mn, mx) {
+                continue;
+            }
+            let (cx, cz) = tile.center_xz();
+            let dist_eye_sq = (cx - eye_pos.x).powi(2) + (cz - eye_pos.z).powi(2);
+            let dist_tgt_sq = (cx - target_pos.x).powi(2) + (cz - target_pos.z).powi(2);
+
+            let prefer_near = !use_lod_for_ortho && dist_tgt_sq <= near_cutoff_sq;
+            if prefer_near {
+                if let Some(ref near_batches) = tile.near {
+                    if !near_batches.is_empty() {
+                        visible_near.push((dist_eye_sq, near_batches.as_slice()));
+                    }
                     continue;
-                };
-                rpass.set_bind_group(1, bg, &[]);
-                rpass.set_vertex_buffer(0, batch.vertex_buf.slice(..));
-                rpass.set_index_buffer(batch.index_buf.slice(..), wgpu::IndexFormat::Uint32);
-                rpass.draw_indexed(0..batch.index_count, 0, 0..1);
+                }
+            }
+            if let Some(ref lod) = tile.lod {
+                let _ = lod.level;
+                if lod.opaque_index_count > 0 || lod.translucent_index_count > 0 {
+                    visible_lod.push((dist_eye_sq, lod));
+                }
+            } else if let Some(ref near_batches) = tile.near {
+                if !near_batches.is_empty() {
+                    visible_near.push((dist_eye_sq, near_batches.as_slice()));
+                }
             }
         }
 
-        // Pass 1B: Translucent (back-to-front so water & stained glass blend cleanly over seabed).
-        rpass.set_pipeline(&self.translucent_pipeline);
-        rpass.set_bind_group(0, camera_bg, &[]);
-        for &(_, tile) in visible.iter().rev() {
-            for batch in &tile.batches {
-                let key = (batch.albedo_key.clone(), batch.overlay_key.clone());
-                let Some(bg) = self.bind_groups.get(&key) else {
-                    continue;
+        // Front-to-back sort for optimal Early-Z rejection in opaque passes.
+        let cmp = |a: f32, b: f32| a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal);
+        visible_near.sort_by(|a, b| cmp(a.0, b.0));
+        visible_lod.sort_by(|a, b| cmp(a.0, b.0));
+
+        // Pass 1A-Near: Textured Opaque + Cutout.
+        if !visible_near.is_empty() {
+            rpass.set_pipeline(&self.opaque_pipeline);
+            rpass.set_bind_group(0, camera_bg, &[]);
+            for &(_, batches) in &visible_near {
+                for batch in batches {
+                    rpass.set_bind_group(1, &self.bind_groups[batch.bg_idx], &[]);
+                    rpass.set_vertex_buffer(0, batch.vertex_buf.slice(..));
+                    rpass.set_index_buffer(batch.index_buf.slice(..), wgpu::IndexFormat::Uint32);
+                    rpass.draw_indexed(0..batch.index_count, 0, 0..1);
+                }
+            }
+        }
+
+        // Pass 1A-LOD: Textureless flat average-color Opaque (single pipeline, zero texture binds).
+        if !visible_lod.is_empty() {
+            rpass.set_pipeline(&self.lod_opaque_pipeline);
+            rpass.set_bind_group(0, camera_bg, &[]);
+            for &(_, lod) in &visible_lod {
+                let count = if top_down_ortho {
+                    lod.opaque_top_index_count
+                } else {
+                    lod.opaque_index_count
                 };
-                rpass.set_bind_group(1, bg, &[]);
-                rpass.set_vertex_buffer(0, batch.vertex_buf.slice(..));
-                rpass.set_index_buffer(batch.index_buf.slice(..), wgpu::IndexFormat::Uint32);
-                rpass.draw_indexed(0..batch.index_count, 0, 0..1);
+                if count == 0 {
+                    continue;
+                }
+                if let (Some(vb), Some(ib)) = (&lod.opaque_vb, &lod.opaque_ib) {
+                    rpass.set_vertex_buffer(0, vb.slice(..));
+                    rpass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                    rpass.draw_indexed(0..count, 0, 0..1);
+                }
+            }
+        }
+
+        // Pass 1B-LOD: Textureless flat average-color Translucent (back-to-front, skips empty tiles).
+        if !visible_lod.is_empty() {
+            let mut bound = false;
+            for &(_, lod) in visible_lod.iter().rev() {
+                let count = if top_down_ortho {
+                    lod.translucent_top_index_count
+                } else {
+                    lod.translucent_index_count
+                };
+                if count == 0 {
+                    continue;
+                }
+                if let (Some(vb), Some(ib)) = (&lod.translucent_vb, &lod.translucent_ib) {
+                    if !bound {
+                        rpass.set_pipeline(&self.lod_translucent_pipeline);
+                        rpass.set_bind_group(0, camera_bg, &[]);
+                        bound = true;
+                    }
+                    rpass.set_vertex_buffer(0, vb.slice(..));
+                    rpass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                    rpass.draw_indexed(0..count, 0, 0..1);
+                }
+            }
+        }
+
+        // Pass 1B-Near: Textured Translucent (back-to-front).
+        if !visible_near.is_empty() {
+            rpass.set_pipeline(&self.translucent_pipeline);
+            rpass.set_bind_group(0, camera_bg, &[]);
+            for &(_, batches) in visible_near.iter().rev() {
+                for batch in batches {
+                    rpass.set_bind_group(1, &self.bind_groups[batch.bg_idx], &[]);
+                    rpass.set_vertex_buffer(0, batch.vertex_buf.slice(..));
+                    rpass.set_index_buffer(batch.index_buf.slice(..), wgpu::IndexFormat::Uint32);
+                    rpass.draw_indexed(0..batch.index_count, 0, 0..1);
+                }
             }
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_voxel_pipeline(
+    device: &wgpu::Device,
+    label: &str,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    frag_entry: &str,
+    vertex_layout: wgpu::VertexBufferLayout<'static>,
+    surface_format: wgpu::TextureFormat,
+    depth_format: wgpu::TextureFormat,
+    translucent: bool,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_main"),
+            buffers: &[vertex_layout],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some(frag_entry),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: surface_format,
+                blend: translucent.then_some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            strip_index_format: None,
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: (!translucent).then_some(wgpu::Face::Back),
+            polygon_mode: wgpu::PolygonMode::Fill,
+            unclipped_depth: false,
+            conservative: false,
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: depth_format,
+            depth_write_enabled: !translucent,
+            depth_compare: wgpu::CompareFunction::LessEqual,
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview: None,
+        cache: None,
+    })
 }
 
 fn upload_rgba_texture(

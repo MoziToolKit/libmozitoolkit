@@ -2,6 +2,8 @@
 
 mod camera;
 mod chunk_stream;
+mod lod_mesher;
+mod lod_palette;
 mod protocol;
 mod render;
 mod state;
@@ -24,7 +26,10 @@ use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 use winit::window::{Window, WindowAttributes, WindowId};
 
 use camera::SelectorCamera;
-use chunk_stream::{ChunkStreamer, SelectorAssets};
+use chunk_stream::{
+    ChunkStreamer, SelectorAssets, StreamViewParams, StreamedTilePayload, MAX_DETAIL_RADIUS_CHUNKS,
+    MAX_RENDER_RADIUS_CHUNKS,
+};
 use protocol::{HostMessage, IpcBridge, SelectionBox, SelectorMessage, SessionConfig};
 use render::SelectorRenderer;
 use state::gizmo::{begin_drag, pick_gizmo_handle, ray_intersect_plane, update_drag};
@@ -64,9 +69,12 @@ struct CliArgs {
     /// Optional host loopback TCP IPC endpoint (`127.0.0.1:<port>`).
     #[arg(long)]
     ipc: Option<String>,
-    /// Chunk streaming radius around camera focus.
+    /// Chunk streaming LOD radius around camera focus (4..=64).
     #[arg(long)]
     radius: Option<i32>,
+    /// Near-detail (LOD 0 full model + atlas) radius around camera focus (2..=16).
+    #[arg(long)]
+    detail_radius: Option<i32>,
 }
 
 fn load_session_config(args: CliArgs) -> Result<SessionConfig, String> {
@@ -99,7 +107,10 @@ fn load_session_config(args: CliArgs) -> Result<SessionConfig, String> {
         cfg.ipc_addr = Some(ipc);
     }
     if let Some(rad) = args.radius {
-        cfg.render_radius_chunks = rad.clamp(4, 28);
+        cfg.render_radius_chunks = rad.clamp(4, MAX_RENDER_RADIUS_CHUNKS);
+    }
+    if let Some(drad) = args.detail_radius {
+        cfg.detail_radius_chunks = drad.clamp(2, MAX_DETAIL_RADIUS_CHUNKS);
     }
 
     if cfg.world_dir.as_os_str().is_empty() {
@@ -137,19 +148,19 @@ impl SelectorApp {
         let players = SaveLoader::read_player_locations(&config.world_dir);
         let yefira_sel = load_yefira_selection(&config.world_dir);
 
-        let (initial_selection, mut camera) =
+        let (initial_dim, initial_selection, mut camera) =
             if let Some([x0, y0, z0, x1, y1, z1]) = config.initial_selection {
                 let dim = normalize_dimension(config.dimension.as_deref());
-                let sel = SelectionBox::from_corners(dim, [x0, y0, z0], [x1, y1, z1]);
+                let sel = SelectionBox::from_corners(dim.clone(), [x0, y0, z0], [x1, y1, z1]);
                 let mut cam = SelectorCamera::new(sel.center(), 48.0);
                 cam.frame_box(&sel);
-                (sel, cam)
+                (dim, Some(sel), cam)
             } else if let Some(ref yef) = yefira_sel {
-                let sel =
-                    SelectionBox::from_corners(yef.dimension.clone(), yef.min_coord, yef.max_coord);
+                let dim = yef.dimension.clone();
+                let sel = SelectionBox::from_corners(dim.clone(), yef.min_coord, yef.max_coord);
                 let mut cam = SelectorCamera::new(sel.center(), 48.0);
                 cam.frame_box(&sel);
-                (sel, cam)
+                (dim, Some(sel), cam)
             } else if let Some(player) = players.first() {
                 let dim = config
                     .dimension
@@ -160,24 +171,24 @@ impl SelectorApp {
                 let py = (player.position[1].floor() as i32).clamp(-64, 300);
                 let pz = player.position[2].floor() as i32;
                 let sel = SelectionBox::from_corners(
-                    dim,
+                    dim.clone(),
                     [px - 24, (py - 8).max(-64), pz - 24],
                     [px + 24, (py + 40).min(320), pz + 24],
                 );
                 let mut cam = SelectorCamera::new(sel.center(), 42.0);
                 cam.focus_player(player.position, player.rotation);
-                (sel, cam)
+                (dim, Some(sel), cam)
             } else {
                 let dim = normalize_dimension(config.dimension.as_deref());
                 let sp = level_data.spawn;
                 let sel = SelectionBox::from_corners(
-                    dim,
+                    dim.clone(),
                     [sp.x - 24, (sp.y - 8).max(-64), sp.z - 24],
                     [sp.x + 24, (sp.y + 40).min(320), sp.z + 24],
                 );
                 let mut cam = SelectorCamera::new(sel.center(), 48.0);
                 cam.frame_box(&sel);
-                (sel, cam)
+                (dim, Some(sel), cam)
             };
 
         let ipc = config
@@ -195,7 +206,14 @@ impl SelectorApp {
             assets.target_data_version,
         );
 
-        let state = SelectorState::new(config, level_data, dimensions, players, initial_selection);
+        let state = SelectorState::new(
+            config,
+            level_data,
+            dimensions,
+            players,
+            initial_dim,
+            initial_selection,
+        );
         camera.set_mode(state.view_mode);
 
         let egui_ctx = egui::Context::default();
@@ -241,6 +259,7 @@ impl SelectorApp {
     }
 
     fn pick_current_gizmo(&self) -> Option<state::gizmo::GizmoHandle> {
+        let sel = self.state.effective_selection()?;
         let renderer = self.renderer.as_ref()?;
         let (w, h) = renderer.size();
         if w == 0 || h == 0 {
@@ -252,39 +271,67 @@ impl SelectorApp {
             h as f32,
             self.scale_factor(),
             &self.camera,
-            &self.state.selection,
+            sel,
             self.state.view_mode == ViewMode::TopDownOrtho,
         )
+    }
+
+    fn create_preset_at_cursor_or_pivot(&mut self) {
+        let base = self.state.hovered_block.unwrap_or([
+            self.camera.target.x.floor() as i32,
+            (self.camera.target.y.floor() as i32).clamp(-64, 304),
+            self.camera.target.z.floor() as i32,
+        ]);
+        self.state.create_preset_box(base, 16);
+    }
+
+    fn focus_active_selection(&mut self) {
+        if let Some(ref sel) = self.state.selection {
+            self.camera.frame_box(sel);
+        } else if let Some(player) = self.state.players.first().cloned() {
+            self.camera.focus_player(player.position, player.rotation);
+            self.state.view_mode = self.camera.mode;
+        } else {
+            let sp = self.state.level_data.spawn;
+            self.camera.target = Vec3::new(sp.x as f32, sp.y as f32, sp.z as f32);
+            self.camera.distance = 48.0;
+        }
     }
 
     fn handle_ui_action(&mut self, action: UiAction) {
         match action {
             UiAction::None => {}
             UiAction::Apply => {
-                self.state.selection.normalize();
-                if let Some(ref ipc) = self.ipc {
-                    self.state.host_busy = true;
-                    ipc.send(SelectorMessage::Apply {
-                        dimension: self.state.selection.dimension.clone(),
-                        min: self.state.selection.min,
-                        max: self.state.selection.max,
-                    });
-                } else if let Ok(line) = serde_json::to_string(&self.state.selection) {
-                    println!("{line}");
+                if let Some(ref mut sel) = self.state.selection {
+                    sel.dimension = self.state.dimension.clone();
+                    sel.normalize();
+                    if let Some(ref ipc) = self.ipc {
+                        self.state.host_busy = true;
+                        ipc.send(SelectorMessage::Apply {
+                            dimension: sel.dimension.clone(),
+                            min: sel.min,
+                            max: sel.max,
+                        });
+                    } else if let Ok(line) = serde_json::to_string(sel) {
+                        println!("{line}");
+                    }
                 }
             }
             UiAction::ApplyAndClose => {
-                self.state.selection.normalize();
-                if let Some(ref ipc) = self.ipc {
-                    ipc.send(SelectorMessage::ApplyAndClose {
-                        dimension: self.state.selection.dimension.clone(),
-                        min: self.state.selection.min,
-                        max: self.state.selection.max,
-                    });
-                } else if let Ok(line) = serde_json::to_string(&self.state.selection) {
-                    println!("{line}");
+                if let Some(ref mut sel) = self.state.selection {
+                    sel.dimension = self.state.dimension.clone();
+                    sel.normalize();
+                    if let Some(ref ipc) = self.ipc {
+                        ipc.send(SelectorMessage::ApplyAndClose {
+                            dimension: sel.dimension.clone(),
+                            min: sel.min,
+                            max: sel.max,
+                        });
+                    } else if let Ok(line) = serde_json::to_string(sel) {
+                        println!("{line}");
+                    }
+                    self.state.should_close = true;
                 }
-                self.state.should_close = true;
             }
             UiAction::Cancel => {
                 if let Some(ref ipc) = self.ipc {
@@ -292,8 +339,14 @@ impl SelectorApp {
                 }
                 self.state.should_close = true;
             }
+            UiAction::ClearSelection => {
+                self.state.clear_selection();
+            }
+            UiAction::CreatePresetBox => {
+                self.create_preset_at_cursor_or_pivot();
+            }
             UiAction::FocusBox => {
-                self.camera.frame_box(&self.state.selection);
+                self.focus_active_selection();
             }
             UiAction::FocusPlayer(idx) => {
                 if let Some(player) = self.state.players.get(idx).cloned() {
@@ -313,15 +366,10 @@ impl SelectorApp {
             }
             UiAction::LoadYefira => {
                 if let Some(yef) = load_yefira_selection(&self.state.config.world_dir) {
-                    let prev_dim = self.state.selection.dimension.clone();
-                    self.state.selection =
+                    let sel =
                         SelectionBox::from_corners(yef.dimension, yef.min_coord, yef.max_coord);
-                    self.state.commit_selection();
-                    if self.state.selection.dimension != prev_dim {
-                        self.state.unknown_blocks.clear();
-                        self.state.dimension_dirty = true;
-                    }
-                    self.camera.frame_box(&self.state.selection);
+                    self.camera.frame_box(&sel);
+                    self.state.set_selection(sel);
                 }
             }
         }
@@ -382,7 +430,7 @@ impl SelectorApp {
             }
         }
 
-        // 3. Frustum-aware chunk streaming & synchronized off-view eviction.
+        // 3. Strict frustum-driven multi-LOD streaming & hysteresis LRU eviction.
         if self.state.dimension_dirty {
             self.state.dimension_dirty = false;
             if let Some(ref mut renderer) = self.renderer {
@@ -393,37 +441,73 @@ impl SelectorApp {
         if let Some(ref mut renderer) = self.renderer {
             let frustum = self.camera.frustum(renderer.aspect());
             let eye_pos = self.camera.eye_position();
-            let radius_chunks = self.state.config.render_radius_chunks;
+            let radius_chunks = self
+                .state
+                .config
+                .render_radius_chunks
+                .clamp(4, MAX_RENDER_RADIUS_CHUNKS);
+            let detail_chunks = self
+                .state
+                .config
+                .detail_radius_chunks
+                .clamp(2, MAX_DETAIL_RADIUS_CHUNKS);
+            let top_down_ortho = self.state.view_mode == ViewMode::TopDownOrtho;
+            let ortho_hh = self.camera.ortho_half_height();
 
-            self.streamer.update_view(
-                &self.state.selection.dimension,
+            self.streamer.update_view(StreamViewParams {
+                dimension: self.state.dimension.clone(),
                 frustum,
                 eye_pos,
-                self.camera.target,
-                self.camera.yaw,
-                self.camera.pitch,
+                target_pos: self.camera.target,
+                yaw: self.camera.yaw,
+                pitch: self.camera.pitch,
                 radius_chunks,
-            );
+                detail_radius_chunks: detail_chunks,
+                top_down_ortho,
+                ortho_half_height: ortho_hh,
+            });
 
-            let ready_tiles = self.streamer.poll_tiles(8);
+            // Upload up to 24 lightweight LOD tiles / Near upgrades per frame.
+            let ready_tiles = self.streamer.poll_tiles(24);
             for tile in ready_tiles {
-                self.state
-                    .unknown_blocks
-                    .record_chunk(tile.tx, tile.tz, tile.unknown_states);
-                renderer.upload_tile(tile.tx, tile.tz, tile.batches);
+                if let Some(unknowns) = tile.unknown_states {
+                    self.state
+                        .unknown_blocks
+                        .record_chunk(tile.tx, tile.tz, unknowns);
+                }
+                match tile.payload {
+                    StreamedTilePayload::Lod { level, mesh } => {
+                        renderer.upload_tile_lod(tile.tx, tile.tz, level, mesh);
+                    }
+                    StreamedTilePayload::Near(batches) => {
+                        renderer.upload_tile_near(tile.tx, tile.tz, batches);
+                    }
+                }
             }
 
-            // Evict out-of-frustum tiles and distant tiles beyond hysteresis keep radius.
-            let keep_blocks = ((radius_chunks + 6) * 16) as f32;
-            let evicted =
-                renderer.evict_out_of_view(&frustum, eye_pos, self.camera.target, keep_blocks);
-            if !evicted.is_empty() {
-                for &(ex, ez) in &evicted {
+            // Distance-hysteresis LRU eviction: keeps nearby turned-away tiles warm; gracefully
+            // downgrades heavy Near tiles back to cached Mid LOD without void flashing.
+            let keep_blocks =
+                ((radius_chunks as f32 * 1.45).max(radius_chunks as f32 + 8.0)) * 16.0;
+            let near_keep_blocks = ((detail_chunks + 4) * 16) as f32;
+            let evict = renderer.evict_tiles(
+                &frustum,
+                self.camera.target,
+                keep_blocks,
+                near_keep_blocks,
+                top_down_ortho,
+                ortho_hh,
+            );
+            if !evict.full_evicts.is_empty() || !evict.near_evicts.is_empty() {
+                for &(ex, ez) in &evict.full_evicts {
                     self.state.unknown_blocks.remove_chunk(ex, ez);
                 }
-                self.streamer.notify_evicted(&evicted);
+                self.streamer
+                    .notify_evicted(&evict.full_evicts, &evict.near_evicts);
             }
-            self.state.loaded_chunk_count = renderer.voxel_pass.loaded_tile_count();
+            let (total, near) = renderer.voxel_pass.tile_counts();
+            self.state.loaded_tile_count = total;
+            self.state.near_tile_count = near;
         }
 
         // 4. Build egui UI frame & render.
@@ -517,7 +601,6 @@ impl ApplicationHandler for SelectorApp {
         _window_id: WindowId,
         event: WindowEvent,
     ) {
-        // While actively orbiting/panning/zooming or dragging a 3D gizmo, don't let egui steal pointer motion.
         let active_viewport_drag = self.nav_drag != NavDragMode::None
             || self.state.active_drag.is_some()
             || self.state.box_create.is_some();
@@ -545,7 +628,6 @@ impl ApplicationHandler for SelectorApp {
                 }
             }
             WindowEvent::Focused(false) => {
-                // Prevent stuck keys or wild delta jumps when window loses focus.
                 self.nav_drag = NavDragMode::None;
                 self.last_cursor_pos = None;
                 self.pressed_keys.clear();
@@ -557,7 +639,7 @@ impl ApplicationHandler for SelectorApp {
             }
             WindowEvent::ModifiersChanged(mods) => {
                 self.modifiers = mods.state();
-                if !self.modifiers.shift_key() {
+                if self.state.selection.is_some() && !self.modifiers.shift_key() {
                     self.state.hovered_block = None;
                 }
             }
@@ -574,7 +656,6 @@ impl ApplicationHandler for SelectorApp {
                 let logical_dx = (x - px) / scale;
                 let logical_dy = (y - py) / scale;
 
-                // Guard against synthetic cursor teleport spikes when re-entering window.
                 if logical_dx.abs() > 240.0 || logical_dy.abs() > 240.0 {
                     return;
                 }
@@ -605,28 +686,27 @@ impl ApplicationHandler for SelectorApp {
                 if let Some(ray) = self.current_ray() {
                     if let Some(ref drag) = self.state.active_drag {
                         if let Some(updated) = update_drag(drag, ray) {
-                            self.state.selection = updated;
+                            self.state.drag_preview = Some(updated);
                         }
                     } else if let Some(ref mut bc) = self.state.box_create {
-                        if let Some(hit) =
+                        // Yefira-aligned 3D raycast to end block, with start-plane fallback when aiming at sky.
+                        let y_clip = self.state.y_clip_enabled.then_some(self.state.y_clip_max);
+                        if let Some(hit_block) = self.streamer.raycast_surface(ray, 512.0, y_clip) {
+                            bc.current_block = hit_block;
+                        } else if let Some(hit) =
                             ray_intersect_plane(ray, Vec3::new(0.0, bc.plane_y, 0.0), Vec3::Y)
                         {
                             bc.current_block = [
                                 hit.x.floor() as i32,
-                                bc.current_block[1],
+                                bc.start_block[1],
                                 hit.z.floor() as i32,
                             ];
-                            let prev_min_y = self.state.selection.min[1];
-                            let prev_max_y = self.state.selection.max[1];
-                            self.state.selection = SelectionBox::from_corners(
-                                self.state.selection.dimension.clone(),
-                                [bc.start_block[0], prev_min_y, bc.start_block[2]],
-                                [bc.current_block[0], prev_max_y, bc.current_block[2]],
-                            );
                         }
                     } else if !egui_consumed {
                         self.state.hovered_handle = self.pick_current_gizmo();
-                        if self.modifiers.shift_key() && self.state.hovered_handle.is_none() {
+                        let should_hover_block = self.state.hovered_handle.is_none()
+                            && (self.state.selection.is_none() || self.modifiers.shift_key());
+                        if should_hover_block {
                             let y_clip = self.state.y_clip_enabled.then_some(self.state.y_clip_max);
                             self.state.hovered_block =
                                 self.streamer.raycast_surface(ray, 512.0, y_clip);
@@ -644,7 +724,6 @@ impl ApplicationHandler for SelectorApp {
                 match button {
                     MouseButton::Middle => {
                         if pressed && !egui_consumed {
-                            // Sync cursor anchor immediately & lock Blender MMB nav mode on press.
                             self.last_cursor_pos = Some(self.cursor_pos);
                             self.nav_drag =
                                 if self.modifiers.control_key() || self.modifiers.super_key() {
@@ -665,6 +744,10 @@ impl ApplicationHandler for SelectorApp {
                     }
                     MouseButton::Right => {
                         if pressed && !egui_consumed {
+                            // Yefira parity: RMB cancels active box-create or gizmo drag first!
+                            if self.state.cancel_active_gesture() {
+                                return;
+                            }
                             self.last_cursor_pos = Some(self.cursor_pos);
                             self.nav_drag = NavDragMode::Fly;
                         } else if !pressed && self.nav_drag == NavDragMode::Fly {
@@ -674,25 +757,43 @@ impl ApplicationHandler for SelectorApp {
                     MouseButton::Left => {
                         if pressed && !egui_consumed {
                             if let Some(ray) = self.current_ray() {
-                                if self.modifiers.shift_key() {
+                                // 1. Gizmo handle picking has priority whenever a selection exists (unless Shift forces redraw).
+                                if !self.modifiers.shift_key() {
+                                    if let Some(handle) = self.pick_current_gizmo() {
+                                        if let Some(ref sel) = self.state.selection {
+                                            if let Some(drag) = begin_drag(handle, ray, sel) {
+                                                self.state.drag_preview = Some(sel.clone());
+                                                self.state.active_drag = Some(drag);
+                                                return;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 2. Yefira parity: plain LMB drag creates a box when no selection exists;
+                                //    Shift+LMB drag redraws a box even when a selection already exists.
+                                if self.state.selection.is_none() || self.modifiers.shift_key() {
                                     let y_clip =
                                         self.state.y_clip_enabled.then_some(self.state.y_clip_max);
+                                    let fallback_y = self
+                                        .state
+                                        .selection
+                                        .as_ref()
+                                        .map(|s| s.min[1])
+                                        .unwrap_or_else(|| {
+                                            (self.camera.target.y.floor() as i32).clamp(-64, 320)
+                                        });
                                     let start = self
                                         .streamer
                                         .raycast_surface(ray, 512.0, y_clip)
                                         .or_else(|| {
-                                            let py = self.state.selection.min[1] as f32;
                                             ray_intersect_plane(
                                                 ray,
-                                                Vec3::new(0.0, py, 0.0),
+                                                Vec3::new(0.0, fallback_y as f32, 0.0),
                                                 Vec3::Y,
                                             )
                                             .map(|h| {
-                                                [
-                                                    h.x.floor() as i32,
-                                                    self.state.selection.min[1],
-                                                    h.z.floor() as i32,
-                                                ]
+                                                [h.x.floor() as i32, fallback_y, h.z.floor() as i32]
                                             })
                                         });
                                     if let Some(sb) = start {
@@ -702,16 +803,28 @@ impl ApplicationHandler for SelectorApp {
                                             plane_y: sb[1] as f32,
                                         });
                                     }
-                                } else if let Some(handle) = self.pick_current_gizmo() {
-                                    self.state.active_drag =
-                                        begin_drag(handle, ray, &self.state.selection);
                                 }
                             }
-                        } else if !pressed
-                            && (self.state.active_drag.take().is_some()
-                                || self.state.box_create.take().is_some())
-                        {
-                            self.state.commit_selection();
+                        } else if !pressed {
+                            if self.state.active_drag.take().is_some() {
+                                if let Some(preview) = self.state.drag_preview.take() {
+                                    self.state.set_selection(preview);
+                                }
+                            } else if let Some(bc) = self.state.box_create.take() {
+                                let mut created = bc.preview_box(&self.state.dimension);
+                                // If dragging flat on the same Y level in top-down ortho, keep previous Y range if redrawing.
+                                if created.min[1] == created.max[1]
+                                    && self.state.view_mode == ViewMode::TopDownOrtho
+                                {
+                                    if let Some(ref prev) = self.state.selection {
+                                        created.min[1] = prev.min[1];
+                                        created.max[1] = prev.max[1];
+                                    } else {
+                                        created.max[1] = (created.min[1] + 15).min(320);
+                                    }
+                                }
+                                self.state.set_selection(created);
+                            }
                         }
                     }
                     _ => {}
@@ -749,18 +862,22 @@ impl ApplicationHandler for SelectorApp {
                             KeyCode::KeyY if cmd_or_ctrl => {
                                 self.state.redo();
                             }
-                            KeyCode::KeyT | KeyCode::Numpad7 => {
+                            // Yefira shortcuts: X = Clear, C = 16x16x16 Preset, V = Focus
+                            KeyCode::KeyX if !cmd_or_ctrl => {
+                                self.state.clear_selection();
+                            }
+                            KeyCode::KeyC if !cmd_or_ctrl => {
+                                self.create_preset_at_cursor_or_pivot();
+                            }
+                            KeyCode::KeyV | KeyCode::KeyF | KeyCode::Home if !cmd_or_ctrl => {
+                                self.focus_active_selection();
+                            }
+                            KeyCode::KeyT | KeyCode::Numpad7 if !cmd_or_ctrl => {
                                 let next = self.camera.toggle_top_down();
                                 self.state.view_mode = next;
                             }
-                            KeyCode::KeyF | KeyCode::Home => {
-                                self.camera.frame_box(&self.state.selection);
-                            }
-                            KeyCode::Escape
-                                if self.state.active_drag.take().is_some()
-                                    || self.state.box_create.take().is_some() =>
-                            {
-                                self.state.selection = self.state.history.current().clone();
+                            KeyCode::Escape => {
+                                self.state.cancel_active_gesture();
                             }
                             _ => {}
                         }
@@ -804,13 +921,14 @@ fn main() {
     let event_loop = match EventLoop::new() {
         Ok(el) => el,
         Err(e) => {
-            eprintln!("[mtk-selector] Failed creating window event loop: {e}");
+            eprintln!("[mtk-selector] Failed creating event loop: {e}");
             std::process::exit(1);
         }
     };
     event_loop.set_control_flow(ControlFlow::Poll);
+
     if let Err(e) = event_loop.run_app(&mut app) {
-        eprintln!("[mtk-selector] Event loop error: {e}");
+        eprintln!("[mtk-selector] Event loop terminated with error: {e}");
         std::process::exit(1);
     }
 }

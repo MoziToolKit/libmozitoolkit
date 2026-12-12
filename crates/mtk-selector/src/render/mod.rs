@@ -150,19 +150,40 @@ impl SelectorRenderer {
         })
     }
 
-    pub fn upload_tile(&mut self, tx: i32, tz: i32, batches: Vec<libmtk::RenderBatch>) {
-        self.voxel_pass.upload_tile(&self.device, tx, tz, batches);
+    pub fn upload_tile_near(&mut self, tx: i32, tz: i32, batches: Vec<libmtk::RenderBatch>) {
+        self.voxel_pass
+            .upload_tile_near(&self.device, tx, tz, batches);
     }
 
-    pub fn evict_out_of_view(
+    pub fn upload_tile_lod(
+        &mut self,
+        tx: i32,
+        tz: i32,
+        level: crate::lod_mesher::LodLevel,
+        mesh: crate::lod_mesher::LodMeshData,
+    ) {
+        self.voxel_pass
+            .upload_tile_lod(&self.device, tx, tz, level, mesh);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn evict_tiles(
         &mut self,
         frustum: &crate::camera::Frustum,
-        eye_pos: glam::Vec3,
         target_pos: glam::Vec3,
         keep_radius_blocks: f32,
-    ) -> Vec<(i32, i32)> {
-        self.voxel_pass
-            .evict_out_of_view(frustum, eye_pos, target_pos, keep_radius_blocks)
+        near_keep_blocks: f32,
+        top_down_ortho: bool,
+        ortho_half_height: f32,
+    ) -> voxel_pass::EvictResult {
+        self.voxel_pass.evict_tiles(
+            frustum,
+            target_pos,
+            keep_radius_blocks,
+            near_keep_blocks,
+            top_down_ortho,
+            ortho_half_height,
+        )
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -258,18 +279,32 @@ impl SelectorRenderer {
 
             let frustum = camera.frustum(self.aspect());
             let eye_pos = camera.eye_position();
-            self.voxel_pass
-                .draw(&mut rpass, &self.camera_bg, &frustum, eye_pos);
+            let top_down_ortho = state.view_mode == ViewMode::TopDownOrtho;
+            let detail_blocks = (state.config.detail_radius_chunks.clamp(2, 16) * 16) as f32;
+            self.voxel_pass.draw(
+                &mut rpass,
+                &self.camera_bg,
+                &frustum,
+                eye_pos,
+                camera.target,
+                detail_blocks,
+                top_down_ortho,
+                camera.ortho_half_height(),
+            );
+            let logical_h = (self.config.height as f32) / pixels_per_point.max(1.0);
             self.gizmo_pass.draw(
                 &self.device,
                 &mut rpass,
                 &self.camera_bg,
                 camera,
-                &state.selection,
+                logical_h,
+                &state.dimension,
+                state.selection.as_ref(),
+                state.drag_preview.as_ref(),
+                state.box_create,
                 &state.config.theme,
                 state.hovered_handle,
                 state.active_drag.as_ref().map(|d| d.handle),
-                state.box_create.is_some(),
                 state.hovered_block,
             );
         }

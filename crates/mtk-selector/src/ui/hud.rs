@@ -1,7 +1,8 @@
-//! Top viewport toolbar and right-side selection/history/Apply floating panel.
+//! Top viewport toolbar, right-side selection/history/Apply panel, and Yefira-aligned HUD overlay.
 
 use egui::{Color32, RichText, Ui};
 
+use crate::chunk_stream::{MAX_DETAIL_RADIUS_CHUNKS, MAX_RENDER_RADIUS_CHUNKS};
 use crate::state::{SelectorState, ViewMode};
 use crate::ui::theme::rgba_to_color32;
 use crate::ui::UiAction;
@@ -26,13 +27,12 @@ pub fn draw_top_bar(ctx: &egui::Context, state: &mut SelectorState) -> UiAction 
                 ui.separator();
 
                 // Dimension selector
-                let dim_label = if zh { "维度" } else { "Dim" };
-                ui.label(dim_label);
-                let current_dim = state.selection.dimension.clone();
+                ui.label(if zh { "维度" } else { "Dim" });
+                let current_dim = state.dimension.clone();
                 let mut chosen_dim = current_dim.clone();
                 egui::ComboBox::from_id_salt("dimension_combo")
                     .selected_text(&current_dim)
-                    .width(110.0)
+                    .width(106.0)
                     .show_ui(ui, |ui| {
                         for d in &state.dimensions {
                             ui.selectable_value(&mut chosen_dim, d.clone(), d);
@@ -46,24 +46,35 @@ pub fn draw_top_bar(ctx: &egui::Context, state: &mut SelectorState) -> UiAction 
 
                 // View Mode toggle: 3D Perspective <-> Top-Down Ortho Surface
                 let is_3d = state.view_mode == ViewMode::Perspective3D;
-                let btn_3d = if zh { "3D 透视" } else { "3D Persp" };
-                let btn_top = if zh {
-                    "顶面正交 (T)"
-                } else {
-                    "Top Surface (T)"
-                };
-                if ui.selectable_label(is_3d, btn_3d).clicked() && !is_3d {
+                if ui
+                    .selectable_label(is_3d, if zh { "3D 透视" } else { "3D Persp" })
+                    .clicked()
+                    && !is_3d
+                {
                     action = UiAction::SetViewMode(ViewMode::Perspective3D);
                 }
-                if ui.selectable_label(!is_3d, btn_top).clicked() && is_3d {
+                if ui
+                    .selectable_label(
+                        !is_3d,
+                        if zh {
+                            "顶面正交 (T)"
+                        } else {
+                            "Top Ortho (T)"
+                        },
+                    )
+                    .clicked()
+                    && is_3d
+                {
                     action = UiAction::SetViewMode(ViewMode::TopDownOrtho);
                 }
 
                 ui.separator();
 
                 // Y-Clip ceiling cut (essential for Nether bedrock & caves)
-                let clip_label = if zh { "Y 剖切" } else { "Y-Clip" };
-                ui.checkbox(&mut state.y_clip_enabled, clip_label);
+                ui.checkbox(
+                    &mut state.y_clip_enabled,
+                    if zh { "Y 剖切" } else { "Y-Clip" },
+                );
                 if state.y_clip_enabled {
                     ui.add(
                         egui::Slider::new(&mut state.y_clip_max, -64..=320)
@@ -84,7 +95,7 @@ pub fn draw_top_bar(ctx: &egui::Context, state: &mut SelectorState) -> UiAction 
                     } else {
                         egui::ComboBox::from_id_salt("player_jump_combo")
                             .selected_text(pl_label)
-                            .width(90.0)
+                            .width(86.0)
                             .show_ui(ui, |ui| {
                                 for (idx, p) in state.players.iter().enumerate() {
                                     let name = p.player_id.as_deref().unwrap_or(if zh {
@@ -109,25 +120,46 @@ pub fn draw_top_bar(ctx: &egui::Context, state: &mut SelectorState) -> UiAction 
                     action = UiAction::FocusSpawn;
                 }
                 if ui
-                    .button(if zh {
-                        "聚焦选区 (F)"
-                    } else {
-                        "Focus Box (F)"
-                    })
+                    .add_enabled(
+                        state.selection.is_some(),
+                        egui::Button::new(if zh { "聚焦选区 (V)" } else { "Focus (V)" }),
+                    )
                     .clicked()
                 {
                     action = UiAction::FocusBox;
                 }
 
-                // Right-aligned radius control
+                // Right-aligned LOD render radius & near-detail radius controls
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add(
                         egui::DragValue::new(&mut state.config.render_radius_chunks)
-                            .range(4..=28)
+                            .range(4..=MAX_RENDER_RADIUS_CHUNKS)
                             .suffix(if zh { " 区块" } else { " ch" }),
-                    );
+                    )
+                    .on_hover_text(if zh {
+                        "LOD 远景最大视距（远处自动采用平均色 6 面体）"
+                    } else {
+                        "Max LOD render distance (distant tiles use average-color 6-face cubes)"
+                    });
                     ui.label(
-                        RichText::new(if zh { "视距" } else { "Radius" })
+                        RichText::new(if zh { "视距" } else { "LOD" })
+                            .color(rgba_to_color32(theme.text)),
+                    );
+
+                    ui.separator();
+
+                    ui.add(
+                        egui::DragValue::new(&mut state.config.detail_radius_chunks)
+                            .range(2..=MAX_DETAIL_RADIUS_CHUNKS)
+                            .suffix(if zh { " 区块" } else { " ch" }),
+                    )
+                    .on_hover_text(if zh {
+                        "近景精细半径（仅在此范围内实例化完整方块模型与贴图图集）"
+                    } else {
+                        "Near detail radius (full block models & atlas textures within this range)"
+                    });
+                    ui.label(
+                        RichText::new(if zh { "精细" } else { "Detail" })
                             .color(rgba_to_color32(theme.text)),
                     );
                 });
@@ -144,63 +176,131 @@ pub fn draw_side_panel(ctx: &egui::Context, state: &mut SelectorState) -> UiActi
 
     egui::SidePanel::right("selector_side_panel")
         .resizable(false)
-        .exact_width(248.0)
+        .exact_width(256.0)
         .show(ctx, |ui| {
             ui.add_space(4.0);
             ui.heading(if zh { "三维选区" } else { "3D Selection" });
             ui.separator();
 
-            // Min / Max block coordinates with commit-on-release for Undo/Redo history
-            let mut edited_done = false;
-            ui.label(RichText::new(if zh { "最小坐标 (Min)" } else { "Min Block" }).strong());
-            edited_done |= draw_xyz_row(ui, &mut state.selection.min, &theme);
+            // Quick Yefira-aligned selection actions: Clear (X) & Preset 16³ (C)
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(
+                        state.selection.is_some(),
+                        egui::Button::new(if zh {
+                            "✕ 清空选区 (X)"
+                        } else {
+                            "✕ Clear (X)"
+                        }),
+                    )
+                    .on_hover_text(if zh {
+                        "清空当前选区，随后可直接左键拖拽地形重新框选 (可 Ctrl+Z 撤回)"
+                    } else {
+                        "Clear active selection to freely LMB-drag a new box (undoable with Ctrl+Z)"
+                    })
+                    .clicked()
+                {
+                    action = UiAction::ClearSelection;
+                }
+                if ui
+                    .button(if zh {
+                        "📦 16³ 预设 (C)"
+                    } else {
+                        "📦 16³ Preset (C)"
+                    })
+                    .on_hover_text(if zh {
+                        "在鼠标悬停方块或视角焦点处快速生成 16×16×16 选区"
+                    } else {
+                        "Create a 16x16x16 preset selection box at hovered block or camera focus"
+                    })
+                    .clicked()
+                {
+                    action = UiAction::CreatePresetBox;
+                }
+            });
 
             ui.add_space(4.0);
-            ui.label(RichText::new(if zh { "最大坐标 (Max)" } else { "Max Block" }).strong());
-            edited_done |= draw_xyz_row(ui, &mut state.selection.max, &theme);
 
-            if edited_done {
-                state.commit_selection();
-            }
+            if let Some(ref mut sel) = state.selection {
+                let mut edited_done = false;
+                ui.label(RichText::new(if zh { "最小坐标 (Min)" } else { "Min Block" }).strong());
+                edited_done |= draw_xyz_row(ui, &mut sel.min, &theme);
 
-            ui.add_space(6.0);
-            let [dx, dy, dz] = state.selection.size();
-            let vol = state.selection.volume();
-            let oversized = state.selection.is_oversized();
-            let vol_color = if oversized {
-                rgba_to_color32(theme.warning)
+                ui.add_space(4.0);
+                ui.label(RichText::new(if zh { "最大坐标 (Max)" } else { "Max Block" }).strong());
+                edited_done |= draw_xyz_row(ui, &mut sel.max, &theme);
+
+                if edited_done {
+                    state.commit_selection();
+                }
+
+                if let Some(ref sel) = state.selection {
+                    ui.add_space(6.0);
+                    let [dx, dy, dz] = sel.size();
+                    let vol = sel.volume();
+                    let oversized = sel.is_oversized();
+                    let vol_color = if oversized {
+                        Color32::from_rgb(255, 68, 68)
+                    } else {
+                        Color32::from_rgb(85, 255, 255)
+                    };
+                    ui.label(
+                        RichText::new(format!(
+                            "{}: {} × {} × {}",
+                            if zh { "尺寸" } else { "Size" },
+                            dx,
+                            dy,
+                            dz
+                        ))
+                        .color(vol_color),
+                    );
+                    ui.label(
+                        RichText::new(format!(
+                            "{}: {} {}",
+                            if zh { "体积" } else { "Volume" },
+                            format_thousands(vol),
+                            if zh { "方块" } else { "blocks" }
+                        ))
+                        .color(vol_color),
+                    );
+                    if oversized {
+                        ui.label(
+                            RichText::new(if zh {
+                                "⚠ 选区较大，同步可能耗时较长"
+                            } else {
+                                "⚠ Large selection; sync may take longer"
+                            })
+                            .small()
+                            .color(Color32::from_rgb(255, 68, 68)),
+                        );
+                    }
+                }
             } else {
-                rgba_to_color32(theme.text)
-            };
-            ui.label(
-                RichText::new(format!(
-                    "{}: {} × {} × {}",
-                    if zh { "尺寸" } else { "Size" },
-                    dx,
-                    dy,
-                    dz
-                ))
-                .color(vol_color),
-            );
-            ui.label(
-                RichText::new(format!(
-                    "{}: {} {}",
-                    if zh { "体积" } else { "Volume" },
-                    format_thousands(vol),
-                    if zh { "方块" } else { "blocks" }
-                ))
-                .color(vol_color),
-            );
-            if oversized {
+                ui.add_space(4.0);
                 ui.label(
                     RichText::new(if zh {
-                        "⚠ 选区较大，同步可能耗时较长"
+                        "当前无活动选区"
                     } else {
-                        "⚠ Large selection; sync may take longer"
+                        "No active selection"
                     })
-                    .small()
-                    .color(rgba_to_color32(theme.warning)),
+                    .strong()
+                    .color(Color32::from_rgb(255, 255, 85)),
                 );
+                ui.small(if zh {
+                    "• 在地形上按住左键拖拽直接框选\n• 或按 C 在焦点处生成 16×16×16 预设\n• 或按 Ctrl+Z 恢复上次选区"
+                } else {
+                    "• Hold LMB and drag on terrain to select\n• Press C for a 16x16x16 preset box\n• Press Ctrl+Z to restore previous box"
+                });
+                if let Some([bx, by, bz]) = state.hovered_block {
+                    ui.add_space(2.0);
+                    ui.small(
+                        RichText::new(format!(
+                            "{}: ({bx}, {by}, {bz})",
+                            if zh { "目标方块" } else { "Hovered" }
+                        ))
+                        .color(Color32::from_rgb(0, 255, 238)),
+                    );
+                }
             }
 
             ui.separator();
@@ -264,58 +364,170 @@ pub fn draw_side_panel(ctx: &egui::Context, state: &mut SelectorState) -> UiActi
 
             ui.separator();
 
-            // Subtle interaction cheat sheet
-            ui.collapsing(if zh { "操作提示" } else { "Controls" }, |ui| {
+            // Yefira-aligned controls cheat sheet
+            ui.collapsing(if zh { "操作提示 (对齐 Yefira)" } else { "Controls (Yefira-Aligned)" }, |ui| {
                 ui.small(if zh {
-                    "• 中键拖拽: 旋转视角\n• Shift+中键: 平移视角\n• Ctrl+中键 / 滚轮: 缩放\n• 右键+WASD/QE: 飞行漫游\n• 左键拖红/绿/蓝箭头: 调角点或平移\n• Shift+左键拖拽: 重绘选区\n• T / 小键盘7: 顶面正交视图\n• Ctrl+Z: 撤回选区"
+                    "• 中键拖拽: 旋转视角\n• Shift+中键: 平移视角\n• Ctrl+中键 / 滚轮: 缩放\n• 右键+WASD/QE: 飞行漫游\n• 无选区时左键拖拽: 直接框选\n• Shift+左键拖拽: 重新框选\n• 左键拖红/绿/蓝箭头: 调角点或平移\n• 右键 / ESC: 取消当前拖拽\n• X: 清空选区 | C: 16³ 预设\n• V / F: 聚焦选区 | T / 小键盘7: 顶面正交\n• Ctrl+Z / Ctrl+Shift+Z: 撤回/重做"
                 } else {
-                    "• MMB Drag: Orbit\n• Shift+MMB: Pan\n• Ctrl+MMB / Scroll: Zoom\n• RMB+WASD/QE: Fly\n• LMB RGB Arrows: Resize/Move\n• Shift+LMB Drag: Draw New Box\n• T / Numpad 7: Top Surface View\n• Ctrl+Z: Undo Selection"
+                    "• MMB Drag: Orbit\n• Shift+MMB: Pan\n• Ctrl+MMB / Scroll: Zoom\n• RMB+WASD/QE: Fly\n• LMB Drag (when cleared): Create Box\n• Shift+LMB Drag: Redraw Box\n• LMB RGB Arrows: Resize / Move\n• RMB / ESC: Cancel Active Drag\n• X: Clear | C: 16³ Preset\n• V / F: Focus Box | T / Num7: Top Ortho\n• Ctrl+Z / Ctrl+Shift+Z: Undo / Redo"
                 });
             });
 
             // Explicit Apply / Apply & Close / Cancel pinned near bottom
+            let can_apply = state.selection.is_some() && !state.host_busy;
             ui.with_layout(
                 egui::Layout::bottom_up(egui::Align::Center).with_cross_justify(true),
                 |ui| {
-                ui.add_space(4.0);
-                if ui
-                    .button(if zh { "取消" } else { "Cancel" })
-                    .clicked()
-                {
-                    action = UiAction::Cancel;
-                }
-                ui.add_space(2.0);
-                let apply_close_btn = egui::Button::new(
-                    RichText::new(if zh { "应用并关闭" } else { "Apply & Close" }).strong(),
-                );
-                if ui.add_enabled(!state.host_busy, apply_close_btn).clicked() {
-                    action = UiAction::ApplyAndClose;
-                }
-                ui.add_space(2.0);
-                let accent = rgba_to_color32(theme.accent);
-                let apply_label = if state.host_busy {
-                    if zh { "同步中..." } else { "Syncing..." }
-                } else if zh {
-                    "应用到 Blender (Apply)"
-                } else {
-                    "Apply to Blender"
-                };
-                let apply_btn = egui::Button::new(
-                    RichText::new(apply_label)
-                        .strong()
-                        .color(Color32::WHITE),
-                )
-                .fill(accent);
-                if ui.add_enabled(!state.host_busy, apply_btn).clicked() {
-                    action = UiAction::Apply;
-                }
-                if !state.status_message.is_empty() {
-                    ui.small(&state.status_message);
-                }
-            });
+                    ui.add_space(4.0);
+                    if ui.button(if zh { "取消" } else { "Cancel" }).clicked() {
+                        action = UiAction::Cancel;
+                    }
+                    ui.add_space(2.0);
+                    let apply_close_btn = egui::Button::new(
+                        RichText::new(if zh { "应用并关闭" } else { "Apply & Close" }).strong(),
+                    );
+                    if ui.add_enabled(can_apply, apply_close_btn).clicked() {
+                        action = UiAction::ApplyAndClose;
+                    }
+                    ui.add_space(2.0);
+                    let accent = rgba_to_color32(theme.accent);
+                    let apply_label = if state.host_busy {
+                        if zh { "同步中..." } else { "Syncing..." }
+                    } else if zh {
+                        "应用到 Blender (Apply)"
+                    } else {
+                        "Apply to Blender"
+                    };
+                    let apply_btn = egui::Button::new(
+                        RichText::new(apply_label).strong().color(Color32::WHITE),
+                    )
+                    .fill(accent);
+                    if ui.add_enabled(can_apply, apply_btn).clicked() {
+                        action = UiAction::Apply;
+                    }
+                    if !state.status_message.is_empty() {
+                        ui.small(&state.status_message);
+                    }
+                },
+            );
         });
 
+    // Yefira-style floating bottom-left selection / drag / hover pill over the 3D viewport
+    draw_yefira_viewport_pill(ctx, state);
+
     action
+}
+
+/// Renders Yefira `GhostHudOverlay`-aligned live selection/drag/hover status banner at bottom-left.
+fn draw_yefira_viewport_pill(ctx: &egui::Context, state: &SelectorState) {
+    let zh = state.config.is_zh();
+
+    let banner: Option<(String, Color32, Color32)> = if let Some(bc) = state.box_create {
+        let preview = bc.preview_box(&state.dimension);
+        let [sx, sy, sz] = preview.size();
+        let vol = format_thousands(preview.volume());
+        let oversized = preview.is_oversized();
+        let text = if oversized {
+            if zh {
+                format!("⚠ [选区过大] 正在拖拽: {sx}×{sy}×{sz} ({vol} 方块) [右键/ESC 取消]")
+            } else {
+                format!(
+                    "⚠ [OVERSIZED] Drag-Selecting: {sx}x{sy}x{sz} ({vol} blocks) [RMB/ESC cancel]"
+                )
+            }
+        } else if zh {
+            format!("📦 正在拖拽选区: {sx}×{sy}×{sz} ({vol} 方块) [松开左键完成，右键/ESC 取消]")
+        } else {
+            format!("📦 Drag-Selecting: {sx}x{sy}x{sz} ({vol} blocks) [Release LMB to finish, RMB/ESC cancel]")
+        };
+        let bg = if oversized {
+            Color32::from_rgba_unmultiplied(85, 0, 0, 220)
+        } else {
+            Color32::from_rgba_unmultiplied(0, 51, 0, 185)
+        };
+        let fg = if oversized {
+            Color32::from_rgb(255, 68, 68)
+        } else {
+            Color32::from_rgb(85, 255, 85)
+        };
+        Some((text, bg, fg))
+    } else if let Some(ref prev) = state.drag_preview {
+        let [sx, sy, sz] = prev.size();
+        let vol = format_thousands(prev.volume());
+        let oversized = prev.is_oversized();
+        let text = if zh {
+            format!("↔ 调整选区: {sx}×{sy}×{sz} ({vol} 方块) [松开左键确认，右键/ESC 取消]")
+        } else {
+            format!("↔ Adjusting: {sx}x{sy}x{sz} ({vol} blocks) [Release LMB to commit, RMB/ESC cancel]")
+        };
+        let bg = if oversized {
+            Color32::from_rgba_unmultiplied(85, 0, 0, 220)
+        } else {
+            Color32::from_rgba_unmultiplied(0, 51, 0, 185)
+        };
+        let fg = if oversized {
+            Color32::from_rgb(255, 68, 68)
+        } else {
+            Color32::from_rgb(85, 255, 85)
+        };
+        Some((text, bg, fg))
+    } else if let Some(ref sel) = state.selection {
+        let [sx, sy, sz] = sel.size();
+        let vol = format_thousands(sel.volume());
+        let oversized = sel.is_oversized();
+        let text = if oversized {
+            if zh {
+                format!("⚠ [选区过大] {sx}×{sy}×{sz} ({vol} 方块) [拖动手柄微调 | X 清空]")
+            } else {
+                format!("⚠ [OVERSIZED] {sx}x{sy}x{sz} ({vol} blocks) [Drag Gizmo | X Clear]")
+            }
+        } else if zh {
+            format!("选区: {sx}×{sy}×{sz} ({vol} 方块) [拖动手柄微调 | X 清空 | C 16³预设]")
+        } else {
+            format!(
+                "Selection: {sx}x{sy}x{sz} ({vol} blocks) [Drag Gizmo | X Clear | C 16³ Preset]"
+            )
+        };
+        let bg = if oversized {
+            Color32::from_rgba_unmultiplied(85, 0, 0, 220)
+        } else {
+            Color32::from_rgba_unmultiplied(0, 0, 0, 150)
+        };
+        let fg = if oversized {
+            Color32::from_rgb(255, 68, 68)
+        } else {
+            Color32::from_rgb(85, 255, 255)
+        };
+        Some((text, bg, fg))
+    } else if let Some([bx, by, bz]) = state.hovered_block {
+        let text = if zh {
+            format!("目标方块: ({bx}, {by}, {bz}) [按住左键拖拽框选 | C 生成 16³ 预设]")
+        } else {
+            format!("Target Block: ({bx}, {by}, {bz}) [Hold LMB & Drag to select | C 16³ Preset]")
+        };
+        Some((
+            text,
+            Color32::from_rgba_unmultiplied(0, 0, 0, 150),
+            Color32::from_rgb(255, 255, 85),
+        ))
+    } else {
+        None
+    };
+
+    if let Some((text, bg, fg)) = banner {
+        egui::Area::new(egui::Id::new("yefira_viewport_pill"))
+            .anchor(egui::Align2::LEFT_BOTTOM, [10.0, -34.0])
+            .interactable(false)
+            .show(ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(bg)
+                    .corner_radius(4.0)
+                    .inner_margin(egui::Margin::symmetric(8, 4))
+                    .show(ui, |ui| {
+                        ui.label(RichText::new(text).small().strong().color(fg));
+                    });
+            });
+    }
 }
 
 fn draw_xyz_row(ui: &mut Ui, coords: &mut [i32; 3], theme: &crate::protocol::ThemePalette) -> bool {

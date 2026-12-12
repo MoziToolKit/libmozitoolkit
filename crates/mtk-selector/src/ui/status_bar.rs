@@ -40,22 +40,24 @@ pub fn draw_status_bar(ctx: &egui::Context, state: &mut SelectorState, camera: &
                     ui.separator();
                 }
 
-                // Loaded tile indicator & camera pivot coordinates
+                // Loaded tile indicator (Near detailed + LOD total) & camera pivot coordinates
                 ui.small(format!(
-                    "{}: ({:.0}, {:.0}, {:.0})  |  {}: {}",
+                    "{}: ({:.0}, {:.0}, {:.0})  |  {}: {} ({}: {})",
                     if zh { "焦点" } else { "Focus" },
                     camera.target.x,
                     camera.target.y,
                     camera.target.z,
                     if zh { "已载入区块组" } else { "Tiles" },
-                    state.loaded_chunk_count
+                    state.loaded_tile_count,
+                    if zh { "精细" } else { "Near" },
+                    state.near_tile_count,
                 ));
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.small(if zh {
-                        "中键旋转 | Shift+中键平移 | 滚轮缩放 | T 顶视 | Ctrl+Z 撤回"
+                        "中键旋转 | Shift+中键平移 | 滚轮缩放 | X 清空 | C 16³预设 | V 聚焦 | T 顶视"
                     } else {
-                        "MMB Orbit | Shift+MMB Pan | Scroll Zoom | T Top View | Ctrl+Z Undo"
+                        "MMB Orbit | Shift+MMB Pan | Scroll Zoom | X Clear | C Preset | V Focus | T Top"
                     });
                 });
             });
