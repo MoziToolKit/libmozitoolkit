@@ -154,12 +154,34 @@ pub(crate) fn decode_shelf(comp: &NbtCompound, ctx: UpgradeContext) -> Option<Bl
     })
 }
 
-/// Decodes Decorated Pot NBT data (pre-1.20.5 `sherds` list and 1.20.5+ `minecraft:pot_decorations` component).
+fn extract_pot_sherd_slot(decorations: &NbtCompound, slot: &str) -> Option<String> {
+    let raw = decorations
+        .string(slot)
+        .or_else(|| decorations.compound(slot).and_then(|c| c.string("id")))?;
+    let s_ref = raw.as_str();
+    if s_ref != "minecraft:brick" && s_ref != "brick" && !s_ref.is_empty() {
+        Some(s_ref.to_string())
+    } else {
+        None
+    }
+}
+
+/// Decodes Decorated Pot NBT data across all schema generations:
+/// - 26.3+ (`DataVersion >= 4996`): `sherds` compound `{ back, left, right, front }` (`ItemStackTemplate`)
+/// - 1.20–26.2: `sherds` / `Sherds` string list `[back, left, right, front]`
+/// - 1.20.5+ component: `minecraft:pot_decorations` (compound or string list, direct or under `components`)
 pub(crate) fn decode_decorated_pot(comp: &NbtCompound) -> Option<BlockEntityData> {
     let mut sherds = [None, None, None, None];
+    let slots = ["back", "left", "right", "front"];
 
-    // 1. Check pre-1.20.5 `sherds` list
-    if let Some(sherd_list) = comp
+    // 1. Check 26.3+ `sherds` compound `{ back, left, right, front }`
+    if let Some(sherd_comp) = comp.compound("sherds").or_else(|| comp.compound("Sherds")) {
+        for (i, slot) in slots.iter().enumerate() {
+            sherds[i] = extract_pot_sherd_slot(sherd_comp, slot);
+        }
+    }
+    // 2. Check 1.20–26.2 `sherds` string list
+    else if let Some(sherd_list) = comp
         .list("sherds")
         .or_else(|| comp.list("Sherds"))
         .and_then(|l| l.strings())
@@ -171,7 +193,7 @@ pub(crate) fn decode_decorated_pot(comp: &NbtCompound) -> Option<BlockEntityData
             }
         }
     }
-    // 2. Check 1.20.5+ component `minecraft:pot_decorations` (direct or nested)
+    // 3. Check 1.20.5+ component `minecraft:pot_decorations` (direct or nested)
     else {
         let dec_comp = comp
             .compound("minecraft:pot_decorations")
@@ -194,14 +216,8 @@ pub(crate) fn decode_decorated_pot(comp: &NbtCompound) -> Option<BlockEntityData
             });
 
         if let Some(decorations) = dec_comp {
-            let slots = ["back", "left", "right", "front"];
             for (i, slot) in slots.iter().enumerate() {
-                if let Some(s) = decorations.string(slot) {
-                    let s_ref = s.as_str();
-                    if s_ref != "minecraft:brick" && s_ref != "brick" && !s_ref.is_empty() {
-                        sherds[i] = Some(s_ref.to_string());
-                    }
-                }
+                sherds[i] = extract_pot_sherd_slot(decorations, slot);
             }
         } else if let Some(l) = dec_list.and_then(|l| l.strings()) {
             for (i, s) in l.iter().enumerate().take(4) {

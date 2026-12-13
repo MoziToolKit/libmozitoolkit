@@ -280,6 +280,13 @@ fn upgrade_post_1_13_item_renames(item_id: String, ctx: UpgradeContext) -> Strin
         "grass" if ctx.should_apply(3685) => Some("minecraft:short_grass"),
         "scute" if ctx.should_apply(3800) => Some("minecraft:turtle_scute"),
         "chain" if ctx.should_apply(4541) => Some("minecraft:iron_chain"),
+        "ocean_explorer_map" if ctx.should_apply(5012) => Some("minecraft:ocean_monument_map"),
+        "swamp_explorer_map" if ctx.should_apply(5012) => Some("minecraft:swamp_hut_map"),
+        "trial_explorer_map" if ctx.should_apply(5012) => {
+            Some("minecraft:buried_trial_chambers_map")
+        }
+        "woodland_explorer_map" if ctx.should_apply(5012) => Some("minecraft:woodland_mansion_map"),
+        "jungle_explorer_map" if ctx.should_apply(5012) => Some("minecraft:jungle_pyramid_map"),
         _ => None,
     };
     renamed.map(str::to_string).unwrap_or(item_id)

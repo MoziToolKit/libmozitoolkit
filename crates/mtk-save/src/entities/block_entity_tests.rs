@@ -359,3 +359,55 @@ fn test_decode_yuushya_showblockentity() {
         other => panic!("Expected TransformedBlocks, got {other:?}"),
     }
 }
+
+#[test]
+fn test_decode_decorated_pot_mc_26_4_compound_sherds() {
+    let mut comp = NbtCompound::new();
+    comp.entries.push((
+        NbtStr::from_borrowed("id"),
+        NbtTag::String(NbtStr::from_borrowed("minecraft:decorated_pot")),
+    ));
+
+    let mut back_item = NbtCompound::new();
+    back_item.entries.push((
+        NbtStr::from_borrowed("id"),
+        NbtTag::String(NbtStr::from_borrowed("minecraft:angler_pottery_sherd")),
+    ));
+    let mut left_brick = NbtCompound::new();
+    left_brick.entries.push((
+        NbtStr::from_borrowed("id"),
+        NbtTag::String(NbtStr::from_borrowed("minecraft:brick")),
+    ));
+
+    let mut sherds = NbtCompound::new();
+    sherds
+        .entries
+        .push((NbtStr::from_borrowed("back"), NbtTag::Compound(back_item)));
+    sherds
+        .entries
+        .push((NbtStr::from_borrowed("left"), NbtTag::Compound(left_brick)));
+    sherds.entries.push((
+        NbtStr::from_borrowed("front"),
+        NbtTag::String(NbtStr::from_borrowed("minecraft:heart_pottery_sherd")),
+    ));
+    comp.entries
+        .push((NbtStr::from_borrowed("sherds"), NbtTag::Compound(sherds)));
+
+    let decoded = decode_block_entity(
+        &comp,
+        false,
+        crate::legacy::upgrade::UpgradeContext::latest(5136),
+    )
+    .expect("Must decode 26.4 decorated pot");
+    assert_eq!(
+        decoded,
+        BlockEntityData::DecoratedPot {
+            sherds: [
+                Some("minecraft:angler_pottery_sherd".to_string()),
+                None,
+                None,
+                Some("minecraft:heart_pottery_sherd".to_string()),
+            ]
+        }
+    );
+}

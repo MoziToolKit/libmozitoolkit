@@ -8,18 +8,54 @@ use std::io::Cursor;
 
 pub(crate) use mtk_voxel_storage::SectionBiomes;
 
-/// Formats a blockstate and its properties into a canonical sorted, DataVersion-upgraded string
-/// bounded by `ctx`.
+/// Formats a bare block ID (with no explicit properties) into a canonical DataVersion-upgraded
+/// blockstate string bounded by `ctx`.
+///
+/// Used for MC 26.3+ (`DataVersion >= 5006`) compact `block_states.palette` entries where default
+/// block states serialize as plain strings (`NbtList::String` or `{ "": "<id>" }` wrappers).
+pub(crate) fn format_canonical_blockstate_name(raw_name: &str, ctx: UpgradeContext) -> String {
+    let mut prop_list: Vec<(String, String)> = Vec::new();
+    let upgraded_name = crate::legacy::upgrade::upgrade_block_state(raw_name, &mut prop_list, ctx);
+    if upgraded_name == "minecraft:air" {
+        return "minecraft:air".to_string();
+    }
+    if !prop_list.is_empty() {
+        prop_list.sort_by(|a, b| a.0.cmp(&b.0));
+        let prop_str = prop_list
+            .into_iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        return format!("{upgraded_name}[{prop_str}]");
+    }
+    upgraded_name
+}
+
+/// Formats a blockstate compound and its properties into a canonical sorted, DataVersion-upgraded
+/// string bounded by `ctx`.
+///
+/// Supports:
+/// - Classic 1.13–26.2 `{ "Name": "...", "Properties": { ... } }`
+/// - Modern 26.3+ (`DataVersion >= 5006`) `{ "id": "...", "properties": { ... } }`
+/// - Modern 26.3+ heterogeneous NBT list wrapper `{ "": "<block_id>" }` for default block states
 ///
 /// Example: `minecraft:oak_stairs[facing=north,half=bottom,waterlogged=false]`
 pub(crate) fn format_canonical_blockstate(block_comp: &NbtCompound, ctx: UpgradeContext) -> String {
+    if let Some(wrapped) = block_comp.string("") {
+        return format_canonical_blockstate_name(wrapped.as_str(), ctx);
+    }
+
     let name = block_comp
         .string("Name")
+        .or_else(|| block_comp.string("id"))
         .map(|s| s.to_string_lossy())
         .unwrap_or_else(|| "minecraft:air".into());
 
     let mut prop_list: Vec<(String, String)> = Vec::new();
-    if let Some(props) = block_comp.compound("Properties") {
+    if let Some(props) = block_comp
+        .compound("Properties")
+        .or_else(|| block_comp.compound("properties"))
+    {
         for (k, v) in props.iter() {
             let key_str = k.to_string_lossy().into_owned();
             let val_str = v
@@ -65,36 +101,52 @@ impl ChunkParser {
             SaveError::InvalidChunkData("Section missing 'Y' coordinate".to_string())
         })?;
 
-        let (palette_compounds, data_longs) =
-            if let Some(bs) = section_comp.compound("block_states") {
-                (
-                    bs.list("palette").and_then(|p| p.compounds()),
-                    bs.long_array("data"),
-                )
-            } else {
-                (
-                    section_comp.list("Palette").and_then(|p| p.compounds()),
-                    section_comp.long_array("BlockStates"),
-                )
-            };
+        let (palette_list, data_longs) = if let Some(bs) = section_comp.compound("block_states") {
+            (bs.list("palette"), bs.long_array("data"))
+        } else {
+            (
+                section_comp.list("Palette"),
+                section_comp.long_array("BlockStates"),
+            )
+        };
 
-        let Some(palette_compounds) = palette_compounds else {
+        let Some(palette_list) = palette_list else {
             return Ok(None);
         };
 
-        if palette_compounds.is_empty() {
-            return Ok(None);
-        }
-
-        // 1. Build palette of canonical upgraded blockstate strings
-        let mut palette: Vec<String> = Vec::with_capacity(palette_compounds.len());
+        // 1. Build palette of canonical upgraded blockstate strings.
+        //    Handles 1.13–26.2 `List<Compound>`, 26.3+ homogeneous default-state `List<String>`,
+        //    and 26.3+ heterogeneous `List<Compound>` (`{ "": id }` + `{ id, properties }`).
+        let mut palette: Vec<String> = Vec::new();
         let mut all_air = true;
-        for b in palette_compounds {
-            let state = format_canonical_blockstate(&b, ctx);
-            if state != "minecraft:air" {
-                all_air = false;
+        match palette_list {
+            crate::nbt::NbtList::Compound(compounds) => {
+                if compounds.is_empty() {
+                    return Ok(None);
+                }
+                palette.reserve(compounds.len());
+                for b in compounds {
+                    let state = format_canonical_blockstate(b, ctx);
+                    if state != "minecraft:air" {
+                        all_air = false;
+                    }
+                    palette.push(state);
+                }
             }
-            palette.push(state);
+            crate::nbt::NbtList::String(strings) => {
+                if strings.is_empty() {
+                    return Ok(None);
+                }
+                palette.reserve(strings.len());
+                for s in strings {
+                    let state = format_canonical_blockstate_name(s.as_str(), ctx);
+                    if state != "minecraft:air" {
+                        all_air = false;
+                    }
+                    palette.push(state);
+                }
+            }
+            _ => return Ok(None),
         }
 
         // Fast skip if the entire section palette contains only air

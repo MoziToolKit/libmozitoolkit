@@ -472,3 +472,84 @@ fn test_parse_1_14_unaligned_level_chunk() {
         Some("minecraft:snowy_plains")
     );
 }
+
+#[test]
+fn test_parse_mc_26_4_compact_string_and_heterogeneous_palettes() {
+    use crate::nbt::*;
+
+    let mut buf = Vec::new();
+    push_nbt_header(&mut buf, TAG_COMPOUND, "");
+    push_nbt_int(&mut buf, "DataVersion", 5136);
+    push_nbt_int(&mut buf, "xPos", 1);
+    push_nbt_int(&mut buf, "zPos", -3);
+
+    push_nbt_header(&mut buf, TAG_LIST, "sections");
+    buf.push(TAG_COMPOUND);
+    buf.extend_from_slice(&2i32.to_be_bytes());
+
+    // Section Y=0: homogeneous default-state TAG_LIST<TAG_STRING> palette
+    push_nbt_header(&mut buf, TAG_BYTE, "Y");
+    buf.push(0);
+    push_nbt_header(&mut buf, TAG_COMPOUND, "block_states");
+    push_nbt_header(&mut buf, TAG_LIST, "palette");
+    buf.push(TAG_STRING);
+    buf.extend_from_slice(&3i32.to_be_bytes());
+    for s in ["minecraft:air", "minecraft:stone", "minecraft:deepslate"] {
+        buf.extend_from_slice(&(s.len() as u16).to_be_bytes());
+        buf.extend_from_slice(s.as_bytes());
+    }
+    let mut longs0 = vec![0u64; 256];
+    // i=0 -> pal 1 (stone), i=1 -> pal 2 (deepslate)
+    longs0[0] = 1 | (2 << 4);
+    push_nbt_long_array(&mut buf, "data", &longs0);
+    buf.push(TAG_END); // block_states
+    buf.push(TAG_END); // Section 0
+
+    // Section Y=1: heterogeneous TAG_LIST<TAG_COMPOUND> ({ "": id } + { id, properties })
+    push_nbt_header(&mut buf, TAG_BYTE, "Y");
+    buf.push(1);
+    push_nbt_header(&mut buf, TAG_COMPOUND, "block_states");
+    push_nbt_header(&mut buf, TAG_LIST, "palette");
+    buf.push(TAG_COMPOUND);
+    buf.extend_from_slice(&3i32.to_be_bytes());
+    // Entry 0: { "": "minecraft:air" }
+    push_nbt_string(&mut buf, "", "minecraft:air");
+    buf.push(TAG_END);
+    // Entry 1: { "": "minecraft:grass_block" }
+    push_nbt_string(&mut buf, "", "minecraft:grass_block");
+    buf.push(TAG_END);
+    // Entry 2: { "id": "minecraft:grass_block", "properties": { "snowy": "true" } }
+    push_nbt_string(&mut buf, "id", "minecraft:grass_block");
+    push_nbt_header(&mut buf, TAG_COMPOUND, "properties");
+    push_nbt_string(&mut buf, "snowy", "true");
+    buf.push(TAG_END); // properties
+    buf.push(TAG_END); // Entry 2
+
+    let mut longs1 = vec![0u64; 256];
+    // i=0 -> pal 1 (grass_block), i=1 -> pal 2 (grass_block[snowy=true])
+    longs1[0] = 1 | (2 << 4);
+    push_nbt_long_array(&mut buf, "data", &longs1);
+    buf.push(TAG_END); // block_states
+    buf.push(TAG_END); // Section 1
+
+    buf.push(TAG_END); // root
+
+    let sections = ChunkParser::parse_chunk(&buf, -4, 19).expect("parse 26.4 chunk");
+    assert_eq!(sections.len(), 2);
+
+    assert_eq!(sections[0].coord, IVec3::new(1, 0, -3));
+    assert_eq!(sections[0].get_local_state(0, 0, 0), "minecraft:stone");
+    assert_eq!(sections[0].get_local_state(1, 0, 0), "minecraft:deepslate");
+    assert_eq!(sections[0].get_local_state(2, 0, 0), "minecraft:air");
+
+    assert_eq!(sections[1].coord, IVec3::new(1, 1, -3));
+    assert_eq!(
+        sections[1].get_local_state(0, 0, 0),
+        "minecraft:grass_block"
+    );
+    assert_eq!(
+        sections[1].get_local_state(1, 0, 0),
+        "minecraft:grass_block[snowy=true]"
+    );
+    assert_eq!(sections[1].get_local_state(2, 0, 0), "minecraft:air");
+}

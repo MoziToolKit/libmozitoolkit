@@ -75,8 +75,10 @@ impl SaveLoader {
     }
 
     /// Reads last known player locations ordered by priority:
-    /// 1. Singleplayer `Data.Player` embedded inside `level.dat` (if present);
-    /// 2. `playerdata/<uuid>.dat` entries sorted by descending file modification time.
+    /// 1. Singleplayer `Data.Player` embedded inside `level.dat` (classic) or
+    ///    `players/data/<singleplayer_uuid>.dat` (MC 26.x);
+    /// 2. `players/data/<uuid>.dat` (MC 26.x) and `playerdata/<uuid>.dat` (classic)
+    ///    entries sorted by descending file modification time.
     pub fn read_player_locations(path: &Path) -> Vec<crate::format::PlayerLocation> {
         let mut results = Vec::new();
         let Some(level_dat) = Self::find_level_dat(path) else {
@@ -90,30 +92,44 @@ impl SaveLoader {
         let Some(world_root) = level_dat.parent() else {
             return results;
         };
-        let playerdata_dir = world_root.join("playerdata");
-        if !playerdata_dir.is_dir() {
-            return results;
-        }
-        let Ok(entries) = std::fs::read_dir(&playerdata_dir) else {
-            return results;
-        };
-        let mut candidates: Vec<(std::time::SystemTime, PathBuf, String)> = Vec::new();
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if p.extension().is_some_and(|ext| ext == "dat") && p.is_file() {
-                let stem = p
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                let mtime = entry
-                    .metadata()
-                    .and_then(|m| m.modified())
-                    .unwrap_or(std::time::UNIX_EPOCH);
-                candidates.push((mtime, p, stem));
+
+        let sp_uuid = crate::format::level::read_singleplayer_uuid(&level_dat);
+        let player_dirs = [
+            world_root.join("players/data"),
+            world_root.join("playerdata"),
+        ];
+        let mut candidates: Vec<(bool, std::time::SystemTime, PathBuf, String)> = Vec::new();
+        let mut seen_stems = std::collections::HashSet::new();
+
+        for dir in &player_dirs {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.extension().is_some_and(|ext| ext == "dat") && p.is_file() {
+                    let stem = p
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    if !stem.is_empty() && !seen_stems.insert(stem.to_ascii_lowercase()) {
+                        continue;
+                    }
+                    let is_sp = sp_uuid
+                        .as_deref()
+                        .is_some_and(|u| stem.eq_ignore_ascii_case(u));
+                    let mtime = entry
+                        .metadata()
+                        .and_then(|m| m.modified())
+                        .unwrap_or(std::time::UNIX_EPOCH);
+                    candidates.push((is_sp, mtime, p, stem));
+                }
             }
         }
-        candidates.sort_by_key(|a| std::cmp::Reverse(a.0));
-        for (_, dat_path, stem) in candidates {
+
+        // Singleplayer UUID first, then most recently modified `.dat` files.
+        candidates.sort_by_key(|a| (std::cmp::Reverse(a.0), std::cmp::Reverse(a.1)));
+        for (_, _, dat_path, stem) in candidates {
             if let Some(loc) = crate::format::level::read_player_dat_file(
                 &dat_path,
                 if stem.is_empty() { None } else { Some(stem) },

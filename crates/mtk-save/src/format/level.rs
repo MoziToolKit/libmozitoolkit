@@ -91,6 +91,57 @@ pub(crate) fn parse_player_compound(
     })
 }
 
+pub(crate) fn format_uuid_from_ints(ints: &[i32]) -> Option<String> {
+    if ints.len() != 4 {
+        return None;
+    }
+    let a = ints[0] as u32;
+    let b = ints[1] as u32;
+    let c = ints[2] as u32;
+    let d = ints[3] as u32;
+    Some(format!(
+        "{a:08x}-{:04x}-{:04x}-{:04x}-{:04x}{d:08x}",
+        (b >> 16) & 0xFFFF,
+        b & 0xFFFF,
+        (c >> 16) & 0xFFFF,
+        c & 0xFFFF,
+    ))
+}
+
+/// Reads `Data.singleplayer_uuid` (`IntArray(4)`, MC 26.x) from `level.dat` if present.
+pub(crate) fn read_singleplayer_uuid(file_path: &Path) -> Option<String> {
+    let file = File::open(file_path).ok()?;
+    let mut raw = Vec::new();
+    file.take((MAX_LEVEL_DAT_SIZE as u64) + 1)
+        .read_to_end(&mut raw)
+        .ok()?;
+    if raw.len() > MAX_LEVEL_DAT_SIZE {
+        return None;
+    }
+    let decoded = if raw.starts_with(&[0x1F, 0x8B]) {
+        let gz = GzDecoder::new(raw.as_slice());
+        let mut out = Vec::new();
+        gz.take((MAX_LEVEL_DAT_SIZE as u64) + 1)
+            .read_to_end(&mut out)
+            .ok()?;
+        if out.len() > MAX_LEVEL_DAT_SIZE {
+            return None;
+        }
+        out
+    } else {
+        raw
+    };
+    let nbt = crate::nbt::read(&mut Cursor::new(&decoded)).ok()?;
+    let Nbt::Some(base) = nbt else {
+        return None;
+    };
+    let ints = base
+        .as_compound()
+        .compound("Data")?
+        .int_array("singleplayer_uuid")?;
+    format_uuid_from_ints(&ints)
+}
+
 pub(crate) fn read_player_dat_file(
     file_path: &Path,
     player_id: Option<String>,
@@ -220,7 +271,15 @@ impl LevelData {
 
         let time = data.long("Time").unwrap_or(0);
         let day_time = data.long("DayTime").unwrap_or(0);
-        let hardcore = data.byte("hardcore").unwrap_or(0) != 0;
+        // Classic saves store `Data.hardcore`; MC 26.x moves it to `Data.difficulty_settings.hardcore`.
+        let hardcore = data
+            .byte("hardcore")
+            .or_else(|| {
+                data.compound("difficulty_settings")
+                    .and_then(|ds| ds.byte("hardcore"))
+            })
+            .unwrap_or(0)
+            != 0;
         let game_type = data.int("GameType").unwrap_or(0);
 
         Ok(Self {
@@ -424,6 +483,68 @@ mod tests {
         assert_eq!(locs[0].dimension, "the_nether");
         assert_eq!(locs[1].dimension, "the_end");
         assert_eq!(locs[1].player_id.as_deref(), Some("0000-test-uuid"));
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn test_read_mc_26_4_level_dat_hardcore_and_players_data_dir() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let mut buf = Vec::new();
+        push_tag_header(&mut buf, TAG_COMPOUND, "");
+        push_tag_header(&mut buf, TAG_COMPOUND, "Data");
+        push_string_tag(&mut buf, "LevelName", "MC 26.4 World");
+        push_int_tag(&mut buf, "DataVersion", 5136);
+        push_tag_header(&mut buf, TAG_COMPOUND, "Version");
+        push_string_tag(&mut buf, "Name", "26.4");
+        buf.push(TAG_END);
+        push_tag_header(&mut buf, TAG_COMPOUND, "difficulty_settings");
+        push_tag_header(&mut buf, TAG_BYTE, "hardcore");
+        buf.push(1);
+        buf.push(TAG_END);
+        push_tag_header(&mut buf, TAG_INT_ARRAY, "singleplayer_uuid");
+        buf.extend_from_slice(&4i32.to_be_bytes());
+        for v in [202437152i32, -505917561, -1957791020, -683730360] {
+            buf.extend_from_slice(&v.to_be_bytes());
+        }
+        buf.push(TAG_END); // Data
+        buf.push(TAG_END); // root
+
+        let level = LevelData::from_bytes(&buf).unwrap();
+        assert_eq!(level.version_name, "26.4");
+        assert_eq!(level.data_version, 5136);
+        assert!(level.hardcore);
+
+        let mut pdat = Vec::new();
+        push_tag_header(&mut pdat, TAG_COMPOUND, "");
+        push_double_list_tag(&mut pdat, "Pos", &[31.5, 109.5, -68.5]);
+        push_float_list_tag(&mut pdat, "Rotation", &[-89.25, 22.95]);
+        push_string_tag(&mut pdat, "Dimension", "minecraft:overworld");
+        pdat.push(TAG_END);
+
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("mtk_264_player_{}_{}", std::process::id(), unique));
+        std::fs::create_dir_all(dir.join("players/data")).unwrap();
+        std::fs::write(dir.join("level.dat"), &buf).unwrap();
+        std::fs::write(
+            dir.join("players/data/0c10f220-e1d8-4f87-8b4e-7ad4d73f1a48.dat"),
+            &pdat,
+        )
+        .unwrap();
+
+        let locs = crate::SaveLoader::read_player_locations(&dir);
+        assert_eq!(locs.len(), 1);
+        assert_eq!(
+            locs[0].player_id.as_deref(),
+            Some("0c10f220-e1d8-4f87-8b4e-7ad4d73f1a48")
+        );
+        assert_eq!(locs[0].position, [31.5, 109.5, -68.5]);
+        assert_eq!(locs[0].dimension, "overworld");
 
         std::fs::remove_dir_all(&dir).unwrap();
     }
