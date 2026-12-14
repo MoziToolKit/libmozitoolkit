@@ -257,6 +257,48 @@ pub fn extract_skin_url_from_property_base64(base64_str: &str) -> Option<String>
         .map(|s| s.to_string())
 }
 
+/// Extracts raw inline PNG bytes from a base64 player-skin payload, when the payload embeds PNG
+/// bytes directly rather than referencing an external HTTP(S) URL.
+///
+/// Accepts:
+/// 1. `data:image/png;base64,<b64>` data URIs;
+/// 2. Raw base64-encoded PNG bytes (starting with the 8-byte PNG magic header);
+/// 3. Base64-encoded Mojang texture JSON whose `textures.SKIN.url` is a `data:image/png;base64,...` URI.
+pub fn extract_inline_png_from_base64(raw: &str) -> Option<Vec<u8>> {
+    const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    if let Some(b64_part) = strip_png_data_uri_prefix(trimmed) {
+        let decoded = decode_base64(b64_part.as_bytes())?;
+        return (decoded.len() >= PNG_MAGIC.len() && &decoded[..8] == PNG_MAGIC).then_some(decoded);
+    }
+
+    let decoded = decode_base64(trimmed.as_bytes())?;
+    if decoded.len() >= PNG_MAGIC.len() && &decoded[..8] == PNG_MAGIC {
+        return Some(decoded);
+    }
+
+    // Check whether a Mojang-style JSON payload carries a `data:image/png;base64,...` URL.
+    let json_str = std::str::from_utf8(&decoded).ok()?;
+    let val: serde_json::Value = serde_json::from_str(json_str).ok()?;
+    let url = val.get("textures")?.get("SKIN")?.get("url")?.as_str()?;
+    let b64_part = strip_png_data_uri_prefix(url.trim())?;
+    let png = decode_base64(b64_part.as_bytes())?;
+    (png.len() >= PNG_MAGIC.len() && &png[..8] == PNG_MAGIC).then_some(png)
+}
+
+#[inline]
+fn strip_png_data_uri_prefix(s: &str) -> Option<&str> {
+    let lower_prefix = s.get(..22)?;
+    if lower_prefix.eq_ignore_ascii_case("data:image/png;base64,") {
+        return Some(&s[22..]);
+    }
+    None
+}
+
 pub fn decode_base64(bytes: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
     let mut buf = 0u32;

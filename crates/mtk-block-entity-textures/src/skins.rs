@@ -50,6 +50,9 @@ impl BlockEntityTextures {
                 if *kind != SkullKind::Player {
                     continue;
                 }
+                if profile.inline_skin_png().is_some() {
+                    continue;
+                }
                 let skin_url = profile.skin_url.as_deref();
                 let uuid = profile.id.as_deref();
                 let name = profile.name.as_deref();

@@ -4,7 +4,7 @@
 
 ## 核心能力
 - 脱离 Minecraft 游戏客户端直接打开本地 Java 版存档，自动定位至玩家上次所在位置（`Data.Player` / `playerdata/*.dat`）或世界出生点。
-- **Distant Horizons / Horizon-Rust 启发的三级 LOD 流式引擎**：支持最高 **64 区块**视距；远/中景区块直接读取 `.mtkcache` 预烘焙 `average_color` 并采用标准 6 面体贪心合并（LOD 1 `1×1` / LOD 2 `2×2×2`，无图集采样、正交顶视零侧面顶点开销），近景（默认 `6` 区块可调）自动无缝升级为完整 `BakedModelDatabase` 实体模型 + Albedo/Overlay 图集双 Pass 渲染；严格仅加载视锥内区块，采用距离迟滞 LRU 缓存与并行单块容错 `.mca` 解码（消除空洞区块）。
+- **Distant Horizons / Horizon-Rust 启发的多级 LOD 流式引擎 + Core SSOT 近景管线**：支持最高 **128 区块**视距；远/中景区块直接读取 `.mtkcache` 预烘焙 `average_color` 并采用标准 6 面体贪心合并（无图集采样、正交顶视零侧面顶点开销），近景（LOD 0）与 Blender/WASM **完全共享同一套模型、CTM、动态实体与材质管线**（本地解算旗帜、装饰陶罐、画、物品展示框与地图、书架、`TransformedBlocks`；玩家头颅纯离线零联网，支持内嵌 Base64 PNG 与本地磁盘缓存命中，未命中按原版 UUID 奇偶规则确定性回退内置 Steve / Alex；默认关闭动态纹理动画以保证帧率，支持侧栏与 `--animated-textures` 可选开启）；严格仅加载视锥内区块，采用距离迟滞 LRU 缓存与并行单块容错 `.mca` 解码。
 - 100% 对齐 `Yefira` 模组端的选区样式与交互：`SelectionStyle` 精确青色/警示红选区框、拖拽实时亮绿双框预览、`Pos1/Pos2/Center` 红绿蓝金三轴 3D 实体箭头 Gizmo、清空选区（`X`）、`16×16×16` 预设选区（`C`）、聚焦选区（`V` / `F` / `Home`）、无选区时左键直接拖拽框选、`RMB / ESC` 取消拖拽、256 步 `Ctrl/Cmd+Z` 撤回重做历史栈。
 - Blender 风格导航（`MMB` 轨道、`Shift+MMB` 平移、`Ctrl+MMB`/滚轮缩放、`RMB+WASD/QE` 飞行）与 **3D 透视 ↔ 正交顶面** 一键切换（`T` / `Numpad 7`）+ **Y 轴顶部剖切（Y-Clip）**。
 - 支持从 Blender 宿主通过 `--session-stdin` 透传当前激活主题配色、`ui_scale` 与界面语言，并通过本地 JSONL IPC 执行显式 **`Apply`** / **`Apply & Close`** / **`Cancel`** 同步。

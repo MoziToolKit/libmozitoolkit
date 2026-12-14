@@ -177,8 +177,10 @@ fn resolve_atlas_binding(
         || texture.starts_with("minecraft:player/")
         || texture.starts_with("player/")
     {
+        let default_tex = mtk_resource::skin::default_player_skin_texture(Some(texture));
         atlas
-            .lookup_str("minecraft:entity/player/wide/steve")
+            .lookup_str(default_tex)
+            .or_else(|| atlas.lookup_str(mtk_resource::skin::DEFAULT_STEVE_SKIN_TEXTURE))
             .or_else(|| atlas.lookup_fallback())
     } else {
         atlas.lookup_fallback()

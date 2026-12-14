@@ -7,7 +7,6 @@ use glam::IVec3;
 use mtk_core::{ProgressCallback, ProgressThrottler};
 use mtk_model::skull::SkullKind;
 use mtk_model::BlockEntityData;
-use mtk_resource::skin::derive_skin_key;
 use mtk_texture::AtlasAddressMap;
 use mtk_voxel::{TexturePrepareOutcome, TextureResolveMode};
 use mtk_voxel_storage::VoxelStorage;
@@ -73,20 +72,27 @@ impl BlockEntityTextures {
 
                 match entity {
                     BlockEntityData::Skull { kind, profile, .. } if *kind == SkullKind::Player => {
-                        let (skin_url, uuid, name) = match profile {
-                            Some(profile) => (
-                                profile.skin_url.as_deref(),
-                                profile.id.as_deref(),
-                                profile.name.as_deref(),
-                            ),
-                            None => (None, None, None),
+                        let Some(profile) = profile else {
+                            continue;
                         };
-                        if skin_url.is_none() && uuid.is_none() && name.is_none() {
+                        let inline_png = profile.inline_skin_png();
+                        let skin_url = profile.skin_url.as_deref();
+                        let uuid = profile.id.as_deref();
+                        let name = profile.name.as_deref();
+                        if inline_png.is_none()
+                            && skin_url.is_none()
+                            && uuid.is_none()
+                            && name.is_none()
+                        {
                             continue;
                         }
 
-                        let key = derive_skin_key(skin_url, uuid, name);
-                        let hash = self.skin_resolver.resolve_skin_hash(skin_url, uuid, name);
+                        let key = profile.skin_key();
+                        let hash = if inline_png.is_some() {
+                            None
+                        } else {
+                            self.skin_resolver.resolve_skin_hash(skin_url, uuid, name)
+                        };
                         let primary = hash.clone().unwrap_or_else(|| key.clone());
 
                         if is_in_static_atlas(atlas, &primary) || is_in_static_atlas(atlas, &key) {
@@ -125,6 +131,25 @@ impl BlockEntityTextures {
                             continue;
                         }
 
+                        // Pure local inline base64 PNG skins resolve immediately without touching
+                        // disk caches or outbound network.
+                        if let Some(png) = inline_png {
+                            let alias_refs: Vec<&str> =
+                                aliases.iter().map(String::as_str).collect();
+                            if self
+                                .manager
+                                .add_skin_png_with_aliases(&primary, &alias_refs, &png)
+                                .is_ok()
+                            {
+                                newly_added = true;
+                                if let Some(loc) = self.manager.get_location(&primary) {
+                                    newly_added_slots.insert(loc);
+                                }
+                                dirty_coords.push(sec_coord);
+                            }
+                            continue;
+                        }
+
                         if let Some(png) =
                             self.skin_resolver.try_resolve_cached(skin_url, uuid, name)
                         {
@@ -142,7 +167,7 @@ impl BlockEntityTextures {
                                 dirty_coords.push(sec_coord);
                             }
 
-                            if mode == TextureResolveMode::Cached {
+                            if mode == TextureResolveMode::Cached && self.allow_network {
                                 let callback = self.on_resolved.clone();
                                 self.skin_resolver.check_and_queue_online_validation(
                                     uuid.map(str::to_string),
@@ -154,7 +179,7 @@ impl BlockEntityTextures {
                                     },
                                 );
                             }
-                        } else {
+                        } else if self.allow_network {
                             let entry = uncached.entry(primary.clone()).or_insert_with(|| {
                                 UnresolvedSkull {
                                     primary,

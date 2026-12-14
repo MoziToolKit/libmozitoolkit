@@ -18,21 +18,27 @@ use std::thread;
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use glam::{IVec3, Vec3};
 use libmtk::{build_render_scene, RenderBatch};
+use mtk_block_entity_textures::BlockEntityTextures;
 use mtk_core::constants::voxel::block_index;
 use mtk_core::{CoordinateSystem, WeldMode};
+use mtk_ctm::CtmSolver;
 use mtk_cull::FaceCuller;
 use mtk_material::{BiomeResolver, VanillaColormaps};
-use mtk_model::BakedModelDatabase;
+use mtk_model::{BakedModelDatabase, StaticEntityData};
 use mtk_package::AssetCacheReader;
 use mtk_save::{SaveBoxStreamLoader, SaveLoader};
-use mtk_texture::{AtlasAddressMap, RgbaBuffer};
+use mtk_texture::{
+    dynamic_chunk_texture_id, AtlasAddressMap, BannerBaker, RgbaBuffer, DYNAMIC_ATLAS_HEIGHT,
+    DYNAMIC_ATLAS_WIDTH,
+};
 use mtk_voxel::{
-    get_section_padded_array, scan_unknown_blocks_in_sections, MesherConfig, SectionMesher,
-    UnknownBlockStrategy, VoxelWorld,
+    get_section_padded_array, scan_unknown_blocks_in_sections, BlockEntityTextureProvider,
+    MesherConfig, SectionMesher, TextureResolveMode, UnknownBlockStrategy, VoxelWorld,
 };
 use mtk_voxel_storage::{SectionStorage, VoxelStorage};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
+use xxhash_rust::xxh64::xxh64;
 
 use crate::camera::Frustum;
 use crate::lod_mesher::{mesh_tile_clip_cap, mesh_tile_lod, LodLevel, LodMeshData};
@@ -48,19 +54,23 @@ pub const MAX_RENDER_RADIUS_CHUNKS: i32 = 128;
 /// Maximum near-detail (LOD 0 full model + atlas) radius in chunks around the camera eye.
 pub const MAX_DETAIL_RADIUS_CHUNKS: i32 = 16;
 
-/// Preloaded asset bundle read once from `.mtkcache` (albedo & overlay atlases only).
+/// Preloaded asset bundle read once from `.mtkcache` (albedo & overlay atlases, CTM, banners, paintings).
 pub struct SelectorAssets {
     pub model_db: Option<Arc<BakedModelDatabase>>,
     pub atlas_map: Option<Arc<AtlasAddressMap>>,
     pub biome_resolver: Option<Arc<BiomeResolver>>,
     pub colormaps: Option<Arc<VanillaColormaps>>,
+    pub ctm_solver: Option<Arc<CtmSolver>>,
+    pub painting_variants: Option<Arc<HashMap<String, (u8, u8, String)>>>,
+    pub banner_baker: Option<BannerBaker>,
     pub target_data_version: Option<i32>,
     /// Decoded RGBA8 albedo & overlay atlas textures keyed by chunk ID.
     pub atlas_textures: HashMap<String, RgbaBuffer>,
 }
 
 impl SelectorAssets {
-    /// Loads models, atlas mapping, biome resolver, colormaps, and Albedo/Overlay textures from `.mtkcache`.
+    /// Loads models, atlas mapping, biome resolver, colormaps, CTM rules, painting variants,
+    /// banner baker, and Albedo/Overlay textures from `.mtkcache`.
     pub fn load_from_cache(cache_path: Option<&Path>) -> Self {
         let Some(path) = cache_path else {
             return Self::empty();
@@ -77,6 +87,9 @@ impl SelectorAssets {
         let atlas_map = reader.load_atlas_mapping().ok().map(Arc::new);
         let biome_resolver = reader.load_biome_resolver().ok().map(Arc::new);
         let colormaps = reader.load_colormaps().ok().flatten();
+        let ctm_solver = reader.load_ctm_solver().ok().flatten().map(Arc::new);
+        let painting_variants = reader.load_painting_variants().ok().flatten().map(Arc::new);
+        let banner_baker = reader.load_banner_baker().ok();
 
         // Only decode albedo & overlay atlas PNGs; skip PBR normal/ORM/aux to minimize startup time & VRAM.
         let mut atlas_textures = HashMap::new();
@@ -99,6 +112,9 @@ impl SelectorAssets {
             atlas_map,
             biome_resolver,
             colormaps,
+            ctm_solver,
+            painting_variants,
+            banner_baker,
             target_data_version,
             atlas_textures,
         }
@@ -110,6 +126,9 @@ impl SelectorAssets {
             atlas_map: None,
             biome_resolver: None,
             colormaps: None,
+            ctm_solver: None,
+            painting_variants: None,
+            banner_baker: None,
             target_data_version: None,
             atlas_textures: HashMap::new(),
         }
@@ -155,6 +174,9 @@ pub struct StreamedTile {
     pub payload: StreamedTilePayload,
     pub heightmap: Option<TileHeightmap>,
     pub unknown_states: Option<Vec<String>>,
+    /// Newly baked or updated runtime dynamic atlas chunks (`dynamic/chunk_<id>.png`) to upload
+    /// before binding this tile's Near batches.
+    pub dynamic_atlases: Vec<(String, RgbaBuffer)>,
 }
 
 /// View snapshot driving strict viewport-footprint streaming & camera-eye LOD tier selection.
@@ -174,6 +196,8 @@ pub struct StreamViewParams {
     pub ortho_half_height: f32,
     /// Active Y-clip ceiling cut (`Some(y)` triggers solid cross-section cap streaming at `y`).
     pub y_clip: Option<i32>,
+    /// Optional animated texture routing for Near tiles (default `false` for maximum throughput).
+    pub enable_animated_textures: bool,
 }
 
 /// Commands sent from UI/main thread to the background chunk streamer.
@@ -255,35 +279,35 @@ pub struct ChunkStreamer {
     last_ortho_state: (bool, i32),
     last_viewport_xz: Option<(f32, f32, f32, f32)>,
     last_y_clip: Option<i32>,
+    last_animated_textures: bool,
     /// Fast terrain heightmaps for instant raycast picking.
     pub heightmaps: HashMap<(i32, i32), TileHeightmap>,
 }
 
+/// Asset handles transferred to the background streaming worker.
+pub struct StreamerAssets {
+    pub model_db: Option<Arc<BakedModelDatabase>>,
+    pub atlas_map: Option<Arc<AtlasAddressMap>>,
+    pub biome_resolver: Option<Arc<BiomeResolver>>,
+    pub colormaps: Option<Arc<VanillaColormaps>>,
+    pub ctm_solver: Option<Arc<CtmSolver>>,
+    pub painting_variants: Option<Arc<HashMap<String, (u8, u8, String)>>>,
+    pub banner_baker: Option<BannerBaker>,
+    pub skin_cache_dir: Option<PathBuf>,
+    pub target_data_version: Option<i32>,
+    pub enable_animated_textures: bool,
+}
+
 impl ChunkStreamer {
-    pub fn spawn(
-        world_dir: PathBuf,
-        model_db: Option<Arc<BakedModelDatabase>>,
-        atlas_map: Option<Arc<AtlasAddressMap>>,
-        biome_resolver: Option<Arc<BiomeResolver>>,
-        colormaps: Option<Arc<VanillaColormaps>>,
-        target_data_version: Option<i32>,
-    ) -> Self {
+    pub fn spawn(world_dir: PathBuf, assets: StreamerAssets) -> Self {
         let (cmd_tx, cmd_rx) = unbounded::<StreamCommand>();
         let (tile_tx, tile_rx) = unbounded::<StreamedTile>();
+        let initial_anim = assets.enable_animated_textures;
 
         let _ = thread::Builder::new()
             .name("mtk-selector-chunks".to_string())
             .spawn(move || {
-                worker_loop(
-                    world_dir,
-                    model_db,
-                    atlas_map,
-                    biome_resolver,
-                    colormaps,
-                    target_data_version,
-                    cmd_rx,
-                    tile_tx,
-                );
+                worker_loop(world_dir, assets, cmd_rx, tile_tx);
             });
 
         Self {
@@ -299,6 +323,7 @@ impl ChunkStreamer {
             last_ortho_state: (false, 0),
             last_viewport_xz: None,
             last_y_clip: None,
+            last_animated_textures: initial_anim,
             heightmaps: HashMap::new(),
         }
     }
@@ -326,6 +351,7 @@ impl ChunkStreamer {
         });
 
         let y_clip_changed = self.last_y_clip != params.y_clip;
+        let anim_changed = self.last_animated_textures != params.enable_animated_textures;
 
         if !dim_changed
             && !moved_enough
@@ -333,6 +359,7 @@ impl ChunkStreamer {
             && !ortho_changed
             && !viewport_changed
             && !y_clip_changed
+            && !anim_changed
             && self.last_radius == params.radius_chunks
             && self.last_detail_radius == params.detail_radius_chunks
         {
@@ -351,6 +378,7 @@ impl ChunkStreamer {
         self.last_ortho_state = (params.top_down_ortho, ortho_bucket);
         self.last_viewport_xz = Some(vp);
         self.last_y_clip = params.y_clip;
+        self.last_animated_textures = params.enable_animated_textures;
 
         let _ = self.cmd_tx.send(StreamCommand::UpdateView {
             generation: self.generation,
@@ -464,17 +492,25 @@ struct TileJob {
     kind: JobKind,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn worker_loop(
     world_dir: PathBuf,
-    model_db: Option<Arc<BakedModelDatabase>>,
-    atlas_map: Option<Arc<AtlasAddressMap>>,
-    biome_resolver: Option<Arc<BiomeResolver>>,
-    colormaps: Option<Arc<VanillaColormaps>>,
-    target_data_version: Option<i32>,
+    assets: StreamerAssets,
     cmd_rx: Receiver<StreamCommand>,
     tile_tx: Sender<StreamedTile>,
 ) {
+    let StreamerAssets {
+        model_db,
+        atlas_map,
+        biome_resolver,
+        colormaps,
+        ctm_solver,
+        painting_variants,
+        banner_baker,
+        skin_cache_dir,
+        target_data_version,
+        enable_animated_textures: initial_animated,
+    } = assets;
+
     let culler = FaceCuller::default();
     let lod_resolver = Arc::new(LodPaletteResolver::new(
         model_db.clone(),
@@ -482,7 +518,23 @@ fn worker_loop(
         biome_resolver.clone(),
         colormaps.clone(),
     ));
-    let mesher_config = MesherConfig {
+
+    // Offline-only Core block-entity texture provider (banners baked locally, inline base64 PNG
+    // skins decoded locally, local skin_cache_dir hits loaded, zero outbound network requests).
+    let mut block_textures = BlockEntityTextures::default();
+    block_textures.set_allow_network(false);
+    if let Some(dir) = skin_cache_dir {
+        block_textures.set_skin_cache_dir(Some(dir));
+    }
+    if let Some(baker) = banner_baker {
+        block_textures.set_banner_baker(baker);
+    }
+
+    let mut live_atlas_map: Option<AtlasAddressMap> = atlas_map.as_deref().cloned();
+    let mut current_atlas_arc: Option<Arc<AtlasAddressMap>> = atlas_map;
+    let mut uploaded_dynamic_hashes: FxHashMap<u16, u64> = FxHashMap::default();
+
+    let mut mesher_config = MesherConfig {
         coordinate_system: CoordinateSystem::Minecraft,
         origin_centered: false,
         weld_mode: WeldMode::None,
@@ -490,28 +542,34 @@ fn worker_loop(
         enable_ao: true,
         deduplicate_coplanar_faces: false,
         mesh_fluids: true,
-        ctm_solver: None,
-        atlas_address_map: atlas_map.clone(),
-        biome_resolver: biome_resolver.clone(),
-        colormaps: colormaps.clone(),
+        ctm_solver,
+        atlas_address_map: current_atlas_arc.clone(),
+        biome_resolver,
+        colormaps,
         custom_aliases: None,
-        painting_variants: None,
-        enable_alternate_blocks: false,
-        enable_random_offsets: false,
-        enable_animated_textures: false,
+        painting_variants,
+        enable_alternate_blocks: true,
+        enable_random_offsets: true,
+        enable_animated_textures: initial_animated,
         unknown_block_strategy: UnknownBlockStrategy::FallbackCube,
-        smooth_biome_blend: false,
+        smooth_biome_blend: true,
         enable_greedy_meshing: true,
     };
 
     let mut active_gen: u64 = 0;
     let mut active_dim = String::new();
+    let mut active_animated = initial_animated;
     let mut loader: Option<SaveBoxStreamLoader> = None;
     let mut existing_regions: Option<FxHashSet<(i32, i32)>> = None;
 
     // Zero-copy shared decoded chunk sections (`(cx, cz)` -> `Arc<Vec<Arc<SectionStorage>>>`).
     let mut decoded_chunks: FxHashMap<(i32, i32), Arc<Vec<Arc<SectionStorage>>>> =
         FxHashMap::default();
+    // Lazily decoded Near-only static entities (`entities/*.mca`: paintings, item frames).
+    let mut decoded_entities: FxHashMap<(i32, i32), Arc<Vec<StaticEntityData>>> =
+        FxHashMap::default();
+    // Cached decoded 128×128 filled maps referenced by Near item frames.
+    let mut loaded_maps: FxHashMap<i32, Vec<u8>> = FxHashMap::default();
     let mut decoded_order: VecDeque<(i32, i32)> = VecDeque::new();
     let mut tile_states: FxHashMap<(i32, i32), TileBuildState> = FxHashMap::default();
     let mut queue: VecDeque<TileJob> = VecDeque::new();
@@ -568,6 +626,7 @@ fn worker_loop(
                     active_gen = generation;
                     active_dim = params.dimension.clone();
                     decoded_chunks.clear();
+                    decoded_entities.clear();
                     decoded_order.clear();
                     tile_states.clear();
                     existing_regions = discover_existing_mca_regions(&world_dir, &params.dimension);
@@ -579,6 +638,14 @@ fn worker_loop(
                         target_data_version,
                     )
                     .ok();
+                }
+
+                if params.enable_animated_textures != active_animated {
+                    active_animated = params.enable_animated_textures;
+                    mesher_config.enable_animated_textures = active_animated;
+                    for st in tile_states.values_mut() {
+                        st.has_near = false;
+                    }
                 }
 
                 rebuild_strict_frustum_queue(
@@ -662,6 +729,7 @@ fn worker_loop(
                 while decoded_order.len() > MAX_DECODED_CHUNKS {
                     if let Some(evict) = decoded_order.pop_front() {
                         decoded_chunks.remove(&evict);
+                        decoded_entities.remove(&evict);
                     }
                 }
             }
@@ -696,6 +764,7 @@ fn worker_loop(
                             payload: StreamedTilePayload::ClipCap { clip_y, mesh },
                             heightmap: None,
                             unknown_states: None,
+                            dynamic_atlases: Vec::new(),
                         }
                     })
                     .collect()
@@ -745,6 +814,114 @@ fn worker_loop(
             while decoded_order.len() > MAX_DECODED_CHUNKS {
                 if let Some(evict) = decoded_order.pop_front() {
                     decoded_chunks.remove(&evict);
+                    decoded_entities.remove(&evict);
+                }
+            }
+        }
+
+        // For LOD 0 (`Near`) batches only: lazily decode static entities (`entities/*.mca`) and
+        // filled maps (`data/map_*.dat`), then run Core `BlockEntityTextures::prepare` once so
+        // banners, inline base64 PNG / locally cached player heads, and maps use the exact same
+        // dynamic atlas pipeline as Blender/WASM without touching distant LOD 1/2/3 throughput.
+        let mut pending_dynamic_atlases: Vec<(String, RgbaBuffer)> = Vec::new();
+        if first_tag == 2 {
+            let mut missing_ent_chunks: Vec<(i32, i32)> = Vec::new();
+            let mut ent_seen: FxHashSet<(i32, i32)> = FxHashSet::default();
+            for job in &batch {
+                let base_cx = job.tx * TILE_CHUNKS;
+                let base_cz = job.tz * TILE_CHUNKS;
+                for cz in base_cz..(base_cz + TILE_CHUNKS) {
+                    for cx in base_cx..(base_cx + TILE_CHUNKS) {
+                        if !decoded_entities.contains_key(&(cx, cz)) && ent_seen.insert((cx, cz)) {
+                            missing_ent_chunks.push((cx, cz));
+                        }
+                    }
+                }
+            }
+            if !missing_ent_chunks.is_empty() {
+                let (ent_by_chunk, new_maps) =
+                    stream_loader.load_chunk_entities_and_maps(&missing_ent_chunks);
+                for (coord, ents) in ent_by_chunk {
+                    decoded_entities.insert(coord, Arc::new(ents));
+                }
+                for (map_id, rgba8) in new_maps {
+                    loaded_maps.insert(map_id, rgba8);
+                }
+            }
+
+            if let Some(ref mut atlas_mut) = live_atlas_map {
+                let mut prep_storage = VoxelStorage::new();
+                let mut prep_coords: Vec<IVec3> = Vec::new();
+                let mut referenced_maps: FxHashSet<i32> = FxHashSet::default();
+                for job in &batch {
+                    let base_cx = job.tx * TILE_CHUNKS;
+                    let base_cz = job.tz * TILE_CHUNKS;
+                    for cz in base_cz..(base_cz + TILE_CHUNKS) {
+                        for cx in base_cx..(base_cx + TILE_CHUNKS) {
+                            if let Some(secs) = decoded_chunks.get(&(cx, cz)) {
+                                for sec in secs.iter() {
+                                    if !sec.block_entities.is_empty() {
+                                        prep_coords.push(sec.coord);
+                                        prep_storage.sections.insert(sec.coord, (**sec).clone());
+                                    }
+                                }
+                            }
+                            if let Some(ents) = decoded_entities.get(&(cx, cz)) {
+                                for se in ents.iter() {
+                                    if let mtk_model::StaticEntityKind::ItemFrame {
+                                        item: Some(ref framed),
+                                        ..
+                                    } = se.kind
+                                    {
+                                        if let Some(mid) = framed.map_id {
+                                            referenced_maps.insert(mid);
+                                        }
+                                    }
+                                    let sec_coord = IVec3::new(
+                                        se.block_pos[0].div_euclid(16),
+                                        se.block_pos[1].div_euclid(16),
+                                        se.block_pos[2].div_euclid(16),
+                                    );
+                                    if !prep_storage.sections.contains_key(&sec_coord) {
+                                        prep_coords.push(sec_coord);
+                                    }
+                                    prep_storage.add_static_entity(se.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+                for map_id in referenced_maps {
+                    if let Some(rgba8) = loaded_maps.get(&map_id) {
+                        prep_storage.set_filled_map(map_id, rgba8.clone());
+                    }
+                }
+
+                let outcome = block_textures.prepare(
+                    &mut prep_storage,
+                    atlas_mut,
+                    Some(&prep_coords),
+                    TextureResolveMode::Cached,
+                    None,
+                );
+                if outcome.atlas_changed {
+                    let next_arc = Arc::new(atlas_mut.clone());
+                    mesher_config.atlas_address_map = Some(Arc::clone(&next_arc));
+                    current_atlas_arc = Some(next_arc);
+                }
+                for (cid, rgba) in block_textures.atlases() {
+                    let hash = xxh64(rgba, 0);
+                    if uploaded_dynamic_hashes.get(&cid) != Some(&hash) {
+                        uploaded_dynamic_hashes.insert(cid, hash);
+                        pending_dynamic_atlases.push((
+                            dynamic_chunk_texture_id(cid),
+                            RgbaBuffer {
+                                width: DYNAMIC_ATLAS_WIDTH,
+                                height: DYNAMIC_ATLAS_HEIGHT,
+                                pixels: rgba.to_vec(),
+                            },
+                        ));
+                    }
                 }
             }
         }
@@ -757,6 +934,7 @@ fn worker_loop(
                 let base_cz = job.tz * TILE_CHUNKS;
                 let mut neighborhood: FxHashMap<IVec3, Arc<SectionStorage>> = FxHashMap::default();
                 let mut target_coords: Vec<IVec3> = Vec::new();
+                let mut tile_entities: Vec<StaticEntityData> = Vec::new();
                 let need_heightmap = !tile_states.contains_key(&(job.tx, job.tz));
 
                 for cz in (base_cz - 1)..=(base_cz + TILE_CHUNKS) {
@@ -773,86 +951,111 @@ fn worker_loop(
                                 }
                             }
                         }
+                        if is_inner && job.kind == JobKind::Lod(LodLevel::Near) {
+                            if let Some(ents) = decoded_entities.get(&(cx, cz)) {
+                                tile_entities.extend(ents.iter().cloned());
+                            }
+                        }
                     }
                 }
-                (job, target_coords, neighborhood, need_heightmap)
+                (
+                    job,
+                    target_coords,
+                    neighborhood,
+                    tile_entities,
+                    need_heightmap,
+                )
             })
             .collect();
 
-        let built_results: Vec<StreamedTile> = mtk_core::threading::install(|| {
+        let atlas_ref = current_atlas_arc.as_deref();
+        let mut built_results: Vec<StreamedTile> = mtk_core::threading::install(|| {
             job_inputs
                 .into_par_iter()
-                .map(|(job, target_coords, neighborhood, need_heightmap)| {
-                    let heightmap = if need_heightmap {
-                        let mut hm = vec![i16::MIN; (TILE_BLOCKS * TILE_BLOCKS) as usize];
-                        for &coord in &target_coords {
-                            if let Some(sec) = neighborhood.get(&coord) {
-                                update_tile_heightmap(&mut hm, job.tx, job.tz, coord, sec);
+                .map(
+                    |(job, target_coords, neighborhood, tile_entities, need_heightmap)| {
+                        let heightmap = if need_heightmap {
+                            let mut hm = vec![i16::MIN; (TILE_BLOCKS * TILE_BLOCKS) as usize];
+                            for &coord in &target_coords {
+                                if let Some(sec) = neighborhood.get(&coord) {
+                                    update_tile_heightmap(&mut hm, job.tx, job.tz, coord, sec);
+                                }
                             }
-                        }
-                        Some(TileHeightmap {
+                            Some(TileHeightmap {
+                                tx: job.tx,
+                                tz: job.tz,
+                                max_y: hm,
+                            })
+                        } else {
+                            None
+                        };
+
+                        let unknown_states = if need_heightmap {
+                            if let (Some(mdb), Some(amap)) = (model_db.as_deref(), atlas_ref) {
+                                let secs: Vec<&SectionStorage> = target_coords
+                                    .iter()
+                                    .filter_map(|c| neighborhood.get(c).map(Arc::as_ref))
+                                    .collect();
+                                Some(scan_unknown_blocks_in_sections(
+                                    secs,
+                                    Some(mdb),
+                                    Some(amap),
+                                    None,
+                                ))
+                            } else {
+                                Some(Vec::new())
+                            }
+                        } else {
+                            None
+                        };
+
+                        let payload = match job.kind {
+                            JobKind::Lod(LodLevel::Near) => {
+                                let batches = build_near_batches(
+                                    &target_coords,
+                                    &neighborhood,
+                                    &tile_entities,
+                                    &culler,
+                                    model_db.as_deref(),
+                                    atlas_ref,
+                                    &mesher_config,
+                                );
+                                StreamedTilePayload::Near(batches)
+                            }
+                            JobKind::Lod(lod) => {
+                                let mesh = mesh_tile_lod(
+                                    &target_coords,
+                                    &neighborhood,
+                                    &lod_resolver,
+                                    lod,
+                                );
+                                StreamedTilePayload::Lod { level: lod, mesh }
+                            }
+                            JobKind::ClipCap(clip_y) => StreamedTilePayload::ClipCap {
+                                clip_y,
+                                mesh: LodMeshData::default(),
+                            },
+                        };
+
+                        StreamedTile {
+                            generation: active_gen,
                             tx: job.tx,
                             tz: job.tz,
-                            max_y: hm,
-                        })
-                    } else {
-                        None
-                    };
-
-                    let unknown_states = if need_heightmap {
-                        if let (Some(mdb), Some(amap)) = (model_db.as_deref(), atlas_map.as_deref())
-                        {
-                            let secs: Vec<&SectionStorage> = target_coords
-                                .iter()
-                                .filter_map(|c| neighborhood.get(c).map(Arc::as_ref))
-                                .collect();
-                            Some(scan_unknown_blocks_in_sections(
-                                secs,
-                                Some(mdb),
-                                Some(amap),
-                                None,
-                            ))
-                        } else {
-                            Some(Vec::new())
+                            payload,
+                            heightmap,
+                            unknown_states,
+                            dynamic_atlases: Vec::new(),
                         }
-                    } else {
-                        None
-                    };
-
-                    let payload = match job.kind {
-                        JobKind::Lod(LodLevel::Near) => {
-                            let batches = build_near_batches(
-                                &target_coords,
-                                &neighborhood,
-                                &culler,
-                                model_db.as_deref(),
-                                atlas_map.as_deref(),
-                                &mesher_config,
-                            );
-                            StreamedTilePayload::Near(batches)
-                        }
-                        JobKind::Lod(lod) => {
-                            let mesh =
-                                mesh_tile_lod(&target_coords, &neighborhood, &lod_resolver, lod);
-                            StreamedTilePayload::Lod { level: lod, mesh }
-                        }
-                        JobKind::ClipCap(clip_y) => StreamedTilePayload::ClipCap {
-                            clip_y,
-                            mesh: LodMeshData::default(),
-                        },
-                    };
-
-                    StreamedTile {
-                        generation: active_gen,
-                        tx: job.tx,
-                        tz: job.tz,
-                        payload,
-                        heightmap,
-                        unknown_states,
-                    }
-                })
+                    },
+                )
                 .collect()
         });
+
+        if !pending_dynamic_atlases.is_empty() {
+            if let Some(first) = built_results.first_mut() {
+                first.dynamic_atlases = pending_dynamic_atlases;
+            }
+        }
 
         for tile in built_results {
             let entry = tile_states.entry((tile.tx, tile.tz)).or_default();
@@ -1095,21 +1298,35 @@ fn job_still_needed(job: &TileJob, tile_states: &FxHashMap<(i32, i32), TileBuild
 fn build_near_batches(
     target_coords: &[IVec3],
     neighborhood: &FxHashMap<IVec3, Arc<SectionStorage>>,
+    tile_entities: &[StaticEntityData],
     culler: &FaceCuller,
     model_db: Option<&BakedModelDatabase>,
     atlas_map: Option<&AtlasAddressMap>,
     config: &MesherConfig,
 ) -> Vec<RenderBatch> {
-    if target_coords.is_empty() {
+    if target_coords.is_empty() && tile_entities.is_empty() {
         return Vec::new();
     }
     let mut tmp_storage = VoxelStorage::new();
     for (&coord, sec) in neighborhood {
         tmp_storage.sections.insert(coord, (**sec).clone());
     }
+    let mut extra_coords: Vec<IVec3> = Vec::new();
+    for se in tile_entities {
+        let sec_coord = IVec3::new(
+            se.block_pos[0].div_euclid(16),
+            se.block_pos[1].div_euclid(16),
+            se.block_pos[2].div_euclid(16),
+        );
+        if !target_coords.contains(&sec_coord) && !extra_coords.contains(&sec_coord) {
+            extra_coords.push(sec_coord);
+        }
+        tmp_storage.add_static_entity(se.clone());
+    }
 
     let padded: Vec<_> = target_coords
         .iter()
+        .chain(extra_coords.iter())
         .map(|&coord| get_section_padded_array(&tmp_storage, coord))
         .collect();
 
@@ -1228,6 +1445,7 @@ mod tests {
             top_down_ortho: false,
             ortho_half_height: cam.ortho_half_height(),
             y_clip: None,
+            enable_animated_textures: false,
         };
 
         let mut queue = VecDeque::new();

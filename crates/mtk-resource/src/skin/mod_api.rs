@@ -86,3 +86,56 @@ pub fn derive_skin_key(skin_url: Option<&str>, uuid: Option<&str>, name: Option<
 
     "default_steve".to_string()
 }
+
+/// Built-in default vanilla Steve texture resource key.
+pub const DEFAULT_STEVE_SKIN_TEXTURE: &str = "minecraft:entity/player/wide/steve";
+/// Built-in default vanilla Alex texture resource key.
+pub const DEFAULT_ALEX_SKIN_TEXTURE: &str = "minecraft:entity/player/slim/alex";
+
+/// Deterministically selects between the built-in vanilla Steve and Alex player-skin textures
+/// for an unresolved player head texture key or UUID.
+///
+/// Follows Minecraft's classic UUID parity rule (`((msb >> 32) ^ msb ^ (lsb >> 32) ^ lsb) & 1`
+/// selects Alex; even selects Steve). Bare or `"default_steve"` references always select Steve.
+pub fn default_player_skin_texture(key_or_uuid: Option<&str>) -> &'static str {
+    let Some(raw) = key_or_uuid else {
+        return DEFAULT_STEVE_SKIN_TEXTURE;
+    };
+    let trimmed = raw
+        .trim()
+        .strip_prefix("minecraft:skin/")
+        .or_else(|| raw.trim().strip_prefix("skin/"))
+        .or_else(|| raw.trim().strip_prefix("minecraft:player/"))
+        .or_else(|| raw.trim().strip_prefix("player/"))
+        .unwrap_or(raw.trim());
+
+    if trimmed.is_empty() || trimmed == "default_steve" || trimmed == "steve" {
+        return DEFAULT_STEVE_SKIN_TEXTURE;
+    }
+    if trimmed == "alex" {
+        return DEFAULT_ALEX_SKIN_TEXTURE;
+    }
+
+    let uuid_candidate = trimmed.strip_prefix("uuid_").unwrap_or(trimmed);
+    let cleaned_uuid = clean_uuid(uuid_candidate);
+    if cleaned_uuid.len() == 32 && cleaned_uuid.chars().all(|c| c.is_ascii_hexdigit()) {
+        if let (Ok(msb), Ok(lsb)) = (
+            u64::from_str_radix(&cleaned_uuid[0..16], 16),
+            u64::from_str_radix(&cleaned_uuid[16..32], 16),
+        ) {
+            let java_hash = (msb >> 32) ^ msb ^ (lsb >> 32) ^ lsb;
+            return if (java_hash & 1) == 1 {
+                DEFAULT_ALEX_SKIN_TEXTURE
+            } else {
+                DEFAULT_STEVE_SKIN_TEXTURE
+            };
+        }
+    }
+
+    let h = xxh64(trimmed.as_bytes(), 0);
+    if (h & 1) == 1 {
+        DEFAULT_ALEX_SKIN_TEXTURE
+    } else {
+        DEFAULT_STEVE_SKIN_TEXTURE
+    }
+}

@@ -5,7 +5,7 @@
 
 struct CameraUniform {
     view_proj: mat4x4<f32>,
-    // x: y_clip_enabled (0 or 1), y: y_clip_max + 1.0, z: top_down_only (0 or 1), w: reserved
+    // x: y_clip_enabled (0 or 1), y: y_clip_max + 1.0, z: top_down_only (0 or 1), w: elapsed_secs
     flags: vec4<f32>,
 };
 
@@ -26,6 +26,7 @@ struct VertexIn {
     @location(3) color_ao: vec4<f32>,      // linear tint rgb + baked ao
     @location(4) tint_weights: vec2<f32>,  // base tint factor, overlay tint factor
     @location(5) uv_transform: vec4<f32>,  // greedy tile [u_min, v_min, u_size, v_size]
+    @location(6) anim_params: vec4<f32>,   // [total_frames, frametime, interp, step_v]
 };
 
 struct VertexOut {
@@ -36,6 +37,7 @@ struct VertexOut {
     @location(3) color_ao: vec4<f32>,
     @location(4) tint_weights: vec2<f32>,
     @location(5) uv_transform: vec4<f32>,
+    @location(6) anim_params: vec4<f32>,
 };
 
 @vertex
@@ -48,6 +50,7 @@ fn vs_main(v: VertexIn) -> VertexOut {
     out.color_ao = v.color_ao;
     out.tint_weights = v.tint_weights;
     out.uv_transform = v.uv_transform;
+    out.anim_params = v.anim_params;
     return out;
 }
 
@@ -66,9 +69,29 @@ fn shade_voxel(in: VertexOut) -> vec4<f32> {
     let ddx = dpdx(uv_grad);
     let ddy = dpdy(uv_grad);
 
-    let sample_uv = resolve_atlas_uv(in.uv, in.uv_transform);
-    let base_sample = textureSampleGrad(t_albedo, s_atlas, sample_uv, ddx, ddy);
-    let overlay_sample = textureSampleGrad(t_overlay, s_atlas, sample_uv, ddx, ddy);
+    let base_uv = resolve_atlas_uv(in.uv, in.uv_transform);
+    var curr_uv = base_uv;
+    var next_uv = base_uv;
+    var blend_fac = 0.0;
+    if (in.anim_params.x > 1.0 && in.anim_params.w > 0.0) {
+        let total_frames = in.anim_params.x;
+        let frametime = max(in.anim_params.y, 1.0);
+        let phase = (u_cam.flags.w * 20.0) / frametime;
+        let curr_frame = floor(phase) - floor(floor(phase) / total_frames) * total_frames;
+        let next_frame = (curr_frame + 1.0) - floor((curr_frame + 1.0) / total_frames) * total_frames;
+        blend_fac = fract(phase) * in.anim_params.z;
+        curr_uv = vec2<f32>(base_uv.x, base_uv.y + curr_frame * in.anim_params.w);
+        next_uv = vec2<f32>(base_uv.x, base_uv.y + next_frame * in.anim_params.w);
+    }
+
+    var base_sample = textureSampleGrad(t_albedo, s_atlas, curr_uv, ddx, ddy);
+    var overlay_sample = textureSampleGrad(t_overlay, s_atlas, curr_uv, ddx, ddy);
+    if (blend_fac > 0.001) {
+        let next_base = textureSampleGrad(t_albedo, s_atlas, next_uv, ddx, ddy);
+        let next_ov = textureSampleGrad(t_overlay, s_atlas, next_uv, ddx, ddy);
+        base_sample = mix(base_sample, next_base, blend_fac);
+        overlay_sample = mix(overlay_sample, next_ov, blend_fac);
+    }
 
     let alpha = max(base_sample.a, overlay_sample.a);
 

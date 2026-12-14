@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 
+use mtk_core::constants::atlas::DEFAULT_DYNAMIC_MAPS_CHUNK_ID;
 use mtk_core::quantize_normal;
-use mtk_texture::{dynamic_chunk_texture_id, AtlasChunkMeta, DEFAULT_DYNAMIC_ENTITIES_CHUNK_ID};
+use mtk_texture::{dynamic_chunk_texture_id, AtlasChunkMeta};
 
 use super::RenderBatch;
 use mtk_package::chunks;
@@ -246,7 +247,7 @@ fn resolve_chunk_textures(
     Option<String>,
     bool,
 ) {
-    if chunk_id >= DEFAULT_DYNAMIC_ENTITIES_CHUNK_ID as i32 {
+    if chunk_id >= DEFAULT_DYNAMIC_MAPS_CHUNK_ID as i32 {
         return (
             Some(dynamic_chunk_texture_id(chunk_id as u16)),
             None,
@@ -286,4 +287,30 @@ fn resolve_chunk_textures(
     }
 
     (albedo, overlay, normal, orm, aux, meta.is_animated)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_chunk_textures_routes_both_dynamic_maps_and_entities_chunks() {
+        let (map_albedo, _, _, _, _, map_anim) =
+            resolve_chunk_textures(DEFAULT_DYNAMIC_MAPS_CHUNK_ID as i32, None);
+        assert_eq!(
+            map_albedo.as_deref(),
+            Some("dynamic/chunk_65504.png"),
+            "0xFFE0 filled map chunk must resolve to dynamic texture ID"
+        );
+        assert!(!map_anim);
+
+        let (ent_albedo, _, _, _, _, ent_anim) =
+            resolve_chunk_textures(mtk_texture::DEFAULT_DYNAMIC_ENTITIES_CHUNK_ID as i32, None);
+        assert_eq!(
+            ent_albedo.as_deref(),
+            Some("dynamic/chunk_65520.png"),
+            "0xFFF0 dynamic entity chunk must resolve to dynamic texture ID"
+        );
+        assert!(!ent_anim);
+    }
 }

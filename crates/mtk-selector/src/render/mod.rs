@@ -286,6 +286,11 @@ impl SelectorRenderer {
         })
     }
 
+    pub fn upsert_dynamic_texture(&mut self, name: &str, buf: &RgbaBuffer) {
+        self.voxel_pass
+            .upsert_texture(&self.device, &self.queue, name, buf);
+    }
+
     pub fn upload_tile_near(&mut self, tx: i32, tz: i32, batches: Vec<libmtk::RenderBatch>) {
         self.voxel_pass
             .upload_tile_near(&self.device, tx, tz, batches);
@@ -454,6 +459,7 @@ impl SelectorRenderer {
         egui_ctx: &egui::Context,
         full_output: egui::FullOutput,
         pixels_per_point: f32,
+        elapsed_secs: f32,
     ) -> Result<(), wgpu::SurfaceError> {
         let vp = camera.view_proj(self.aspect());
         let cam_uniform = CameraUniform {
@@ -467,7 +473,11 @@ impl SelectorRenderer {
                 } else {
                     0.0
                 },
-                1.0,
+                if state.config.enable_animated_textures {
+                    elapsed_secs
+                } else {
+                    0.0
+                },
             ],
         };
         self.queue

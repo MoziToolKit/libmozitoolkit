@@ -362,4 +362,118 @@ impl SaveBoxStreamLoader {
         }
         out
     }
+
+    /// Fault-isolated decoder for static entities (`entities/*.mca`, with pre-1.17 fallback to
+    /// `region/*.mca`) and newly referenced filled maps (`data/map_<id>.dat`).
+    ///
+    /// Intended for progressive viewport streaming (e.g. `mtk-selector` LOD 0 `Near` upgrades)
+    /// where distant LOD tiers skip entity files completely and only nearby chunks load paintings,
+    /// item frames, and filled maps.
+    pub fn load_chunk_entities_and_maps(
+        &mut self,
+        chunks: &[(i32, i32)],
+    ) -> (
+        HashMap<(i32, i32), Vec<mtk_model::StaticEntityData>>,
+        HashMap<i32, Vec<u8>>,
+    ) {
+        let mut sorted: Vec<(i32, i32)> = chunks
+            .iter()
+            .copied()
+            .filter(|&(cx, cz)| {
+                cx >= self.bounds.min_sec_x
+                    && cx <= self.bounds.max_sec_x
+                    && cz >= self.bounds.min_sec_z
+                    && cz <= self.bounds.max_sec_z
+            })
+            .collect();
+        sorted.sort_unstable_by_key(|&(cx, cz)| (cx >> 5, cz >> 5, cz, cx));
+        sorted.dedup();
+
+        let mut raw_entries: Vec<((i32, i32), RawCompressedChunk)> =
+            Vec::with_capacity(sorted.len());
+        for (cx, cz) in &sorted {
+            let mca_rx = cx >> 5;
+            let mca_rz = cz >> 5;
+            let ent_raw = if let Some(ref mut ec) = self.entity_cache {
+                ec.get_or_open(mca_rx, mca_rz).and_then(|erf| {
+                    erf.has_chunk(*cx, *cz)
+                        .then(|| erf.read_chunk_raw(*cx, *cz).ok().flatten())
+                        .flatten()
+                })
+            } else {
+                // Pre-1.17 worlds store entities inside `region/*.mca`.
+                self.region_cache
+                    .get_or_open(mca_rx, mca_rz)
+                    .and_then(|rf| {
+                        rf.has_chunk(*cx, *cz)
+                            .then(|| rf.read_chunk_raw(*cx, *cz).ok().flatten())
+                            .flatten()
+                    })
+            };
+            if let Some(raw) = ent_raw {
+                raw_entries.push(((*cx, *cz), raw));
+            }
+        }
+
+        let mut by_chunk: HashMap<(i32, i32), Vec<mtk_model::StaticEntityData>> =
+            HashMap::with_capacity(sorted.len());
+        for coord in sorted {
+            by_chunk.insert(coord, Vec::new());
+        }
+
+        if raw_entries.is_empty() {
+            return (by_chunk, HashMap::new());
+        }
+
+        let sel = self.bounds;
+        let target_dv = self.target_data_version;
+        let decode_one = |((cx, cz), raw): &((i32, i32), RawCompressedChunk)| -> (
+            (i32, i32),
+            Vec<mtk_model::StaticEntityData>,
+        ) {
+            let Ok(bytes) = RegionFile::<File>::decompress_raw(raw) else {
+                return ((*cx, *cz), Vec::new());
+            };
+            let ents =
+                parse_and_clip_chunk_static_entities(&bytes, &sel, target_dv).unwrap_or_default();
+            ((*cx, *cz), ents)
+        };
+
+        #[cfg(feature = "parallel")]
+        let parsed: Vec<((i32, i32), Vec<mtk_model::StaticEntityData>)> = {
+            use rayon::prelude::*;
+            mtk_core::threading::install(|| raw_entries.par_iter().map(decode_one).collect())
+        };
+
+        #[cfg(not(feature = "parallel"))]
+        let parsed: Vec<((i32, i32), Vec<mtk_model::StaticEntityData>)> =
+            raw_entries.iter().map(decode_one).collect();
+
+        let mut new_map_ids = Vec::new();
+        for (coord, ents) in parsed {
+            for ent in &ents {
+                if let mtk_model::StaticEntityKind::ItemFrame {
+                    item: Some(ref framed),
+                    ..
+                } = ent.kind
+                {
+                    if let Some(map_id) = framed.map_id {
+                        if self.loaded_map_ids.insert(map_id) {
+                            new_map_ids.push(map_id);
+                        }
+                    }
+                }
+            }
+            by_chunk.insert(coord, ents);
+        }
+
+        let mut filled_maps = HashMap::new();
+        for map_id in new_map_ids {
+            if let Ok(map_data) = FilledMapData::read_from_world(&self.map_world_root, map_id) {
+                filled_maps.insert(map_id, map_data.decode_rgba8());
+            }
+        }
+
+        (by_chunk, filled_maps)
+    }
 }

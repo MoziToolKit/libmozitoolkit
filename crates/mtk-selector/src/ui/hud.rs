@@ -364,6 +364,23 @@ pub fn draw_side_panel(ctx: &egui::Context, state: &mut SelectorState) -> UiActi
 
             ui.separator();
 
+            // Optional animated textures toggle (disabled by default for maximum viewport throughput)
+            ui.checkbox(
+                &mut state.config.enable_animated_textures,
+                if zh {
+                    "启用动态纹理动画"
+                } else {
+                    "Animated Textures"
+                },
+            )
+            .on_hover_text(if zh {
+                "可选启用水流/岩浆/火焰等帧动画（默认关闭以保持高帧率）"
+            } else {
+                "Optionally animate water/lava/fire strip textures (off by default for performance)"
+            });
+
+            ui.separator();
+
             // Yefira-aligned controls cheat sheet
             ui.collapsing(if zh { "操作提示 (对齐 Yefira)" } else { "Controls (Yefira-Aligned)" }, |ui| {
                 ui.small(if zh {

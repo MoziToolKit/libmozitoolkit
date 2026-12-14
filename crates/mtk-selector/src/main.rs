@@ -27,8 +27,8 @@ use winit::window::{Window, WindowAttributes, WindowId};
 
 use camera::{OrbitAnchor, SelectorCamera, WHEEL_ZOOM_FACTOR};
 use chunk_stream::{
-    ChunkStreamer, SelectorAssets, StreamViewParams, StreamedTilePayload, MAX_DETAIL_RADIUS_CHUNKS,
-    MAX_RENDER_RADIUS_CHUNKS,
+    ChunkStreamer, SelectorAssets, StreamViewParams, StreamedTilePayload, StreamerAssets,
+    MAX_DETAIL_RADIUS_CHUNKS, MAX_RENDER_RADIUS_CHUNKS,
 };
 use protocol::{HostMessage, IpcBridge, SelectionBox, SelectorMessage, SessionConfig};
 use render::SelectorRenderer;
@@ -63,6 +63,9 @@ struct CliArgs {
     /// Standalone mode: precompiled `.mtkcache` path.
     #[arg(long)]
     cache: Option<PathBuf>,
+    /// Optional local player-skin cache directory (hits only; zero outbound network).
+    #[arg(long)]
+    skin_cache: Option<PathBuf>,
     /// Standalone mode: initial dimension (`overworld`, `the_nether`, `the_end`).
     #[arg(long)]
     dimension: Option<String>,
@@ -75,6 +78,9 @@ struct CliArgs {
     /// Near-detail (LOD 0 full model + atlas) radius around camera focus (2..=16).
     #[arg(long)]
     detail_radius: Option<i32>,
+    /// Enable animated water/lava/fire textures in Near view (default: off for maximum throughput).
+    #[arg(long)]
+    animated_textures: bool,
 }
 
 fn load_session_config(args: CliArgs) -> Result<SessionConfig, String> {
@@ -100,6 +106,9 @@ fn load_session_config(args: CliArgs) -> Result<SessionConfig, String> {
     if let Some(cache) = args.cache {
         cfg.cache_path = Some(cache);
     }
+    if let Some(skin_cache) = args.skin_cache {
+        cfg.skin_cache_dir = Some(skin_cache);
+    }
     if let Some(dim) = args.dimension {
         cfg.dimension = Some(dim);
     }
@@ -111,6 +120,9 @@ fn load_session_config(args: CliArgs) -> Result<SessionConfig, String> {
     }
     if let Some(drad) = args.detail_radius {
         cfg.detail_radius_chunks = drad.clamp(2, MAX_DETAIL_RADIUS_CHUNKS);
+    }
+    if args.animated_textures {
+        cfg.enable_animated_textures = true;
     }
 
     if cfg.world_dir.as_os_str().is_empty() {
@@ -145,7 +157,9 @@ struct SelectorApp {
     zoom_drag_ndc: (f32, f32),
     /// Blender `ED_view3d_autodist_last_*` cache for consecutive scroll wheel ticks at one cursor pos.
     last_scroll_depth: Option<((f32, f32), Instant)>,
+    start_time: Instant,
     last_frame_time: Instant,
+    last_animated_textures: bool,
 }
 
 impl SelectorApp {
@@ -204,14 +218,22 @@ impl SelectorApp {
             .as_deref()
             .and_then(|addr| IpcBridge::connect(addr).ok());
 
-        let assets = SelectorAssets::load_from_cache(config.cache_path.as_deref());
+        let mut assets = SelectorAssets::load_from_cache(config.cache_path.as_deref());
+        let initial_anim = config.enable_animated_textures;
         let streamer = ChunkStreamer::spawn(
             config.world_dir.clone(),
-            assets.model_db.clone(),
-            assets.atlas_map.clone(),
-            assets.biome_resolver.clone(),
-            assets.colormaps.clone(),
-            assets.target_data_version,
+            StreamerAssets {
+                model_db: assets.model_db.clone(),
+                atlas_map: assets.atlas_map.clone(),
+                biome_resolver: assets.biome_resolver.clone(),
+                colormaps: assets.colormaps.clone(),
+                ctm_solver: assets.ctm_solver.clone(),
+                painting_variants: assets.painting_variants.clone(),
+                banner_baker: assets.banner_baker.take(),
+                skin_cache_dir: config.skin_cache_dir.clone(),
+                target_data_version: assets.target_data_version,
+                enable_animated_textures: initial_anim,
+            },
         );
 
         let state = SelectorState::new(
@@ -247,7 +269,9 @@ impl SelectorApp {
             pending_ortho_orbit_pivot: None,
             zoom_drag_ndc: (0.0, 0.0),
             last_scroll_depth: None,
+            start_time: Instant::now(),
             last_frame_time: Instant::now(),
+            last_animated_textures: initial_anim,
         })
     }
 
@@ -503,6 +527,12 @@ impl SelectorApp {
                 renderer.voxel_pass.clear_tiles();
             }
         }
+        if self.state.config.enable_animated_textures != self.last_animated_textures {
+            self.last_animated_textures = self.state.config.enable_animated_textures;
+            if let Some(ref mut renderer) = self.renderer {
+                renderer.voxel_pass.clear_near_tiles();
+            }
+        }
 
         if let Some(ref mut renderer) = self.renderer {
             let aspect = renderer.aspect();
@@ -550,11 +580,15 @@ impl SelectorApp {
                 top_down_ortho,
                 ortho_half_height: ortho_hh,
                 y_clip,
+                enable_animated_textures: self.state.config.enable_animated_textures,
             });
 
             // Upload up to 128 lightweight tiles/caps per frame so Y-Clip slider updates feel instant.
             let ready_tiles = self.streamer.poll_tiles(128);
             for tile in ready_tiles {
+                for (tex_name, buf) in &tile.dynamic_atlases {
+                    renderer.upsert_dynamic_texture(tex_name, buf);
+                }
                 if let Some(unknowns) = tile.unknown_states {
                     self.state
                         .unknown_blocks
@@ -611,12 +645,14 @@ impl SelectorApp {
         let pixels_per_point = egui_winit::egui::Context::pixels_per_point(&self.egui_ctx);
 
         if let Some(ref mut renderer) = self.renderer {
+            let elapsed_secs = self.start_time.elapsed().as_secs_f32();
             match renderer.render_frame(
                 &self.camera,
                 &self.state,
                 &self.egui_ctx,
                 full_output,
                 pixels_per_point,
+                elapsed_secs,
             ) {
                 Ok(()) => {}
                 Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {

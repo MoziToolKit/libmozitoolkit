@@ -180,22 +180,26 @@ class SelectorSession:
         *,
         world_dir: _PathLike,
         cache_path: Optional[_PathLike] = None,
+        skin_cache_dir: Optional[_PathLike] = None,
         dimension: Optional[str] = None,
         initial_selection: Optional[_SelectionInput] = None,
         window_title: Optional[str] = None,
         language: str = "en_US",
         ui_scale: float = 1.0,
         theme: Optional[dict[str, Any]] = None,
+        enable_animated_textures: bool = False,
         binary: Optional[_PathLike] = None,
     ) -> None:
         self.world_dir = Path(world_dir).resolve()
         self.cache_path = Path(cache_path).resolve() if cache_path else None
+        self.skin_cache_dir = Path(skin_cache_dir).resolve() if skin_cache_dir else None
         self.dimension = dimension
         self.initial_selection = _normalize_initial_selection(initial_selection)
         self.window_title = window_title
         self.language = str(language or "en_US")
         self.ui_scale = float(ui_scale) if ui_scale and float(ui_scale) > 0.25 else 1.0
         self.theme = dict(theme) if theme is not None else None
+        self.enable_animated_textures = bool(enable_animated_textures)
         self._binary_override = binary
 
         self._inbox: "queue.Queue[dict[str, Any]]" = queue.Queue()
@@ -233,6 +237,7 @@ class SelectorSession:
         payload: dict[str, Any] = {
             "world_dir": str(self.world_dir),
             "cache_path": str(self.cache_path) if self.cache_path else None,
+            "skin_cache_dir": str(self.skin_cache_dir) if self.skin_cache_dir else None,
             "dimension": self.dimension,
             "initial_selection": self.initial_selection,
             "ipc_addr": f"127.0.0.1:{port}",
@@ -240,6 +245,7 @@ class SelectorSession:
             "language": self.language,
             "ui_scale": self.ui_scale,
             "theme": self.theme,
+            "enable_animated_textures": self.enable_animated_textures,
         }
 
         try:
@@ -437,24 +443,28 @@ def open_session(
     *,
     world_dir: _PathLike,
     cache_path: Optional[_PathLike] = None,
+    skin_cache_dir: Optional[_PathLike] = None,
     dimension: Optional[str] = None,
     initial_selection: Optional[_SelectionInput] = None,
     window_title: Optional[str] = None,
     language: str = "en_US",
     ui_scale: float = 1.0,
     theme: Optional[dict[str, Any]] = None,
+    enable_animated_textures: bool = False,
     binary: Optional[_PathLike] = None,
 ) -> SelectorSession:
     """Starts a new `mtk-selector` session and returns its live `SelectorSession` handle."""
     session = SelectorSession(
         world_dir=world_dir,
         cache_path=cache_path,
+        skin_cache_dir=skin_cache_dir,
         dimension=dimension,
         initial_selection=initial_selection,
         window_title=window_title,
         language=language,
         ui_scale=ui_scale,
         theme=theme,
+        enable_animated_textures=enable_animated_textures,
         binary=binary,
     )
     return session.start()

@@ -9,7 +9,9 @@ from ._session import (
 )
 from ._version import __version__
 
-_API_VERSION = 1
+# v2: added `skin_cache_dir` (local-only disk hit, zero network) and optional
+#     `enable_animated_textures` (default False) to `SelectorSession` / `open_session`.
+_API_VERSION = 2
 
 
 def api_version() -> int:

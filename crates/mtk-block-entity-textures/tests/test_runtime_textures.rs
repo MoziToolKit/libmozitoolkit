@@ -606,3 +606,266 @@ fn test_filled_map_uses_dedicated_dynamic_map_atlas_separate_from_entities() {
     assert_eq!(map_buf.len(), 1024 * 1024 * 4);
     assert_eq!(&map_buf[0..4], &[220, 40, 30, 255]);
 }
+
+#[test]
+fn inline_base64_png_skull_resolves_locally_while_external_url_falls_back_to_steve_or_alex() {
+    use std::sync::Arc;
+
+    use mtk_model::skull::{PlayerProfileData, SkullKind};
+    use mtk_model::BlockEntityData;
+    use mtk_resource::ResourceLocation;
+    use mtk_texture::{AtlasAddressMap, AtlasSpriteLocation, DEFAULT_DYNAMIC_ENTITIES_CHUNK_ID};
+
+    // Build two distinct valid 64x64 PNGs: red (inline base64) and green (local disk cache).
+    let encode_solid_png = |rgba: [u8; 4]| -> Vec<u8> {
+        let img = image::RgbaImage::from_pixel(64, 64, image::Rgba(rgba));
+        let mut png_bytes = Vec::new();
+        img.write_to(
+            &mut std::io::Cursor::new(&mut png_bytes),
+            image::ImageFormat::Png,
+        )
+        .expect("encode PNG");
+        png_bytes
+    };
+    let inline_png_bytes = encode_solid_png([240, 32, 32, 255]);
+    let cached_png_bytes = encode_solid_png([32, 220, 64, 255]);
+
+    // Simple RFC 4648 standard base64 encoder for test fixture.
+    const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut b64 = String::new();
+    for chunk in inline_png_bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        b64.push(B64[((n >> 18) & 63) as usize] as char);
+        b64.push(B64[((n >> 12) & 63) as usize] as char);
+        b64.push(if chunk.len() > 1 {
+            B64[((n >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        b64.push(if chunk.len() > 2 {
+            B64[(n & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+
+    let mut atlas = AtlasAddressMap::new();
+    atlas.sprites.insert(
+        ResourceLocation::parse("minecraft:entity/player/wide/steve").unwrap(),
+        AtlasSpriteLocation {
+            chunk_id: 0,
+            uv_bounds: [0.0, 0.0, 0.25, 0.25],
+            frame_0_uv_bounds: [0.0, 0.0, 0.25, 0.25],
+            ..Default::default()
+        },
+    );
+    atlas.sprites.insert(
+        ResourceLocation::parse("minecraft:entity/player/slim/alex").unwrap(),
+        AtlasSpriteLocation {
+            chunk_id: 0,
+            uv_bounds: [0.25, 0.0, 0.5, 0.25],
+            frame_0_uv_bounds: [0.25, 0.0, 0.5, 0.25],
+            ..Default::default()
+        },
+    );
+
+    // Pre-populate a local disk skin cache for an external texture URL.
+    let cache_dir = std::env::temp_dir().join(format!(
+        "mtk_offline_skin_cache_test_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&cache_dir);
+    std::fs::create_dir_all(&cache_dir).expect("create temp skin cache dir");
+    let cached_hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    std::fs::write(
+        cache_dir.join(format!("{cached_hash}.png")),
+        &cached_png_bytes,
+    )
+    .expect("write cached skin PNG");
+
+    let cfg = MesherConfig {
+        atlas_address_map: Some(Arc::new(atlas)),
+        origin_centered: false,
+        deduplicate_coplanar_faces: false,
+        ..Default::default()
+    };
+
+    let mut textures = BlockEntityTextures::default();
+    textures.set_allow_network(false);
+    textures.set_skin_cache_dir(Some(cache_dir.clone()));
+
+    let mut world = VoxelWorld::new(Some(cfg), None, None);
+    world.set_block_entity_textures(Some(Box::new(textures)));
+
+    let sec_coord = IVec3::new(0, 0, 0);
+
+    // Block 1: pure inline base64 PNG player head -> must load locally into 0xFFF0 even offline.
+    let inline_profile = PlayerProfileData::new(None, None, None, Some(b64));
+    world.set_block(1, 0, 1, "minecraft:player_head[rotation=0]", None);
+    world
+        .storage
+        .sections
+        .get_mut(&sec_coord)
+        .unwrap()
+        .set_block_entity(
+            block_index(1, 0, 1) as u16,
+            Some(BlockEntityData::new_skull(
+                SkullKind::Player,
+                Some(0),
+                Some(inline_profile.clone()),
+            )),
+        );
+
+    // Block 2: external URL that hits local disk cache -> must load locally into 0xFFF0 even offline.
+    let cached_profile = PlayerProfileData::new(
+        Some("CachedPlayer".to_string()),
+        None,
+        Some(format!(
+            "http://textures.minecraft.net/texture/{cached_hash}"
+        )),
+        None,
+    );
+    world.set_block(3, 0, 1, "minecraft:player_head[rotation=0]", None);
+    world
+        .storage
+        .sections
+        .get_mut(&sec_coord)
+        .unwrap()
+        .set_block_entity(
+            block_index(3, 0, 1) as u16,
+            Some(BlockEntityData::new_skull(
+                SkullKind::Player,
+                Some(0),
+                Some(cached_profile.clone()),
+            )),
+        );
+
+    // Block 3: uncached odd-UUID profile -> must NOT fetch offline, must deterministically fall back to Alex!
+    let offline_alex_profile = PlayerProfileData::new(
+        Some("OfflineAlex".to_string()),
+        Some("00000000-0000-0000-0000-000000000001".to_string()),
+        None,
+        None,
+    );
+    world.set_block(5, 0, 1, "minecraft:player_head[rotation=0]", None);
+    world
+        .storage
+        .sections
+        .get_mut(&sec_coord)
+        .unwrap()
+        .set_block_entity(
+            block_index(5, 0, 1) as u16,
+            Some(BlockEntityData::new_skull(
+                SkullKind::Player,
+                Some(0),
+                Some(offline_alex_profile.clone()),
+            )),
+        );
+
+    // Block 4: uncached external URL -> must NOT fetch offline, must NOT allocate dynamic slot, falls back to static chunk 0.
+    let uncached_url_profile = PlayerProfileData::new(
+        Some("UncachedExternal".to_string()),
+        None,
+        Some(
+            "http://textures.minecraft.net/texture/ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+                .to_string(),
+        ),
+        None,
+    );
+    world.set_block(7, 0, 1, "minecraft:player_head[rotation=0]", None);
+    world
+        .storage
+        .sections
+        .get_mut(&sec_coord)
+        .unwrap()
+        .set_block_entity(
+            block_index(7, 0, 1) as u16,
+            Some(BlockEntityData::new_skull(
+                SkullKind::Player,
+                Some(0),
+                Some(uncached_url_profile.clone()),
+            )),
+        );
+
+    let mesh = world.rebuild_all().expect("mesh world").clone();
+    let slots = world.dynamic_entity_slots();
+    assert!(
+        slots.contains_key(&inline_profile.skin_key()),
+        "inline base64 PNG skull must allocate a local slot in 0xFFF0"
+    );
+    assert!(
+        slots.contains_key(&cached_profile.skin_key()),
+        "disk-cached external skull must load from local skin_cache_dir even offline"
+    );
+    assert!(
+        !slots.contains_key(&offline_alex_profile.skin_key()),
+        "uncached UUID skull must NOT allocate a dynamic slot when offline"
+    );
+    assert!(
+        !slots.contains_key(&uncached_url_profile.skin_key()),
+        "uncached external URL skull must NOT allocate a dynamic slot when offline"
+    );
+
+    assert!(
+        mesh.face_materials
+            .contains(&DEFAULT_DYNAMIC_ENTITIES_CHUNK_ID),
+        "inline and cached skulls must bind dynamic chunk 0xFFF0"
+    );
+    assert!(
+        mesh.face_materials.contains(&0),
+        "offline uncached player heads must fall back to static atlas chunk 0 (Steve/Alex)"
+    );
+
+    // Verify Block 3 (x in [5, 6]) lands inside Alex UV rect [0.25, 0.5] x [0.0, 0.25],
+    // and Block 4 (x in [7, 8]) lands inside Steve/Alex UV rect [0.0, 0.5] x [0.0, 0.25] on chunk 0.
+    assert_eq!(mesh.uv_layout, mtk_core::UvLayout::PerLoop);
+    let mut alex_face_count = 0usize;
+    let mut url_fallback_face_count = 0usize;
+    for (f_idx, &mat) in mesh.face_materials.iter().enumerate() {
+        if mat != 0 {
+            continue;
+        }
+        let v0 = mesh.positions[mesh.indices[f_idx * 6] as usize];
+        let is_alex_block = v0[0] >= 5.0 && v0[0] <= 6.0;
+        let is_url_block = v0[0] >= 7.0 && v0[0] <= 8.0;
+        if is_alex_block {
+            alex_face_count += 1;
+        } else if is_url_block {
+            url_fallback_face_count += 1;
+        }
+        for corner in 0..4 {
+            let uv = mesh.uvs[f_idx * 4 + corner];
+            if is_alex_block {
+                assert!(
+                    uv[0] >= 0.25 - 1e-4 && uv[0] <= 0.5 + 1e-4,
+                    "expected Alex fallback U in [0.25, 0.5], got {}",
+                    uv[0]
+                );
+            } else {
+                assert!(
+                    uv[0] >= -1e-4 && uv[0] <= 0.5 + 1e-4,
+                    "expected Steve/Alex fallback U in [0.0, 0.5], got {}",
+                    uv[0]
+                );
+            }
+            assert!(
+                uv[1] >= -1e-4 && uv[1] <= 0.25 + 1e-4,
+                "expected Steve/Alex fallback V in [0.0, 0.25], got {}",
+                uv[1]
+            );
+        }
+    }
+    assert!(
+        alex_face_count > 0,
+        "expected fallback Alex faces on chunk 0"
+    );
+    assert!(
+        url_fallback_face_count > 0,
+        "expected fallback external-URL faces on chunk 0"
+    );
+
+    let _ = std::fs::remove_dir_all(&cache_dir);
+}

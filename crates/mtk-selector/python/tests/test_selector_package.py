@@ -83,6 +83,8 @@ def test_real_process_ipc_roundtrip_and_stderr_drain(tmp_path):
         assert cfg["language"] == "zh_CN"
         assert abs(cfg["ui_scale"] - 1.25) < 1e-6
         assert cfg["theme"]["is_dark"] is True
+        assert cfg["skin_cache_dir"] is not None
+        assert cfg["enable_animated_textures"] is True
 
         # Flood stderr beyond typical 64 KiB pipe buffer
         for i in range(2000):
@@ -121,12 +123,14 @@ def test_real_process_ipc_roundtrip_and_stderr_drain(tmp_path):
     session = libmtk_selector.open_session(
         world_dir=tmp_path,
         cache_path=tmp_path / "assets.mtkcache",
+        skin_cache_dir=tmp_path / "skins",
         dimension="nether",
         initial_selection=((1, 2, 3), (10, 20, 30)),
         window_title="Test Selector",
         language="zh_CN",
         ui_scale=1.25,
         theme={"is_dark": True},
+        enable_animated_textures=True,
         binary=fake_bin,
     )
     try:

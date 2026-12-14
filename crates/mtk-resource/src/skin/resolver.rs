@@ -13,7 +13,9 @@ use super::circuit::SkinCircuitBreaker;
 use super::index::{compute_sha256_hex, current_unix_timestamp, SkinIndex};
 use super::mod_api::derive_skin_key;
 
-pub use super::fetch::{decode_base64, extract_skin_url_from_property_base64};
+pub use super::fetch::{
+    decode_base64, extract_inline_png_from_base64, extract_skin_url_from_property_base64,
+};
 
 /// Checks PNG magic signature (89 50 4E 47 0D 0A 1A 0A).
 #[inline]

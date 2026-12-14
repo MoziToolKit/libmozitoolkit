@@ -14,9 +14,13 @@ mod mod_api;
 mod resolver;
 
 pub use index::{clean_player_name, clean_uuid};
-pub use mod_api::{candidate_skin_urls, derive_skin_key};
+pub use mod_api::{
+    candidate_skin_urls, default_player_skin_texture, derive_skin_key, DEFAULT_ALEX_SKIN_TEXTURE,
+    DEFAULT_STEVE_SKIN_TEXTURE,
+};
 pub use resolver::{
-    decode_base64, extract_skin_url_from_property_base64, is_valid_player_skin_png, SkinResolver,
+    decode_base64, extract_inline_png_from_base64, extract_skin_url_from_property_base64,
+    is_valid_player_skin_png, SkinResolver,
 };
 
 #[cfg(test)]
@@ -390,5 +394,48 @@ mod tests {
         assert_eq!(*cb_result.lock().unwrap(), Some((blocked_key, None)));
 
         let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_extract_inline_png_from_base64_and_default_steve_alex_parity() {
+        // 1. Raw PNG bytes encoded in base64 (iVBORw0KGgo= is "\x89PNG\r\n\x1a\n")
+        let raw_b64 = "iVBORw0KGgoAAAANSUhEUg==";
+        let decoded = extract_inline_png_from_base64(raw_b64).expect("raw base64 PNG");
+        assert!(decoded.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+        // 2. data:image/png;base64,... data URI
+        let data_uri = format!("data:image/png;base64,{raw_b64}");
+        assert_eq!(
+            extract_inline_png_from_base64(&data_uri),
+            Some(decoded.clone())
+        );
+
+        // 3. Mojang JSON base64 with HTTP URL must NOT be treated as inline PNG
+        // Base64 of {"textures":{"SKIN":{"url":"http://textures.minecraft.net/texture/12345"}}}
+        let mojang_url_b64 = "eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvMTIzNDUifX19";
+        assert!(extract_inline_png_from_base64(mojang_url_b64).is_none());
+
+        // 4. Deterministic Steve / Alex fallback
+        assert_eq!(
+            default_player_skin_texture(None),
+            DEFAULT_STEVE_SKIN_TEXTURE
+        );
+        assert_eq!(
+            default_player_skin_texture(Some("default_steve")),
+            DEFAULT_STEVE_SKIN_TEXTURE
+        );
+        // UUID with even Java hashCode -> Steve; odd Java hashCode -> Alex
+        assert_eq!(
+            default_player_skin_texture(Some(
+                "minecraft:skin/uuid_00000000000000000000000000000000"
+            )),
+            DEFAULT_STEVE_SKIN_TEXTURE
+        );
+        assert_eq!(
+            default_player_skin_texture(Some(
+                "minecraft:skin/uuid_00000000000000000000000000000001"
+            )),
+            DEFAULT_ALEX_SKIN_TEXTURE
+        );
     }
 }

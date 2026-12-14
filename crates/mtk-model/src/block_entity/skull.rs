@@ -87,8 +87,25 @@ impl PlayerProfileData {
         data
     }
 
+    /// Extracts embedded inline PNG bytes when `skin_base64` (or `skin_url`) carries raw PNG
+    /// bytes directly (e.g. `data:image/png;base64,...` or raw base64 PNG) rather than an external URL.
+    pub fn inline_skin_png(&self) -> Option<Vec<u8>> {
+        self.skin_base64
+            .as_deref()
+            .and_then(extract_inline_png_from_base64)
+            .or_else(|| {
+                self.skin_url
+                    .as_deref()
+                    .and_then(extract_inline_png_from_base64)
+            })
+    }
+
     /// Derives the canonical cache key for this profile.
     pub fn skin_key(&self) -> String {
+        if let Some(png) = self.inline_skin_png() {
+            let h = xxhash_rust::xxh64::xxh64(&png, 0);
+            return format!("inline_{h:016x}");
+        }
         derive_skin_key(
             self.skin_url.as_deref(),
             self.id.as_deref(),
@@ -113,7 +130,8 @@ impl PlayerProfileData {
 }
 
 pub use mtk_resource::skin::{
-    derive_skin_key, extract_skin_url_from_property_base64 as extract_skin_url_from_base64,
+    derive_skin_key, extract_inline_png_from_base64,
+    extract_skin_url_from_property_base64 as extract_skin_url_from_base64,
 };
 
 /// Extracts the final URL segment hash from a skin URL.

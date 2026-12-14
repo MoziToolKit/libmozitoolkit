@@ -153,6 +153,7 @@ impl Default for ThemePalette {
 pub struct SessionConfig {
     pub world_dir: PathBuf,
     pub cache_path: Option<PathBuf>,
+    pub skin_cache_dir: Option<PathBuf>,
     pub dimension: Option<String>,
     pub initial_selection: Option<[i32; 6]>,
     pub ipc_addr: Option<String>,
@@ -162,6 +163,7 @@ pub struct SessionConfig {
     pub theme: ThemePalette,
     pub render_radius_chunks: i32,
     pub detail_radius_chunks: i32,
+    pub enable_animated_textures: bool,
 }
 
 impl Default for SessionConfig {
@@ -169,6 +171,7 @@ impl Default for SessionConfig {
         Self {
             world_dir: PathBuf::new(),
             cache_path: None,
+            skin_cache_dir: None,
             dimension: None,
             initial_selection: None,
             ipc_addr: None,
@@ -178,6 +181,7 @@ impl Default for SessionConfig {
             theme: ThemePalette::default(),
             render_radius_chunks: 64,
             detail_radius_chunks: 8,
+            enable_animated_textures: false,
         }
     }
 }
@@ -320,6 +324,7 @@ mod tests {
         let cfg = SessionConfig {
             world_dir: PathBuf::from("/tmp/world"),
             cache_path: Some(PathBuf::from("/tmp/cache.mtkcache")),
+            skin_cache_dir: Some(PathBuf::from("/tmp/skins")),
             dimension: Some("the_nether".to_string()),
             initial_selection: Some([-16, 32, -16, 16, 96, 16]),
             ipc_addr: Some("127.0.0.1:12345".to_string()),
@@ -329,10 +334,13 @@ mod tests {
             theme: ThemePalette::default(),
             render_radius_chunks: 8,
             detail_radius_chunks: 6,
+            enable_animated_textures: true,
         };
         let raw = serde_json::to_string(&cfg).expect("serialize");
         let parsed: SessionConfig = serde_json::from_str(&raw).expect("deserialize");
         assert_eq!(parsed.dimension.as_deref(), Some("the_nether"));
+        assert_eq!(parsed.skin_cache_dir, Some(PathBuf::from("/tmp/skins")));
+        assert!(parsed.enable_animated_textures);
         assert_eq!(parsed.initial_selection, Some([-16, 32, -16, 16, 96, 16]));
         assert!(parsed.is_zh());
         assert_eq!(parsed.theme, ThemePalette::default());
