@@ -4,7 +4,7 @@ use glam::{Mat4, Vec2, Vec3};
 use mtk_core::Direction;
 
 use super::super::emissive::is_block_emissive;
-use super::super::planar::should_skip_zero_thickness_face;
+use super::super::planar::is_degenerate_zero_area_face;
 use super::super::rules::{is_known_non_cube, is_opaque_block};
 use super::obj_bake::nearest_direction;
 use super::ModelBaker;
@@ -56,11 +56,9 @@ impl ModelBaker {
                 let to_pos = elem.to;
                 let elem_rot = elem.rotation.as_ref();
 
-                // DCC-First zero-thickness planar element face deduplication and single-sided baking:
-                // Minecraft elements with zero thickness (plants like cross.json, crops, ladders, rails, decals)
-                // define duplicate back-to-back faces with opposite normals purely to counteract OpenGL backface culling.
-                // In modern DCC pipelines (Blender), double-sided rendering is handled via shaders, and overlapping
-                // coplanar geometry causes Z-fighting and gets mistakenly culled as occluded interior contact faces.
+                // Preserve lossless geometry during baking (including opposing faces of
+                // zero-thickness planar elements); DCC coplanar deduplication is applied at
+                // meshing time when requested by the host.
                 let is_full_cuboid = from_pos == [0.0, 0.0, 0.0]
                     && to_pos == [16.0, 16.0, 16.0]
                     && elem_rot.is_none();
@@ -78,7 +76,7 @@ impl ModelBaker {
                         None => continue,
                     };
 
-                    if should_skip_zero_thickness_face(from_pos, to_pos, orig_dir, &elem.faces) {
+                    if is_degenerate_zero_area_face(from_pos, to_pos, orig_dir) {
                         continue;
                     }
 
@@ -328,6 +326,10 @@ impl ModelBaker {
                     Some(d) => d,
                     None => continue,
                 };
+
+                if is_degenerate_zero_area_face(from_pos, to_pos, orig_dir) {
+                    continue;
+                }
 
                 let uv_base = if let Some(uv) = face_data.uv {
                     if uv.iter().any(|&c| c > 16.0) {

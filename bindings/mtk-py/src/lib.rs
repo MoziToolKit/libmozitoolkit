@@ -52,7 +52,9 @@ use pyo3::prelude::*;
 /// v11: added `prune_cache_dir` and `max_cache_size_mb` LRU cache capacity enforcement on
 ///      `precompile_all_assets` (`PrecompileResult` gains `pruned_packages` / `pruned_bytes`).
 /// v12: added `get_dynamic_entity_slots()` on `VoxelWorld` and `LiveSyncSession`.
-pub const API_VERSION: u32 = 12;
+/// v13: added `MesherConfig.deduplicate_coplanar_faces` (default `True` for DCC hosts) after
+///      moving coplanar/zero-thickness face deduplication from prebake to meshing time.
+pub const API_VERSION: u32 = 13;
 
 pub(crate) use ctm::PyCtmSolver;
 pub(crate) use material::{

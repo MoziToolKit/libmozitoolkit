@@ -1,23 +1,24 @@
-//! Zero-thickness planar element face deduplication and single-sided baking.
+//! Zero-thickness planar element geometry helpers.
 //!
-//! Minecraft elements with zero thickness (plants like cross.json, crops, ladders, rails, decals)
-//! define duplicate back-to-back faces with opposite normals purely to counteract OpenGL backface culling.
-//! In modern DCC pipelines (Blender), double-sided rendering is handled via shaders, and overlapping
-//! coplanar geometry causes Z-fighting and gets mistakenly culled as occluded interior contact faces.
-
-use std::collections::HashMap;
+//! During lossless model baking (`ModelBaker`), only genuinely zero-area degenerate faces
+//! (0D points, 1D line segments, and edge faces orthogonal to a 2D plane's normal) are skipped.
+//! Opposing front/back faces on zero-thickness planar elements (plants like `cross.json`, crops,
+//! ladders, rails, decals) are preserved verbatim in `.mtkcache` so hardware-culled renderers
+//! (WebGPU/WebGL/wgpu) render both sides natively, while DCC hosts (Blender) collapse them to
+//! canonical single-sided faces at meshing time via `preferred_planar_keep_dir`.
 
 use mtk_core::Direction;
 
-use crate::parser::json::ResolvedFace;
-
-/// Check if a face should be skipped due to planar zero-thickness deduplication.
+/// Returns `true` if `orig_dir` has zero geometric area on an element spanning `from_pos..to_pos`
+/// (a 0D point, 1D line segment, or degenerate edge face of a 2D zero-thickness plane).
+///
+/// Never skips opposing front/back faces of a 2D zero-thickness plane so baked models remain
+/// lossless for backface-culled realtime renderers.
 #[inline]
-pub fn should_skip_zero_thickness_face(
+pub(crate) fn is_degenerate_zero_area_face(
     from_pos: [f32; 3],
     to_pos: [f32; 3],
     orig_dir: Direction,
-    faces: &HashMap<String, ResolvedFace>,
 ) -> bool {
     let is_zero_x = (from_pos[0] - to_pos[0]).abs() < 1e-4;
     let is_zero_y = (from_pos[1] - to_pos[1]).abs() < 1e-4;
@@ -29,63 +30,55 @@ pub fn should_skip_zero_thickness_face(
     }
 
     if is_zero_z {
-        // Skip degenerate edge faces parallel to normal
-        if orig_dir != Direction::North && orig_dir != Direction::South {
-            return true;
-        }
-        if let (Some(f_north), Some(f_south)) = (faces.get("north"), faces.get("south")) {
-            if f_north.texture == f_south.texture && f_north.tintindex == f_south.tintindex {
-                let keep_dir = if from_pos[2] > 8.0 + 1e-4 {
-                    Direction::North
-                } else if from_pos[2] < 8.0 - 1e-4 {
-                    Direction::South
-                } else {
-                    Direction::North
-                };
-                if orig_dir != keep_dir {
-                    return true;
-                }
-            }
-        }
+        orig_dir != Direction::North && orig_dir != Direction::South
     } else if is_zero_x {
-        // Skip degenerate edge faces parallel to normal
-        if orig_dir != Direction::West && orig_dir != Direction::East {
-            return true;
-        }
-        if let (Some(f_west), Some(f_east)) = (faces.get("west"), faces.get("east")) {
-            if f_west.texture == f_east.texture && f_west.tintindex == f_east.tintindex {
-                let keep_dir = if from_pos[0] > 8.0 + 1e-4 {
-                    Direction::West
-                } else if from_pos[0] < 8.0 - 1e-4 {
-                    Direction::East
-                } else {
-                    Direction::West
-                };
-                if orig_dir != keep_dir {
-                    return true;
-                }
-            }
-        }
+        orig_dir != Direction::West && orig_dir != Direction::East
     } else if is_zero_y {
-        // Skip degenerate edge faces parallel to normal
-        if orig_dir != Direction::Down && orig_dir != Direction::Up {
-            return true;
-        }
-        if let (Some(f_down), Some(f_up)) = (faces.get("down"), faces.get("up")) {
-            if f_down.texture == f_up.texture && f_down.tintindex == f_up.tintindex {
-                let keep_dir = if from_pos[1] >= 15.0 - 1e-4 {
-                    Direction::Down
-                } else {
-                    Direction::Up
-                };
-                if orig_dir != keep_dir {
-                    return true;
-                }
-            }
-        }
+        orig_dir != Direction::Down && orig_dir != Direction::Up
+    } else {
+        false
+    }
+}
+
+/// Returns the canonical face direction to keep when collapsing a zero-thickness 2D planar element
+/// into a single double-sided face for DCC renderers (Blender Cycles/EEVEE).
+///
+/// Chooses the outward/inward-facing normal matching Minecraft wall/floor/ceiling conventions
+/// (`Up` for floor decals/rails/lily pads, `Down` for ceiling decals, inward for wall vines/ladders,
+/// `North`/`West` for centered `cross.json` plants).
+#[inline]
+pub(crate) fn preferred_planar_keep_dir(from_pos: [f32; 3], to_pos: [f32; 3]) -> Option<Direction> {
+    let is_zero_x = (from_pos[0] - to_pos[0]).abs() < 1e-4;
+    let is_zero_y = (from_pos[1] - to_pos[1]).abs() < 1e-4;
+    let is_zero_z = (from_pos[2] - to_pos[2]).abs() < 1e-4;
+
+    if (is_zero_x as u8) + (is_zero_y as u8) + (is_zero_z as u8) != 1 {
+        return None;
     }
 
-    false
+    if is_zero_z {
+        Some(if from_pos[2] > 8.0 + 1e-4 {
+            Direction::North
+        } else if from_pos[2] < 8.0 - 1e-4 {
+            Direction::South
+        } else {
+            Direction::North
+        })
+    } else if is_zero_x {
+        Some(if from_pos[0] > 8.0 + 1e-4 {
+            Direction::West
+        } else if from_pos[0] < 8.0 - 1e-4 {
+            Direction::East
+        } else {
+            Direction::West
+        })
+    } else {
+        Some(if from_pos[1] >= 15.0 - 1e-4 {
+            Direction::Down
+        } else {
+            Direction::Up
+        })
+    }
 }
 
 #[cfg(test)]
@@ -94,23 +87,58 @@ mod tests {
 
     #[test]
     fn test_degenerate_point_and_line_elements_skip_all_faces() {
-        let faces = HashMap::new();
-        for dir in [
-            Direction::Down,
-            Direction::Up,
-            Direction::North,
-            Direction::South,
-            Direction::West,
-            Direction::East,
-        ] {
+        for dir in Direction::ALL {
             assert!(
-                should_skip_zero_thickness_face([0.0, 0.0, 0.0], [0.0, 0.0, 0.0], dir, &faces),
+                is_degenerate_zero_area_face([0.0, 0.0, 0.0], [0.0, 0.0, 0.0], dir),
                 "0D point should skip {dir:?}"
             );
             assert!(
-                should_skip_zero_thickness_face([0.0, 0.0, 0.0], [16.0, 0.0, 0.0], dir, &faces),
+                is_degenerate_zero_area_face([0.0, 0.0, 0.0], [16.0, 0.0, 0.0], dir),
                 "1D line should skip {dir:?}"
             );
         }
+    }
+
+    #[test]
+    fn test_zero_thickness_plane_preserves_both_opposing_faces() {
+        assert!(!is_degenerate_zero_area_face(
+            [0.8, 0.0, 8.0],
+            [15.2, 16.0, 8.0],
+            Direction::North
+        ));
+        assert!(!is_degenerate_zero_area_face(
+            [0.8, 0.0, 8.0],
+            [15.2, 16.0, 8.0],
+            Direction::South
+        ));
+        assert!(is_degenerate_zero_area_face(
+            [0.8, 0.0, 8.0],
+            [15.2, 16.0, 8.0],
+            Direction::East
+        ));
+    }
+
+    #[test]
+    fn test_preferred_planar_keep_dir_conventions() {
+        assert_eq!(
+            preferred_planar_keep_dir([0.8, 0.0, 8.0], [15.2, 16.0, 8.0]),
+            Some(Direction::North)
+        );
+        assert_eq!(
+            preferred_planar_keep_dir([0.0, 0.25, 0.0], [16.0, 0.25, 16.0]),
+            Some(Direction::Up)
+        );
+        assert_eq!(
+            preferred_planar_keep_dir([0.0, 15.8, 0.0], [16.0, 15.8, 16.0]),
+            Some(Direction::Down)
+        );
+        assert_eq!(
+            preferred_planar_keep_dir([0.0, 0.0, 15.2], [16.0, 16.0, 15.2]),
+            Some(Direction::North)
+        );
+        assert_eq!(
+            preferred_planar_keep_dir([0.0, 0.0, 0.8], [16.0, 16.0, 0.8]),
+            Some(Direction::South)
+        );
     }
 }

@@ -69,8 +69,11 @@ fn find_ci_cache_package() -> Option<PathBuf> {
                 .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("mtkcache"))
                 .collect();
             pkgs.sort();
-            if let Some(first) = pkgs.into_iter().next() {
-                return Some(first);
+            if let Some(valid) = pkgs.into_iter().find(|p| {
+                mtk_package::PackageManifest::read_from_package(p)
+                    .is_some_and(|m| m.format_version == mtk_package::ASSET_CACHE_FORMAT_VERSION)
+            }) {
+                return Some(valid);
             }
         }
     }

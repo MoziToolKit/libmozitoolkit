@@ -1,8 +1,11 @@
+use std::borrow::Cow;
+
 use glam::Vec3;
 use mtk_core::Direction;
 use serde::{Deserialize, Serialize};
 
 pub use super::element::{BakedElement, BakedFace};
+use crate::baker::planar::preferred_planar_keep_dir;
 use crate::parser::json::{GuiLight, ItemTransforms};
 use crate::parser::obj::BakedObjFace;
 
@@ -131,16 +134,111 @@ impl BakedModel {
 }
 
 impl BakedModel {
+    /// Prepares this model for meshing according to the host's coplanar deduplication policy,
+    /// returning `Cow::Borrowed(self)` with zero allocation whenever no faces need modification.
+    ///
+    /// - `deduplicate_coplanar_faces = true` (DCC hosts such as Blender): performs full coplanar
+    ///   deduplication (collapsing zero-thickness planar back faces with canonical outward normals,
+    ///   nudging distinct-texture dual-sided planes, removing solid internal contact faces,
+    ///   eliminating `_emissive` companion overlays, and deduplicating OBJ double-sided cards).
+    /// - `deduplicate_coplanar_faces = false` (hardware backface-culled realtime hosts such as
+    ///   Web/Three.js and `mtk-selector`/wgpu): preserves Minecraft's native double-sided planar
+    ///   and OBJ geometry untouched, stripping only exact same-direction `_emissive` companion
+    ///   overlays that would Z-fight under `LessEqual` depth tests.
+    pub fn prepare_for_meshing(&self, deduplicate_coplanar_faces: bool) -> Cow<'_, BakedModel> {
+        if deduplicate_coplanar_faces {
+            let has_plane_element = self.elements.iter().any(is_zero_thickness_element);
+            let needs_element_pass = has_plane_element
+                || !(self.elements.len() <= 1
+                    && self.elements.first().map(|e| e.faces.len()).unwrap_or(0) <= 6);
+            if !needs_element_pass && self.obj_faces.is_empty() {
+                return Cow::Borrowed(self);
+            }
+            let mut cloned = self.clone();
+            cloned.deduplicate_faces();
+            Cow::Owned(cloned)
+        } else {
+            let has_emissive_candidate = self.elements.len() > 1
+                && self.elements.iter().any(|el| {
+                    el.faces
+                        .values()
+                        .any(|f| is_emissive_overlay_texture(&f.texture))
+                });
+            if !has_emissive_candidate {
+                return Cow::Borrowed(self);
+            }
+            let mut cloned = self.clone();
+            if cloned.strip_same_direction_emissive_overlays() == 0 {
+                return Cow::Borrowed(self);
+            }
+            Cow::Owned(cloned)
+        }
+    }
+
+    /// Strips exact coplanar same-direction `_emissive` companion overlays (e.g.
+    /// `firefly_bush_emissive` sitting on top of `firefly_bush`) while preserving all opposing
+    /// back faces for hardware backface-culled renderers.
+    fn strip_same_direction_emissive_overlays(&mut self) -> usize {
+        let mut face_list = Vec::new();
+        for (el_idx, el) in self.elements.iter().enumerate() {
+            for dir in mtk_core::Direction::ALL {
+                if let Some(f) = el.faces.get(&dir) {
+                    face_list.push(((el_idx, dir), f.vertices, f.normal, &f.texture));
+                }
+            }
+        }
+
+        let mut to_remove = std::collections::HashSet::new();
+        let tolerance = 1e-3;
+        for i in 0..face_list.len() {
+            let (key_a, verts_a, norm_a, tex_a) = &face_list[i];
+            if to_remove.contains(key_a) {
+                continue;
+            }
+            for (key_b, verts_b, norm_b, tex_b) in face_list.iter().skip(i + 1) {
+                if key_a.0 == key_b.0 || to_remove.contains(key_b) {
+                    continue;
+                }
+                if !is_emissive_overlay_of(tex_b, tex_a) && !is_emissive_overlay_of(tex_a, tex_b) {
+                    continue;
+                }
+                if let Some(rel) =
+                    mtk_cull::check_coplanar_overlap(verts_a, *norm_a, verts_b, *norm_b, tolerance)
+                {
+                    if rel.overlap == mtk_cull::CoplanarOverlap::Exact
+                        && rel.alignment == mtk_cull::FaceAlignment::SameDirection
+                    {
+                        if is_emissive_overlay_of(tex_b, tex_a) {
+                            to_remove.insert(*key_b);
+                        } else {
+                            to_remove.insert(*key_a);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        let removed = to_remove.len();
+        if removed > 0 {
+            for (el_idx, dir) in &to_remove {
+                if let Some(el) = self.elements.get_mut(*el_idx) {
+                    el.faces.remove(dir);
+                }
+            }
+            self.rebuild_face_buckets();
+        }
+        removed
+    }
+
+    /// Eliminates overlapping, duplicate, zero-thickness opposing, and interior coplanar
+    /// contacting faces for DCC renderers (e.g. Blender Cycles/EEVEE).
     ///
     /// Automatically rebuilds `culled_faces` and `unculled_faces` buckets.
     /// Returns the number of removed faces.
     pub fn deduplicate_faces(&mut self) -> usize {
         let mut culled_count = 0usize;
-        let has_plane_element = self.elements.iter().any(|el| {
-            (el.from_pos[0] - el.to_pos[0]).abs() < 1e-4
-                || (el.from_pos[1] - el.to_pos[1]).abs() < 1e-4
-                || (el.from_pos[2] - el.to_pos[2]).abs() < 1e-4
-        });
+        let has_plane_element = self.elements.iter().any(is_zero_thickness_element);
         let run_elements = has_plane_element
             || !(self.elements.len() <= 1
                 && self.elements.first().map(|e| e.faces.len()).unwrap_or(0) <= 6);
@@ -148,14 +246,17 @@ impl BakedModel {
         if run_elements {
             let mut face_list = Vec::new();
             for (el_idx, el) in self.elements.iter().enumerate() {
-                let is_plane = (el.from_pos[0] - el.to_pos[0]).abs() < 1e-4
-                    || (el.from_pos[1] - el.to_pos[1]).abs() < 1e-4
-                    || (el.from_pos[2] - el.to_pos[2]).abs() < 1e-4;
+                let is_plane = is_zero_thickness_element(el);
                 let is_inverted = el.is_inverted();
+                let keep_dir = if is_plane {
+                    preferred_planar_keep_dir(el.from_pos, el.to_pos)
+                } else {
+                    None
+                };
                 for dir in mtk_core::Direction::ALL {
                     if let Some(f) = el.faces.get(&dir) {
                         face_list.push((
-                            (el_idx, dir, is_plane, is_inverted),
+                            (el_idx, dir, is_plane, is_inverted, keep_dir),
                             f.vertices,
                             f.normal,
                             &f.texture,
@@ -173,12 +274,22 @@ impl BakedModel {
                 if to_remove.contains(&(face_list[i].0 .0, face_list[i].0 .1)) {
                     continue;
                 }
-                let ((el_a, dir_a, is_plane_a, is_inverted_a), verts_a, norm_a, tex_a, tint_a) =
-                    &face_list[i];
+                let (
+                    (el_a, dir_a, is_plane_a, is_inverted_a, keep_dir_a),
+                    verts_a,
+                    norm_a,
+                    tex_a,
+                    tint_a,
+                ) = &face_list[i];
 
                 for j in (i + 1)..face_list.len() {
-                    let ((el_b, dir_b, is_plane_b, is_inverted_b), verts_b, norm_b, tex_b, tint_b) =
-                        &face_list[j];
+                    let (
+                        (el_b, dir_b, is_plane_b, is_inverted_b, _keep_dir_b),
+                        verts_b,
+                        norm_b,
+                        tex_b,
+                        tint_b,
+                    ) = &face_list[j];
                     if (el_a == el_b && !*is_plane_a) || to_remove.contains(&(*el_b, *dir_b)) {
                         continue;
                     }
@@ -204,11 +315,23 @@ impl BakedModel {
                                     }
                                 } else if *is_plane_a && *is_plane_b {
                                     // Zero-thickness back-to-back opposing faces (same or cross element):
-                                    // - Identical texture/tint: cull back face B (DCC shaders are double-sided).
+                                    // - Emissive companion overlay over opposing base face: remove overlay.
+                                    // - Identical texture/tint: cull back face using canonical outward
+                                    //   orientation (DCC shaders are double-sided).
                                     // - Distinct front/back textures: keep both and nudge slightly along normals
                                     //   to eliminate coplanar Z-fighting in Cycles/EEVEE.
-                                    if tex_a == tex_b && tint_a == tint_b {
+                                    if is_emissive_overlay_of(tex_b, tex_a) {
                                         to_remove.insert((*el_b, *dir_b));
+                                    } else if is_emissive_overlay_of(tex_a, tex_b) {
+                                        to_remove.insert((*el_a, *dir_a));
+                                        break;
+                                    } else if tex_a == tex_b && tint_a == tint_b {
+                                        if el_a == el_b && *keep_dir_a == Some(*dir_b) {
+                                            to_remove.insert((*el_a, *dir_a));
+                                            break;
+                                        } else {
+                                            to_remove.insert((*el_b, *dir_b));
+                                        }
                                     } else {
                                         to_nudge.insert((*el_a, *dir_a));
                                         to_nudge.insert((*el_b, *dir_b));
@@ -463,6 +586,18 @@ impl BakedModel {
             }
         }
     }
+}
+
+#[inline]
+fn is_zero_thickness_element(el: &BakedElement) -> bool {
+    (el.from_pos[0] - el.to_pos[0]).abs() < 1e-4
+        || (el.from_pos[1] - el.to_pos[1]).abs() < 1e-4
+        || (el.from_pos[2] - el.to_pos[2]).abs() < 1e-4
+}
+
+#[inline]
+fn is_emissive_overlay_texture(tex: &str) -> bool {
+    tex.ends_with("_emissive") || tex.ends_with("_e") || tex.contains("cross_emissive")
 }
 
 /// Helper detecting if `emissive_tex` is an emissive companion overlay of `base_tex`.

@@ -309,7 +309,6 @@ pub(crate) fn prebake_all_models_with_preloaded(
                     atlas.resolve_texture_key(tex).map(|sp| sp.is_opaque)
                 });
             }
-            group.deduplicate_faces();
             pairs.push((state_str, group));
         }
         if pairs.is_empty() {
@@ -345,7 +344,6 @@ pub(crate) fn prebake_all_models_with_preloaded(
                             atlas.resolve_texture_key(tex).map(|sp| sp.is_opaque)
                         });
                     }
-                    group.deduplicate_faces();
                     pairs.push((lower_state, group));
                 }
                 if !pairs.is_empty() {
@@ -435,7 +433,6 @@ pub(crate) fn prebake_all_models_with_preloaded(
     for (key, reason) in discovery_failures.iter().chain(baked_items.failures.iter()) {
         db.push_bake_failure(key.clone(), *reason);
     }
-    db.deduplicate_all();
 
     if let Some(cb) = progress_callback {
         cb(ProgressReport::new(

@@ -119,10 +119,13 @@ fn test_bake_redstone_wire_corner_and_cross() {
         .iter()
         .any(|t| t.contains("redstone_dust_line1")));
 
+    // Lossless corner wire has 6 elements (dot + 2 arms, each with base + overlay), each with
+    // both `up` and `down` faces; deduplicate_faces collapses only the 6 redundant `down` back faces
+    // while keeping every `up` planar arm intact.
     let removed_corner = baked_corner.deduplicate_faces();
     assert_eq!(
-        removed_corner, 0,
-        "deduplicate_faces must not remove 2D planar arms in corner wire"
+        removed_corner, 6,
+        "deduplicate_faces must remove only the 6 redundant down back faces in corner wire"
     );
     let (mesh_corner, _) = baked_corner.to_mesh_with_textures(true);
     assert_eq!(
@@ -151,10 +154,11 @@ fn test_bake_redstone_wire_corner_and_cross() {
         .any(|t| t.contains("redstone_dust_line1")));
     assert_eq!(baked_cross.elements.len(), 10); // 2 elements * 5 multipart matches
 
+    // Cross wire has 10 elements (dot + 4 arms, each with base + overlay) -> 10 redundant `down` faces.
     let removed_cross = baked_cross.deduplicate_faces();
     assert_eq!(
-        removed_cross, 0,
-        "deduplicate_faces must not remove 2D planar arms in cross wire"
+        removed_cross, 10,
+        "deduplicate_faces must remove only the 10 redundant down back faces in cross wire"
     );
     let (mesh_cross, _) = baked_cross.to_mesh_with_textures(true);
     assert_eq!(

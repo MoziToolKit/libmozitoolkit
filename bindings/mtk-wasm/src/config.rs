@@ -23,7 +23,7 @@ pub struct WasmMesherConfig {
     enable_greedy_meshing: bool,
     origin_centered: bool,
     weld_mode: WeldMode,
-    exclude_hidden_volume: bool,
+    deduplicate_coplanar_faces: bool,
     enable_alternate_blocks: bool,
     enable_random_offsets: bool,
     coordinate_system: CoordinateSystem,
@@ -43,7 +43,7 @@ impl Default for WasmMesherConfig {
             enable_greedy_meshing: true,
             origin_centered: true,
             weld_mode: WeldMode::PerVertex,
-            exclude_hidden_volume: true,
+            deduplicate_coplanar_faces: false,
             enable_alternate_blocks: true,
             enable_random_offsets: true,
             coordinate_system: CoordinateSystem::YUpRightHanded,
@@ -137,12 +137,12 @@ impl WasmMesherConfig {
     }
 
     #[wasm_bindgen(getter)]
-    pub fn exclude_hidden_volume(&self) -> bool {
-        self.exclude_hidden_volume
+    pub fn deduplicate_coplanar_faces(&self) -> bool {
+        self.deduplicate_coplanar_faces
     }
     #[wasm_bindgen(setter)]
-    pub fn set_exclude_hidden_volume(&mut self, value: bool) {
-        self.exclude_hidden_volume = value;
+    pub fn set_deduplicate_coplanar_faces(&mut self, value: bool) {
+        self.deduplicate_coplanar_faces = value;
     }
 
     #[wasm_bindgen(getter)]
@@ -288,7 +288,7 @@ impl WasmMesherConfig {
             weld_mode: self.weld_mode,
             selection_bounds: None,
             enable_ao: self.enable_ao,
-            exclude_hidden_volume: self.exclude_hidden_volume,
+            deduplicate_coplanar_faces: self.deduplicate_coplanar_faces,
             mesh_fluids: self.mesh_fluids,
             ctm_solver: if self.enable_ctm { ctm_solver } else { None },
             atlas_address_map,

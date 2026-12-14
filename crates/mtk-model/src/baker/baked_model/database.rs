@@ -151,19 +151,6 @@ impl BakedModelDatabase {
             .and_then(|model| self.variant_groups.get(&model.block_state))
     }
 
-    /// Eliminates overlapping, duplicate, and interior coplanar contacting faces
-    /// across all baked models in the database, returning total faces removed.
-    pub fn deduplicate_all(&mut self) -> usize {
-        let mut total = 0;
-        for model in self.models.values_mut() {
-            total += model.deduplicate_faces();
-        }
-        for group in self.variant_groups.values_mut() {
-            total += group.deduplicate_faces();
-        }
-        total
-    }
-
     /// Remaps all baked models in the database to atlas coordinates using a lookup closure.
     pub fn remap_to_atlas_with<F>(&mut self, mut lookup_fn: F)
     where
@@ -527,7 +514,8 @@ impl BakedModelDatabase {
             let Some(baked) = self.get(&key) else {
                 continue;
             };
-            let (mut item_mesh, textures) = baked.to_mesh_with_textures(false);
+            let effective = baked.prepare_for_meshing(true);
+            let (mut item_mesh, textures) = effective.to_mesh_with_textures(false);
             if item_mesh.is_empty() {
                 continue;
             }

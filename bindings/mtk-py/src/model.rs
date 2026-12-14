@@ -55,18 +55,20 @@ impl PyBakedModelDatabase {
     /// `state_or_item` accepts a canonical blockstate string or an item identifier. Item
     /// models are tried first so a block item resolves to its item display variant rather
     /// than the block-context model.
-    #[pyo3(signature = (state_or_item, clip_hidden=true, weld=false))]
+    #[pyo3(signature = (state_or_item, clip_hidden=true, weld=false, deduplicate_coplanar_faces=true))]
     pub fn get_mesh(
         &self,
         state_or_item: &str,
         clip_hidden: bool,
         weld: bool,
+        deduplicate_coplanar_faces: bool,
     ) -> Option<(crate::mesh::PyMeshData, Vec<String>)> {
         self.inner
             .get_item(state_or_item)
             .or_else(|| self.inner.get(state_or_item))
             .map(|baked| {
-                let (mut mesh, textures) = baked.to_mesh_with_textures(clip_hidden);
+                let effective = baked.prepare_for_meshing(deduplicate_coplanar_faces);
+                let (mut mesh, textures) = effective.to_mesh_with_textures(clip_hidden);
                 if weld {
                     mesh.weld_vertices(1e-4, mtk_core::WeldMode::Manifold);
                 }

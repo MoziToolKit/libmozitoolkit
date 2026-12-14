@@ -116,15 +116,6 @@ impl BakedVariantGroup {
         self.select_by_seed(seed)
     }
 
-    /// Eliminates overlapping, duplicate, and interior coplanar contacting faces across all models in this group.
-    pub fn deduplicate_faces(&mut self) -> usize {
-        let mut removed = 0;
-        for model in &mut self.models {
-            removed += model.deduplicate_faces();
-        }
-        removed
-    }
-
     /// Remaps all baked models in this group to atlas coordinates using a lookup closure.
     pub fn remap_to_atlas_with<F>(&mut self, mut lookup_fn: F)
     where

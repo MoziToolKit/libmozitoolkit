@@ -13,6 +13,10 @@ use serde::{Deserialize, Serialize};
 ///
 /// Bump whenever the baked payloads change meaning (geometry, atlas layout, manifest layout): old
 /// packages are rejected rather than served.
+/// v22: baked block and item models preserve lossless Minecraft geometry (including zero-thickness
+///      opposing back faces and internal contact faces); DCC coplanar deduplication is now applied
+///      at meshing time via `MesherConfig::deduplicate_coplanar_faces` so hardware backface-culled
+///      renderers (Web/wgpu) and DCC hosts (Blender) consume the same cache without artifacts.
 /// v21: `PackageManifest` records `base_world_version` from the base pack's `version.json`
 ///      so `mtk-save` DataFixer upgrades stop at the active base pack's DataVersion (e.g. keeping
 ///      `minecraft:chain` for 1.21.1 bases instead of upgrading to 1.21.9+ `minecraft:iron_chain`).
@@ -31,7 +35,7 @@ use serde::{Deserialize, Serialize};
 ///      neighbour sprite; sprite rects and UVs are unchanged.
 /// v11: unified manifest (scene fields are present but defaulted).
 /// v10: chest up/down faces carry the corrected v orientation; copper/ender sheet selection.
-pub const ASSET_CACHE_FORMAT_VERSION: u32 = 21;
+pub const ASSET_CACHE_FORMAT_VERSION: u32 = 22;
 
 /// Minimum payload revision of a scene interchange package accepted for read-only import.
 ///

@@ -488,7 +488,7 @@ fn worker_loop(
         weld_mode: WeldMode::None,
         selection_bounds: None,
         enable_ao: true,
-        exclude_hidden_volume: false,
+        deduplicate_coplanar_faces: false,
         mesh_fluids: true,
         ctm_solver: None,
         atlas_address_map: atlas_map.clone(),

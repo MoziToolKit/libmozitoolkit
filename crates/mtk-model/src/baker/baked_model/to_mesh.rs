@@ -21,6 +21,16 @@ impl BakedModel {
         &self,
         options: &ModelMeshOptions,
     ) -> (MeshData, Vec<String>) {
+        // Apply DCC-style element/face deduplication first when de-overlapping is enabled so
+        // zero-thickness planes (cross.json, crops, decals) collapse cleanly to canonical single
+        // faces instead of being annihilated as opposing contact faces by `cull_mesh_faces`.
+        let effective = if options.cull_duplicates || options.cull_coplanar_opposite {
+            self.prepare_for_meshing(true)
+        } else {
+            std::borrow::Cow::Borrowed(self)
+        };
+        let model = effective.as_ref();
+
         let mut mesh = MeshData::new();
         mesh.uv_layout = UvLayout::PerLoop;
         let mut texture_to_slot: HashMap<String, u16> = HashMap::new();
@@ -28,8 +38,8 @@ impl BakedModel {
 
         // Prepare bounding boxes for hidden volume clipping from actual transformed vertices
         let mut element_bounds: Vec<Option<([f32; 3], [f32; 3])>> = Vec::new();
-        if options.clip_hidden_volume && self.elements.len() > 1 {
-            for el in &self.elements {
+        if options.clip_hidden_volume && model.elements.len() > 1 {
+            for el in &model.elements {
                 if el.is_inverted() {
                     element_bounds.push(None);
                     continue;
@@ -57,10 +67,10 @@ impl BakedModel {
         }
 
         let mut face_attributes_list: Vec<mtk_core::FaceAttributes> = Vec::new();
-        let all_quads = self.obj_faces.iter().all(|f| f.vertices.len() == 4);
+        let all_quads = model.obj_faces.iter().all(|f| f.vertices.len() == 4);
 
         // 1. Process JSON elements
-        for (el_idx, el) in self.elements.iter().enumerate() {
+        for (el_idx, el) in model.elements.iter().enumerate() {
             let other_bounds: Vec<([f32; 3], [f32; 3])> = if el.is_inverted() {
                 Vec::new()
             } else {
@@ -165,7 +175,7 @@ impl BakedModel {
 
         // 2. Process OBJ faces
         if all_quads {
-            for obj_f in &self.obj_faces {
+            for obj_f in &model.obj_faces {
                 let slot = *texture_to_slot
                     .entry(obj_f.texture.clone())
                     .or_insert_with(|| {
@@ -237,7 +247,7 @@ impl BakedModel {
             obj_tri_mesh.uv_layout = UvLayout::PerLoop;
             let mut obj_tri_attrs = Vec::new();
 
-            for obj_f in &self.obj_faces {
+            for obj_f in &model.obj_faces {
                 let n_verts = obj_f.vertices.len();
                 if n_verts < 3 {
                     continue;
@@ -301,7 +311,7 @@ impl BakedModel {
         }
 
         // 3. De-overlapping and Duplicate/Opposite Face Culling (prevents DCC renderer Z-fighting)
-        let has_inverted = self.elements.iter().any(|e| e.is_inverted());
+        let has_inverted = model.elements.iter().any(|e| e.is_inverted());
         let cull_coplanar_opposite = options.cull_coplanar_opposite && !has_inverted;
         if (options.cull_duplicates || cull_coplanar_opposite) && mesh.face_count() > 0 {
             let cull_cfg = mtk_cull::MeshCullConfig {

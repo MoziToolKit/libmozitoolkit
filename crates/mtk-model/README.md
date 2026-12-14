@@ -137,7 +137,8 @@ pub struct BakedModel {
     pub unculled_faces: Vec<BakedFace>,
 }
 ```
-- `baked.deduplicate_faces() -> usize`: 消除自身内部同向叠面（含 `_emissive` 伴生发光层叠面消除）与反向接触面，并重构 6 向分桶。
+- `baked.prepare_for_meshing(deduplicate_coplanar_faces: bool) -> Cow<'_, BakedModel>`: 按宿主策略按需准备网格化模型（`true` 执行完整 DCC 叠面消重，`false` 保留原版双面拓扑并仅消除同向 `_emissive` 伴生叠面，默认立方体零拷贝借用）。
+- `baked.deduplicate_faces() -> usize`: 消除自身内部同向叠面（含 `_emissive` 伴生发光层叠面消除）、零厚度平面背面与反向接触面，并重构 6 向分桶。
 - `baked.to_mesh_with_options(opts: &ModelMeshOptions) -> MeshData`: 带叠面消除与隐藏体裁剪导出为 `mtk_core::MeshData`。
 - `face.remap_to_atlas_bounds(bounds, chunk_id, texture_id)`: 离线注入图集 UV 坐标。
 
@@ -154,7 +155,6 @@ pub struct BakedModelDatabase {
 - `db.get(state: &str) -> Option<&BakedModel>`: 多级智能回退寻址查询单体模型。
 - `db.get_variant_group(state: &str) -> Option<&BakedVariantGroup>`: 解析 BlockState 对应的预烘焙离散变体模型组（支持 1:1 随机旋转采样）。
 - `db.get_with_pos(state: &str, x: i32, y: i32, z: i32) -> Option<&BakedModel>`: 基于三维世界坐标确定性采样变体模型。
-- `db.deduplicate_all() -> usize`: 批量对库中所有模型及变体组执行面消重。
 - `db.remap_to_atlas_with(lookup_fn)`: 离线对库中所有模型及变体组注入图集坐标。
 - `db.to_binary() -> Result<Vec<u8>, ModelError>`: 序列化为紧凑 Postcard 二进制，采用单变体去重并透明应用 zstd 压缩。
 - `BakedModelDatabase::from_binary(bytes) -> Result<Self, ModelError>`: 从 zstd 压缩的 Postcard 二进制流反序列化；未压缩或旧 Bincode 缓存会被明确拒绝，需重建资产缓存。
@@ -307,10 +307,6 @@ fn main() {
 
     // 2. 剥离运行时非几何属性 waterlogged=true 查询成功
     assert!(db.get("minecraft:chest[facing=north,waterlogged=true]").is_some());
-
-    // 3. 批量消重
-    let removed = db.deduplicate_all();
-    println!("Removed {} overlapping faces from database", removed);
 }
 ```
 

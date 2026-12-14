@@ -192,7 +192,6 @@ pub(super) fn bake_all_item_models(
                 baked.remap_to_atlas_with(|tex| resolve_item_atlas_uv(tex, atlas));
             }
             baked.rebuild_face_buckets();
-            baked.deduplicate_faces();
 
             // Only canonical item-model keys. Inserting the bare item name (e.g.
             // `minecraft:chest`) would overwrite the blockstate entry with item geometry

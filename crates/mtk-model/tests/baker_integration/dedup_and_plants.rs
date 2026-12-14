@@ -158,16 +158,52 @@ fn test_cross_plant_dcc_single_sided_baking() {
         .expect("Should bake dandelion model");
 
     assert_eq!(baked.elements.len(), 2, "Cross model must have 2 elements");
-    // In DCC-First baking, each zero-thickness planar element collapses its redundant back-to-back faces into 1 canonical face
+    // Lossless baking preserves both opposing faces of each zero-thickness planar element
+    // so hardware backface-culled renderers (Web/wgpu) render plants from both sides natively.
     assert_eq!(
         baked.elements[0].faces.len(),
-        1,
-        "Element 0 must collapse to 1 face"
+        2,
+        "Lossless baked element 0 must preserve both opposing faces"
     );
     assert_eq!(
         baked.elements[1].faces.len(),
-        1,
-        "Element 1 must collapse to 1 face"
+        2,
+        "Lossless baked element 1 must preserve both opposing faces"
+    );
+    assert!(baked.elements[0]
+        .faces
+        .contains_key(&mtk_core::Direction::North));
+    assert!(baked.elements[0]
+        .faces
+        .contains_key(&mtk_core::Direction::South));
+    assert!(baked.elements[1]
+        .faces
+        .contains_key(&mtk_core::Direction::West));
+    assert!(baked.elements[1]
+        .faces
+        .contains_key(&mtk_core::Direction::East));
+
+    // Raw mesh (exclude_hidden_volume = false) has all 4 quads = 8 triangles
+    let raw_mesh = baked.to_mesh(false);
+    assert_eq!(
+        raw_mesh.triangle_count(),
+        8,
+        "Raw lossless mesh must have 4 quads (8 triangles)"
+    );
+
+    // DCC clean mesh (exclude_hidden_volume = true) collapses opposing faces to 2 quads (4 triangles)
+    let clean_mesh = baked.to_mesh(true);
+    assert_eq!(
+        clean_mesh.triangle_count(),
+        4,
+        "DCC clean mesh must collapse opposing zero-thickness faces to 2 quads (4 triangles)"
+    );
+
+    // deduplicate_faces removes the 2 redundant back faces while preserving canonical North/West
+    let removed = baked.deduplicate_faces();
+    assert_eq!(
+        removed, 2,
+        "deduplicate_faces must remove 2 redundant back faces on cross plant"
     );
     assert!(baked.elements[0]
         .faces
@@ -175,29 +211,6 @@ fn test_cross_plant_dcc_single_sided_baking() {
     assert!(baked.elements[1]
         .faces
         .contains_key(&mtk_core::Direction::West));
-
-    // Raw mesh has exactly 2 quads = 4 triangles (no duplicate overlapping faces!)
-    let raw_mesh = baked.to_mesh(false);
-    assert_eq!(
-        raw_mesh.triangle_count(),
-        4,
-        "Raw mesh must have exactly 2 quads (4 triangles)"
-    );
-
-    // Clean mesh (exclude_hidden_volume = true) must NOT cull the plant!
-    let clean_mesh = baked.to_mesh(true);
-    assert_eq!(
-        clean_mesh.triangle_count(),
-        4,
-        "Clean mesh must preserve both cross quads (4 triangles)"
-    );
-
-    // deduplicate_faces also must not mistakenly remove the cross quads
-    let removed = baked.deduplicate_faces();
-    assert_eq!(
-        removed, 0,
-        "No duplicate faces to remove in already clean DCC model"
-    );
     let after_mesh = baked.to_mesh(false);
     assert_eq!(after_mesh.triangle_count(), 4);
 }

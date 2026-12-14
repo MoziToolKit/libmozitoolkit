@@ -32,8 +32,11 @@ pub struct MesherConfig {
     pub selection_bounds: Option<([i32; 3], [i32; 3])>,
     /// Whether to calculate 4-corner ambient occlusion on faces.
     pub enable_ao: bool,
-    /// Whether internal overlapping faces of complex non-cube models are clipped.
-    pub exclude_hidden_volume: bool,
+    /// Whether DCC-style coplanar face deduplication (zero-thickness planar back-face collapse,
+    /// dual-texture micro-nudge, interior contact face removal, OBJ card dedup) is applied at
+    /// meshing time. Enable (`true`) for double-sided DCC hosts such as Blender; disable (`false`)
+    /// for hardware backface-culled realtime renderers (Web/Three.js, wgpu/WGSL).
+    pub deduplicate_coplanar_faces: bool,
     /// Whether to calculate fluid top and side surfaces.
     pub mesh_fluids: bool,
     /// Optional CTM rule solver for connected textures.
@@ -76,7 +79,7 @@ impl Default for MesherConfig {
             weld_mode: WeldMode::Manifold,
             selection_bounds: None,
             enable_ao: true,
-            exclude_hidden_volume: true,
+            deduplicate_coplanar_faces: true,
             mesh_fluids: true,
             ctm_solver: None,
             atlas_address_map: None,
@@ -128,7 +131,7 @@ impl MesherConfig {
             && self.origin_centered == other.origin_centered
             && self.weld_mode == other.weld_mode
             && self.enable_ao == other.enable_ao
-            && self.exclude_hidden_volume == other.exclude_hidden_volume
+            && self.deduplicate_coplanar_faces == other.deduplicate_coplanar_faces
             && self.mesh_fluids == other.mesh_fluids
             && self.enable_alternate_blocks == other.enable_alternate_blocks
             && self.enable_random_offsets == other.enable_random_offsets

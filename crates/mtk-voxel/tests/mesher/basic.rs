@@ -337,3 +337,191 @@ fn test_plant_position_offsets() {
         );
     }
 }
+
+#[test]
+fn test_meshing_time_coplanar_dedup_toggles_between_dcc_and_realtime_hosts() {
+    let mut baker = mtk_model::ModelBaker::new();
+    let cross_loader = |model_id: &str| {
+        if model_id == "minecraft:block/dandelion" {
+            let json = r##"{
+                "textures": { "cross": "minecraft:block/dandelion" },
+                "elements": [
+                    {
+                        "from": [0.8, 0, 8],
+                        "to": [15.2, 16, 8],
+                        "rotation": { "origin": [8, 8, 8], "axis": "y", "angle": 45, "rescale": true },
+                        "faces": {
+                            "north": { "uv": [0, 0, 16, 16], "texture": "#cross" },
+                            "south": { "uv": [0, 0, 16, 16], "texture": "#cross" }
+                        }
+                    },
+                    {
+                        "from": [8, 0, 0.8],
+                        "to": [8, 16, 15.2],
+                        "rotation": { "origin": [8, 8, 8], "axis": "y", "angle": 45, "rescale": true },
+                        "faces": {
+                            "west": { "uv": [0, 0, 16, 16], "texture": "#cross" },
+                            "east": { "uv": [0, 0, 16, 16], "texture": "#cross" }
+                        }
+                    }
+                ]
+            }"##;
+            serde_json::from_str::<mtk_model::BlockModelJson>(json).ok()
+        } else {
+            None
+        }
+    };
+    let baked_cross = baker
+        .bake_blockstate("minecraft:dandelion", None, cross_loader)
+        .expect("bake lossless cross plant");
+
+    let mut storage = VoxelStorage::new();
+    storage.set_bounds(0, 0, 0, 16, 16, 16);
+    storage.set_block(2, 2, 2, "minecraft:dandelion", None);
+    let padded = mtk_voxel::get_section_padded_array(&storage, glam::IVec3::ZERO);
+    let culler = FaceCuller::default();
+
+    // DCC mode (Blender): collapses opposing back faces -> 2 quads
+    let dcc_cfg = MesherConfig {
+        origin_centered: false,
+        weld_mode: mtk_voxel_storage::WeldMode::None,
+        enable_random_offsets: false,
+        deduplicate_coplanar_faces: true,
+        ..Default::default()
+    };
+    let dcc_mesh = SectionMesher::mesh_section(
+        &padded,
+        &culler,
+        |st| {
+            if st == "minecraft:dandelion" {
+                ModelSource::Single(&baked_cross)
+            } else {
+                ModelSource::None
+            }
+        },
+        &dcc_cfg,
+    );
+    assert_eq!(
+        dcc_mesh.quad_count(),
+        2,
+        "DCC meshing must collapse zero-thickness opposing faces to 2 quads"
+    );
+
+    // Realtime backface-culled mode (Web / wgpu): preserves both opposing sides -> 4 quads
+    let rt_cfg = MesherConfig {
+        deduplicate_coplanar_faces: false,
+        ..dcc_cfg
+    };
+    let rt_mesh = SectionMesher::mesh_section(
+        &padded,
+        &culler,
+        |st| {
+            if st == "minecraft:dandelion" {
+                ModelSource::Single(&baked_cross)
+            } else {
+                ModelSource::None
+            }
+        },
+        &rt_cfg,
+    );
+    assert_eq!(
+        rt_mesh.quad_count(),
+        4,
+        "Realtime backface-culled meshing must preserve all 4 opposing quads on cross plant"
+    );
+}
+
+#[test]
+fn test_realtime_meshing_strips_same_dir_emissive_overlay_while_keeping_backface() {
+    let mut baker = mtk_model::ModelBaker::new();
+    let loader = |model_id: &str| {
+        if model_id == "minecraft:block/firefly_bush" {
+            let json = r##"{
+                "textures": {
+                    "base": "minecraft:block/firefly_bush",
+                    "emissive": "minecraft:block/firefly_bush_emissive"
+                },
+                "elements": [
+                    {
+                        "from": [0.8, 0, 8],
+                        "to": [15.2, 16, 8],
+                        "faces": {
+                            "north": { "uv": [0, 0, 16, 16], "texture": "#base" },
+                            "south": { "uv": [0, 0, 16, 16], "texture": "#base" }
+                        }
+                    },
+                    {
+                        "from": [0.8, 0, 8],
+                        "to": [15.2, 16, 8],
+                        "faces": {
+                            "north": { "uv": [0, 0, 16, 16], "texture": "#emissive" },
+                            "south": { "uv": [0, 0, 16, 16], "texture": "#emissive" }
+                        }
+                    }
+                ]
+            }"##;
+            serde_json::from_str::<mtk_model::BlockModelJson>(json).ok()
+        } else {
+            None
+        }
+    };
+    let baked = baker
+        .bake_blockstate("minecraft:firefly_bush", None, loader)
+        .expect("bake firefly_bush");
+
+    let mut storage = VoxelStorage::new();
+    storage.set_bounds(0, 0, 0, 16, 16, 16);
+    storage.set_block(1, 1, 1, "minecraft:firefly_bush", None);
+    let padded = mtk_voxel::get_section_padded_array(&storage, glam::IVec3::ZERO);
+    let culler = FaceCuller::default();
+
+    // Realtime mode: strips coplanar same-direction _emissive overlay (2 faces), keeps both
+    // opposing base faces (north + south = 2 quads).
+    let rt_cfg = MesherConfig {
+        origin_centered: false,
+        weld_mode: mtk_voxel_storage::WeldMode::None,
+        enable_random_offsets: false,
+        deduplicate_coplanar_faces: false,
+        ..Default::default()
+    };
+    let rt_mesh = SectionMesher::mesh_section(
+        &padded,
+        &culler,
+        |st| {
+            if st == "minecraft:firefly_bush" {
+                ModelSource::Single(&baked)
+            } else {
+                ModelSource::None
+            }
+        },
+        &rt_cfg,
+    );
+    assert_eq!(
+        rt_mesh.quad_count(),
+        2,
+        "Realtime mode must keep north+south base quads and strip coplanar _emissive overlay"
+    );
+
+    // DCC mode: strips both _emissive overlay and redundant opposing back face -> 1 quad
+    let dcc_cfg = MesherConfig {
+        deduplicate_coplanar_faces: true,
+        ..rt_cfg
+    };
+    let dcc_mesh = SectionMesher::mesh_section(
+        &padded,
+        &culler,
+        |st| {
+            if st == "minecraft:firefly_bush" {
+                ModelSource::Single(&baked)
+            } else {
+                ModelSource::None
+            }
+        },
+        &dcc_cfg,
+    );
+    assert_eq!(
+        dcc_mesh.quad_count(),
+        1,
+        "DCC mode must collapse to 1 canonical base quad"
+    );
+}

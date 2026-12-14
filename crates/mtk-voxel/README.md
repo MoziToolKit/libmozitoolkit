@@ -204,7 +204,7 @@ pub struct MesherConfig {
     pub weld_mode: WeldMode,                 // 顶点焊接策略（Manifold / PerVertex / None）
     pub selection_bounds: Option<([i32; 3], [i32; 3])>,
     pub enable_ao: bool,                     // 是否计算 4 顶点 AO 遮蔽
-    pub exclude_hidden_volume: bool,         // 是否剔除复杂模型内部遮挡面
+    pub deduplicate_coplanar_faces: bool,    // 是否在构建期执行 DCC 叠面消除（Blender 默认 true，Web/wgpu 默认 false）
     pub mesh_fluids: bool,                   // 是否生成水/岩浆物理曲面
     pub ctm_solver: Option<Arc<CtmSolver>>,  // CTM 47/17 连接纹理求解器
     pub atlas_address_map: Option<Arc<AtlasAddressMap>>, // 图集 UV 映射表

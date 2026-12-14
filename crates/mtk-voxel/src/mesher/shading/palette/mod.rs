@@ -16,7 +16,9 @@ fn resolve_model_buckets(
     state_str: &str,
     config: &MesherConfig,
 ) -> ModelFaceBuckets {
-    let (c_buckets, u_bucket) = baked.get_face_buckets();
+    let effective = baked.prepare_for_meshing(config.deduplicate_coplanar_faces);
+    let model = effective.as_ref();
+    let (c_buckets, u_bucket) = model.get_face_buckets();
     let mut culled_faces: [Vec<PreResolvedModelFace>; 6] = Default::default();
     for dir in Direction::ALL {
         let idx = dir.to_index();
@@ -29,7 +31,7 @@ fn resolve_model_buckets(
         .iter()
         .map(|f| resolve_model_face(f, state_str, config))
         .collect();
-    let obj_faces: Vec<PreResolvedObjFace> = baked
+    let obj_faces: Vec<PreResolvedObjFace> = model
         .obj_faces
         .iter()
         .map(|f| resolve_obj_face(f, state_str, config))

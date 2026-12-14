@@ -96,7 +96,6 @@ fn finalize_baked_item(baked: &mut BakedModel, canon: &str, atlas_map: Option<&A
         baked.remap_to_atlas_with(|tex| resolve_item_atlas_uv(tex, atlas));
     }
     baked.rebuild_face_buckets();
-    baked.deduplicate_faces();
 }
 
 fn attach_selector(db: &mut BakedModelDatabase, key: &str, selector: &ItemModelSelector) {

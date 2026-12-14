@@ -35,7 +35,8 @@ impl Default for PyMesherConfig {
 #[pymethods]
 impl PyMesherConfig {
     #[new]
-    #[pyo3(signature = (enable_ao=true, mesh_fluids=true, z_up_coordinates=true, origin_centered=true, weld_mode="manifold", num_threads=None, atlas=None, biome_resolver=None, custom_aliases=None, enable_alternate_blocks=true, enable_random_offsets=true, ctm_solver=None, enable_animated_textures=true, colormaps=None, unknown_block_strategy=None, smooth_biome_blend=true, coordinate_system=None, allow_network=true, enable_greedy_meshing=true))]
+    #[pyo3(signature = (enable_ao=true, mesh_fluids=true, z_up_coordinates=true, origin_centered=true, weld_mode="manifold", num_threads=None, atlas=None, biome_resolver=None, custom_aliases=None, enable_alternate_blocks=true, enable_random_offsets=true, ctm_solver=None, enable_animated_textures=true, colormaps=None, unknown_block_strategy=None, smooth_biome_blend=true, coordinate_system=None, allow_network=true, enable_greedy_meshing=true, deduplicate_coplanar_faces=true))]
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         enable_ao: bool,
         mesh_fluids: bool,
@@ -56,6 +57,7 @@ impl PyMesherConfig {
         coordinate_system: Option<&str>,
         allow_network: bool,
         enable_greedy_meshing: bool,
+        deduplicate_coplanar_faces: bool,
     ) -> PyResult<Self> {
         let parsed_weld_mode = mtk_core::WeldMode::from_str_name(weld_mode).ok_or_else(|| {
             pyo3::exceptions::PyValueError::new_err(format!(
@@ -104,6 +106,7 @@ impl PyMesherConfig {
             unknown_block_strategy: strategy,
             smooth_biome_blend,
             enable_greedy_meshing,
+            deduplicate_coplanar_faces,
             ..Default::default()
         };
         Ok(Self {
@@ -212,6 +215,16 @@ impl PyMesherConfig {
     #[setter]
     pub fn set_enable_greedy_meshing(&mut self, enabled: bool) {
         self.inner.enable_greedy_meshing = enabled;
+    }
+
+    #[getter]
+    pub fn deduplicate_coplanar_faces(&self) -> bool {
+        self.inner.deduplicate_coplanar_faces
+    }
+
+    #[setter]
+    pub fn set_deduplicate_coplanar_faces(&mut self, enabled: bool) {
+        self.inner.deduplicate_coplanar_faces = enabled;
     }
 
     #[getter]
