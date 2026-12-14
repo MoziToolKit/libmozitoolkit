@@ -273,8 +273,11 @@ fn test_stepped_scene_preserves_per_face_normals_and_ao() {
     let bytes = build_test_mtkscene(true);
     let pkg = WasmScenePackage::from_bytes(&bytes).expect("open stepped scene");
     let mut render_scene = pkg.build_render_scene(None).expect("build render scene");
-    assert_eq!(render_scene.batch_count(), 1);
-    let batch = render_scene.take_batch(0).expect("take batch 0");
+    assert_eq!(render_scene.batch_count(), 2);
+    let batch = render_scene.take_batch(0).expect("take opaque batch 0");
+    assert_eq!(batch.render_layer(), "opaque");
+    let cutout_batch = render_scene.take_batch(1).expect("take cutout batch 1");
+    assert_eq!(cutout_batch.render_layer(), "cutout");
 
     let pos = unsafe { std::slice::from_raw_parts(batch.positions_ptr(), batch.positions_len()) };
     let norm = unsafe { std::slice::from_raw_parts(batch.normals_ptr(), batch.normals_len()) };
@@ -468,12 +471,16 @@ fn test_scene_package_viewer_roundtrip_and_batches() {
     let mut render_scene = pkg
         .build_render_scene(Some(cfg))
         .expect("build render scene");
-    assert_eq!(render_scene.batch_count(), 1);
+    assert_eq!(render_scene.batch_count(), 2);
     assert!(render_scene.total_vertices() > 0);
     assert!(render_scene.total_triangles() > 0);
 
     let batch = render_scene.take_batch(0).expect("take batch 0");
     assert_eq!(batch.chunk_id(), 0);
+    assert_eq!(batch.render_layer(), "opaque");
+    let cutout_batch = render_scene.take_batch(1).expect("take batch 1");
+    assert_eq!(cutout_batch.chunk_id(), 0);
+    assert_eq!(cutout_batch.render_layer(), "cutout");
     assert_eq!(
         batch.albedo_chunk_id().as_deref(),
         Some("atlas/textures/blocks_chunk_001.png")

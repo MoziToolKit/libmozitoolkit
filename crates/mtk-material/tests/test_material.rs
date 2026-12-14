@@ -229,6 +229,7 @@ fn test_banner_base_resolves_1_21_flat_entity_path() {
             has_overlay: false,
             average_color: None,
             is_opaque: false,
+            alpha_mode: None,
         },
     );
 

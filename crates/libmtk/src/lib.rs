@@ -31,7 +31,7 @@ pub use prebake::{
     touch_cache_package, CacheDirStats, CacheLockGuard, CacheLockMode, CacheLockStatus,
     CachePruneStats, PrecompileConfig, PrecompileResult, StackReadiness, DEFAULT_MAX_CACHE_SIZE_MB,
 };
-pub use render::{build_render_scene, RenderBatch, RenderScene};
+pub use render::{build_render_scene, RenderBatch, RenderLayer, RenderScene};
 #[cfg(feature = "save")]
 pub use save::{
     load_and_mesh_save, start_save_region_stream, SaveMeshRequest, SaveMeshResult, SaveRegionStream,

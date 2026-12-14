@@ -15,7 +15,7 @@ use mtk_material::{
     TINT_TYPE_GRASS, TINT_TYPE_HARDCODED, TINT_TYPE_NONE, TINT_TYPE_WATER,
 };
 use mtk_model::BakedModelDatabase;
-use mtk_texture::AtlasAddressMap;
+use mtk_texture::{AtlasAddressMap, SpriteAlphaMode};
 use rustc_hash::FxHashMap;
 
 /// Visibility / culling class of a block in LOD 1/2 (6-face simplified cube representation).
@@ -197,7 +197,7 @@ impl LodPaletteResolver {
                 face_srgb: [base; 3],
                 face_tint: [TINT_TYPE_WATER; 3],
                 hardcoded_tint: [255, 255, 255],
-                alpha: 176,
+                alpha: 180,
             };
         }
         if short_name == "lava" {
@@ -246,6 +246,7 @@ impl LodPaletteResolver {
                 let mut face_tint = [TINT_TYPE_NONE; 3];
                 let mut hardcoded_tint = [255u8; 3];
                 let mut any_resolved = false;
+                let mut sprite_translucent = false;
 
                 for slot in 0..3 {
                     let tex = face_tex[slot].or(any_tex);
@@ -255,9 +256,12 @@ impl LodPaletteResolver {
                         any_tint_idx
                     };
                     if let Some(tex_key) = tex {
-                        if let Some(rgb) = self.lookup_tex_average_srgb(tex_key) {
+                        if let Some((rgb, alpha_mode)) = self.lookup_tex_appearance(tex_key) {
                             face_srgb[slot] = rgb;
                             any_resolved = true;
+                            if alpha_mode == SpriteAlphaMode::Translucent {
+                                sprite_translucent = true;
+                            }
                         }
                         if tidx >= 0 {
                             let (tint_data, tint_lin) = compute_face_tint(
@@ -284,14 +288,19 @@ impl LodPaletteResolver {
                 }
 
                 if any_resolved {
-                    let kind = if is_translucent {
+                    let effective_translucent = is_translucent || sprite_translucent;
+                    let kind = if effective_translucent {
                         LodBlockKind::Translucent
                     } else if !model.is_opaque || is_cutout {
                         LodBlockKind::Cutout
                     } else {
                         LodBlockKind::Opaque
                     };
-                    let alpha = if is_translucent { 164 } else { 255 };
+                    let alpha = if effective_translucent {
+                        translucent_lod_alpha(short_name)
+                    } else {
+                        255
+                    };
                     return LodBlockInfo {
                         kind,
                         face_srgb,
@@ -321,19 +330,17 @@ impl LodPaletteResolver {
             format!("{ns}:block/{path}"),
         ];
 
-        let top_rgb = top_cands
+        let top_app = top_cands.iter().find_map(|c| self.lookup_tex_appearance(c));
+        let side_app = side_cands
             .iter()
-            .find_map(|c| self.lookup_tex_average_srgb(c));
-        let side_rgb = side_cands
+            .find_map(|c| self.lookup_tex_appearance(c))
+            .or(top_app);
+        let bot_app = bot_cands
             .iter()
-            .find_map(|c| self.lookup_tex_average_srgb(c))
-            .or(top_rgb);
-        let bot_rgb = bot_cands
-            .iter()
-            .find_map(|c| self.lookup_tex_average_srgb(c))
-            .or(side_rgb);
+            .find_map(|c| self.lookup_tex_appearance(c))
+            .or(side_app);
 
-        if let (Some(t), Some(s), Some(b)) = (top_rgb, side_rgb, bot_rgb) {
+        if let (Some((t, ta)), Some((s, sa)), Some((b, ba))) = (top_app, side_app, bot_app) {
             let tint_indices = get_unit_cube_tint_indices(path);
             let mut face_tint = [TINT_TYPE_NONE; 3];
             let mut hardcoded_tint = [255u8; 3];
@@ -354,7 +361,11 @@ impl LodPaletteResolver {
                     }
                 }
             }
-            let kind = if is_translucent {
+            let effective_translucent = is_translucent
+                || ta == SpriteAlphaMode::Translucent
+                || sa == SpriteAlphaMode::Translucent
+                || ba == SpriteAlphaMode::Translucent;
+            let kind = if effective_translucent {
                 LodBlockKind::Translucent
             } else if is_cutout {
                 LodBlockKind::Cutout
@@ -366,7 +377,11 @@ impl LodPaletteResolver {
                 face_srgb: [t, s, b],
                 face_tint,
                 hardcoded_tint,
-                alpha: if is_translucent { 164 } else { 255 },
+                alpha: if effective_translucent {
+                    translucent_lod_alpha(short_name)
+                } else {
+                    255
+                },
             };
         }
 
@@ -384,10 +399,15 @@ impl LodPaletteResolver {
     }
 
     fn lookup_tex_average_srgb(&self, tex_key: &str) -> Option<[u8; 3]> {
+        self.lookup_tex_appearance(tex_key).map(|(rgb, _)| rgb)
+    }
+
+    fn lookup_tex_appearance(&self, tex_key: &str) -> Option<([u8; 3], SpriteAlphaMode)> {
         let atlas = self.atlas_map.as_deref()?;
         let (_, sprite) = MaterialResolver::resolve(tex_key, None, atlas)?;
         let hex = sprite.average_color.as_deref()?;
-        parse_hex_srgb8(hex)
+        let rgb = parse_hex_srgb8(hex)?;
+        Some((rgb, sprite.effective_alpha_mode(tex_key)))
     }
 }
 
@@ -441,18 +461,33 @@ fn is_translucent_lod_block(short: &str) -> bool {
     short == "water"
         || short == "ice"
         || short == "frosted_ice"
+        || short == "brittle_ice"
         || short == "slime_block"
         || short == "honey_block"
         || short == "nether_portal"
+        || short == "glass"
+        || short == "glass_pane"
         || short.ends_with("stained_glass")
         || short.ends_with("stained_glass_pane")
         || short == "tinted_glass"
 }
 
+fn translucent_lod_alpha(short: &str) -> u8 {
+    match short {
+        "water" => 180,
+        "ice" | "frosted_ice" | "brittle_ice" => 190,
+        "slime_block" => 180,
+        "honey_block" => 189,
+        "nether_portal" => 185,
+        "tinted_glass" => 160,
+        "glass" | "glass_pane" => 96,
+        s if s.ends_with("stained_glass") || s.ends_with("stained_glass_pane") => 140,
+        _ => 164,
+    }
+}
+
 fn is_cutout_lod_block(short: &str) -> bool {
     short.ends_with("_leaves")
-        || short == "glass"
-        || short == "glass_pane"
         || short.ends_with("_fence")
         || short.ends_with("_fence_gate")
         || short.ends_with("_wall")
@@ -560,8 +595,18 @@ mod tests {
         let water = resolver.resolve_block("minecraft:water[level=0]");
         assert_eq!(water.kind, LodBlockKind::Translucent);
         assert_eq!(water.face_tint[0], TINT_TYPE_WATER);
+        assert_eq!(water.alpha, 180);
 
         let grass = resolver.resolve_block("minecraft:short_grass");
         assert!(grass.is_air());
+
+        assert!(is_translucent_lod_block("ice"));
+        assert!(is_translucent_lod_block("frosted_ice"));
+        assert!(is_translucent_lod_block("brittle_ice"));
+        assert!(is_translucent_lod_block("glass"));
+        assert!(!is_translucent_lod_block("packed_ice"));
+        assert!(!is_translucent_lod_block("blue_ice"));
+        assert_eq!(translucent_lod_alpha("ice"), 190);
+        assert_eq!(translucent_lod_alpha("glass"), 96);
     }
 }

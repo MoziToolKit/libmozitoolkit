@@ -100,6 +100,10 @@ pub struct AtlasSpriteLocation {
     pub has_overlay: bool,
     /// 材质纯色/平均颜色十六进制字符串 "#RRGGBB"（不含 Alpha）
     pub average_color: Option<String>,
+    /// 像素是否 100% 不透明（所有有效像素 Alpha == 255）
+    pub is_opaque: bool,
+    /// 像素级 Alpha 分类（`opaque` / `cutout` / `translucent`），驱动实时渲染分批与 OIT
+    pub alpha_mode: Option<SpriteAlphaMode>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

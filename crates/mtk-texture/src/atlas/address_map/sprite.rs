@@ -23,6 +23,85 @@ pub enum SpriteKind {
     AnimatedAtlas,
 }
 
+/// Pixel-derived alpha classification of a sprite for real-time render-layer routing.
+///
+/// Variant order (`Opaque < Cutout < Translucent`) matches canonical rendering pass order.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SpriteAlphaMode {
+    /// Every active pixel has `alpha == 255` (solid terrain, packed/blue ice, lava).
+    #[default]
+    Opaque,
+    /// Binary alpha only (`0..=12` or `243..=255`): foliage, grass, flowers, clear glass, doors.
+    Cutout,
+    /// Contains semi-transparent pixels (`13..=242`): water, ice, stained/tinted glass, slime, honey, portals.
+    Translucent,
+}
+
+impl SpriteAlphaMode {
+    /// Canonical lowercase string representation (`"opaque"`, `"cutout"`, `"translucent"`).
+    #[inline]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Opaque => "opaque",
+            Self::Cutout => "cutout",
+            Self::Translucent => "translucent",
+        }
+    }
+
+    /// Combines two alpha modes where `Translucent` > `Cutout` > `Opaque`.
+    #[inline]
+    pub const fn merge(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Translucent, _) | (_, Self::Translucent) => Self::Translucent,
+            (Self::Cutout, _) | (_, Self::Cutout) => Self::Cutout,
+            (Self::Opaque, Self::Opaque) => Self::Opaque,
+        }
+    }
+
+    /// Fallback translucent classification by canonical texture key when `alpha_mode` is absent
+    /// (e.g., read-only `.mtkscene` packages authored before `alpha_mode` was persisted).
+    pub fn infer_from_texture_key(texture_key: &str, is_opaque: bool) -> Self {
+        if is_opaque {
+            return Self::Opaque;
+        }
+        if is_known_translucent_texture_key(texture_key) {
+            Self::Translucent
+        } else {
+            Self::Cutout
+        }
+    }
+}
+
+/// Returns `true` if `texture_key` names a canonical vanilla semi-transparent sprite.
+pub fn is_known_translucent_texture_key(texture_key: &str) -> bool {
+    let trimmed = texture_key.trim();
+    let path = trimmed
+        .split_once(':')
+        .map(|(_, p)| p)
+        .unwrap_or(trimmed)
+        .strip_prefix("block/")
+        .unwrap_or(trimmed);
+    let base = path.strip_suffix(".png").unwrap_or(path);
+    matches!(
+        base,
+        "water_still"
+            | "water_flow"
+            | "water_overlay"
+            | "ice"
+            | "tinted_glass"
+            | "slime_block"
+            | "nether_portal"
+            | "tripwire"
+            | "frogspawn"
+    ) || base.starts_with("frosted_ice")
+        || base.starts_with("brittle_ice")
+        || base.starts_with("honey_block")
+        || base.contains("stained_glass")
+}
+
 /// Address and metrics for a single sprite located within a stitched Atlas Chunk.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AtlasSpriteLocation {
@@ -72,9 +151,23 @@ pub struct AtlasSpriteLocation {
     /// Whether this texture is 100% opaque without any transparent or cutout pixels.
     #[serde(default = "default_true")]
     pub is_opaque: bool,
+    /// Pixel-derived alpha classification (`opaque` / `cutout` / `translucent`).
+    /// `None` only when deserializing pre-v23 read-only `.mtkscene` manifests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alpha_mode: Option<SpriteAlphaMode>,
     /// Optional slot index for dynamic entity atlases.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slot_index: Option<u16>,
+}
+
+impl AtlasSpriteLocation {
+    /// Returns the authoritative [`SpriteAlphaMode`] for this sprite, falling back to
+    /// `is_opaque` + canonical texture key inference only when `alpha_mode` was omitted.
+    #[inline]
+    pub fn effective_alpha_mode(&self, texture_key: &str) -> SpriteAlphaMode {
+        self.alpha_mode
+            .unwrap_or_else(|| SpriteAlphaMode::infer_from_texture_key(texture_key, self.is_opaque))
+    }
 }
 
 impl Default for AtlasSpriteLocation {
@@ -99,6 +192,7 @@ impl Default for AtlasSpriteLocation {
             has_overlay: false,
             average_color: None,
             is_opaque: true,
+            alpha_mode: None,
             slot_index: None,
         }
     }

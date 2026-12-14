@@ -1,6 +1,7 @@
 //! wgpu device, swapchain, depth buffer, voxel pass, gizmo pass, and egui overlay composition.
 
 pub mod gizmo_pass;
+mod oit;
 pub mod voxel_pass;
 
 use std::collections::HashMap;
@@ -15,6 +16,7 @@ use winit::window::Window;
 use crate::camera::SelectorCamera;
 use crate::state::{SelectorState, ViewMode};
 use gizmo_pass::GizmoPass;
+use oit::{DepthPeelOit, PEEL_LAYERS};
 use voxel_pass::{CameraUniform, VoxelPass};
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -78,6 +80,7 @@ pub struct SelectorRenderer {
     camera_buf: wgpu::Buffer,
     camera_bg: wgpu::BindGroup,
     pub voxel_pass: VoxelPass,
+    oit: DepthPeelOit,
     gizmo_pass: GizmoPass,
     egui_renderer: egui_wgpu::Renderer,
 }
@@ -244,12 +247,14 @@ impl SelectorRenderer {
             }],
         });
 
+        let oit = DepthPeelOit::new(&device, width, height, format, DEPTH_FORMAT, &depth_view);
         let voxel_pass = VoxelPass::new(
             &device,
             &queue,
             format,
             DEPTH_FORMAT,
             &camera_bgl,
+            oit.peel_bind_group_layout(),
             atlas_textures,
         );
         let gizmo_pass = GizmoPass::new(&device, format, DEPTH_FORMAT, &camera_bgl);
@@ -281,6 +286,7 @@ impl SelectorRenderer {
             camera_buf,
             camera_bg,
             voxel_pass,
+            oit,
             gizmo_pass,
             egui_renderer,
         })
@@ -348,6 +354,8 @@ impl SelectorRenderer {
         self.config.height = height;
         self.surface.configure(&self.device, &self.config);
         self.depth_view = create_depth_view(&self.device, width, height);
+        self.oit
+            .resize(&self.device, width, height, &self.depth_view);
         self.depth_pick_bg = create_depth_pick_bind_group(
             &self.device,
             &self.depth_pick_bgl,
@@ -504,10 +512,26 @@ impl SelectorRenderer {
             a: 1.0,
         };
 
-        // Pass 1: 3D Voxels + 3D Selection Box / Gizmos.
+        let frustum = camera.frustum(self.aspect());
+        let eye_pos = camera.eye_position();
+        let top_down_ortho = state.view_mode == ViewMode::TopDownOrtho;
+        let detail_blocks = (state.config.detail_radius_chunks.clamp(2, 16) * 16) as f32;
+        let y_clip = state.y_clip_enabled.then_some(state.y_clip_max);
+        let visible_frame = self.voxel_pass.prepare_frame(
+            &frustum,
+            eye_pos,
+            camera.target,
+            detail_blocks,
+            top_down_ortho,
+            camera.ortho_half_height(),
+            y_clip,
+        );
+        let logical_h = (self.config.height as f32) / pixels_per_point.max(1.0);
+
+        // Pass 1A: Opaque + Cutout Voxels (populates color + authoritative `self.depth_view`).
         {
             let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("voxel_and_gizmo_pass"),
+                label: Some("voxel_opaque_pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &frame_view,
                     resolve_target: None,
@@ -529,23 +553,92 @@ impl SelectorRenderer {
                 occlusion_query_set: None,
             });
 
-            let frustum = camera.frustum(self.aspect());
-            let eye_pos = camera.eye_position();
-            let top_down_ortho = state.view_mode == ViewMode::TopDownOrtho;
-            let detail_blocks = (state.config.detail_radius_chunks.clamp(2, 16) * 16) as f32;
-            let y_clip = state.y_clip_enabled.then_some(state.y_clip_max);
-            self.voxel_pass.draw(
-                &mut rpass,
-                &self.camera_bg,
-                &frustum,
-                eye_pos,
-                camera.target,
-                detail_blocks,
-                top_down_ortho,
-                camera.ortho_half_height(),
-                y_clip,
-            );
-            let logical_h = (self.config.height as f32) / pixels_per_point.max(1.0);
+            self.voxel_pass
+                .draw_opaque_and_cutout(&mut rpass, &self.camera_bg, &visible_frame);
+
+            // Fast path when no translucent blocks are visible: draw gizmos in the same pass.
+            if !visible_frame.has_translucent {
+                self.gizmo_pass.draw(
+                    &self.device,
+                    &mut rpass,
+                    &self.camera_bg,
+                    camera,
+                    logical_h,
+                    &state.dimension,
+                    state.selection.as_ref(),
+                    state.drag_preview.as_ref(),
+                    state.box_create,
+                    &state.config.theme,
+                    state.hovered_handle,
+                    state.active_drag.as_ref().map(|d| d.handle),
+                    state.hovered_block,
+                );
+            }
+        }
+
+        // Pass 1B: Exact 4-layer Front-to-Back Depth Peeling OIT + Gizmo Overlay.
+        if visible_frame.has_translucent {
+            for layer_idx in 0..PEEL_LAYERS {
+                let (layer_view, write_depth_view, peel_bg) =
+                    self.oit.layer_pass_targets(layer_idx);
+                {
+                    let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("oit_peel_layer_pass"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: layer_view,
+                            resolve_target: None,
+                            depth_slice: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                            view: write_depth_view,
+                            depth_ops: Some(wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(1.0),
+                                store: wgpu::StoreOp::Store,
+                            }),
+                            stencil_ops: None,
+                        }),
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                    });
+                    self.voxel_pass.draw_translucent_peel_layer(
+                        &mut rpass,
+                        &self.camera_bg,
+                        peel_bg,
+                        &visible_frame,
+                    );
+                }
+                self.oit.encode_blend_under(&mut encoder, layer_idx);
+            }
+
+            // Composite accumulated translucent layers OVER the opaque scene, then draw gizmos
+            // against the untouched opaque depth buffer.
+            let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("oit_composite_and_gizmo_pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &frame_view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            self.oit.draw_composite_over(&mut rpass);
             self.gizmo_pass.draw(
                 &self.device,
                 &mut rpass,

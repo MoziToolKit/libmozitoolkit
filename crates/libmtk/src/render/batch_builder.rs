@@ -4,7 +4,7 @@ use mtk_core::constants::atlas::DEFAULT_DYNAMIC_MAPS_CHUNK_ID;
 use mtk_core::quantize_normal;
 use mtk_texture::{dynamic_chunk_texture_id, AtlasChunkMeta};
 
-use super::RenderBatch;
+use super::{RenderBatch, RenderLayer};
 use mtk_package::chunks;
 
 #[inline]
@@ -196,7 +196,12 @@ impl BatchBuilder {
         }
     }
 
-    pub(super) fn finish(self, chunk_id: i32, meta: Option<&AtlasChunkMeta>) -> RenderBatch {
+    pub(super) fn finish(
+        self,
+        chunk_id: i32,
+        render_layer: RenderLayer,
+        meta: Option<&AtlasChunkMeta>,
+    ) -> RenderBatch {
         let (
             albedo_chunk_id,
             overlay_chunk_id,
@@ -209,6 +214,7 @@ impl BatchBuilder {
         let keep_anim = self.has_animated_faces;
         RenderBatch {
             chunk_id,
+            render_layer,
             is_animated: meta_animated || keep_anim,
             albedo_chunk_id,
             overlay_chunk_id,

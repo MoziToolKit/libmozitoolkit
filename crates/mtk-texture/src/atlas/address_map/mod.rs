@@ -3,7 +3,9 @@ pub mod sprite;
 
 pub use chunk::{AtlasChunkMeta, AtlasTextureSlot};
 pub(crate) use sprite::AtlasKeySource;
-pub use sprite::{AtlasSpriteLocation, SpriteKind};
+pub use sprite::{
+    is_known_translucent_texture_key, AtlasSpriteLocation, SpriteAlphaMode, SpriteKind,
+};
 
 use mtk_resource::{ResourceLocation, TextureKeyVariants};
 use serde::{Deserialize, Serialize};

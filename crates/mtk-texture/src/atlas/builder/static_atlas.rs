@@ -135,6 +135,14 @@ pub(crate) fn build_static_atlas_chunks(
                 let v_min = 1.0 - ((inner_y + fh) as f32) / (chunk.height as f32);
                 let v_max = 1.0 - (inner_y as f32) / (chunk.height as f32);
 
+                let active_rects = ctm_active_rects.get(&sp.sprite_id).map(Vec::as_slice);
+                let alpha_mode = super::sprite_alpha_mode(
+                    &sp.albedo,
+                    sp.overlay.as_ref(),
+                    sp.albedo.height,
+                    1,
+                    active_rects,
+                );
                 let sprite_loc = AtlasSpriteLocation {
                     chunk_id,
                     category: category_name.to_string(),
@@ -158,8 +166,9 @@ pub(crate) fn build_static_atlas_chunks(
                         &sp.albedo,
                         sp.albedo.height,
                         1,
-                        ctm_active_rects.get(&sp.sprite_id).map(Vec::as_slice),
+                        active_rects,
                     ),
+                    alpha_mode: Some(alpha_mode),
                     slot_index: None,
                 };
 

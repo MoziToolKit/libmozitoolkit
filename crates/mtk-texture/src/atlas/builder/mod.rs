@@ -12,7 +12,9 @@ mod types;
 pub(crate) use anim_atlas::build_anim_atlas_chunks;
 use anim_compaction::separate_static_and_anim_sprites;
 use ctm_spritesheet::apply_ctm_spritesheet_default_frames;
-pub(crate) use ctm_spritesheet::{collect_ctm_spritesheet_active_rects, sprite_is_opaque};
+pub(crate) use ctm_spritesheet::{
+    collect_ctm_spritesheet_active_rects, sprite_alpha_mode, sprite_is_opaque,
+};
 pub(crate) use static_atlas::build_static_atlas_chunks;
 pub use types::*;
 

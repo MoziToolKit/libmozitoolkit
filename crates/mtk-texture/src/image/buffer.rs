@@ -1,6 +1,59 @@
+use crate::atlas::SpriteAlphaMode;
 use crate::error::TextureError;
 use image::{ImageBuffer, Rgba};
 use std::io::Cursor;
+
+/// Alpha threshold separating binary cutout edges (plus minor PNG compression noise)
+/// from genuine semi-transparent pixels (`TRANSLUCENT_ALPHA_MIN..=TRANSLUCENT_ALPHA_MAX`).
+const TRANSLUCENT_ALPHA_MIN: u8 = 13;
+const TRANSLUCENT_ALPHA_MAX: u8 = 242;
+
+/// Classifies the alpha mode of sub-rectangle `[x..x+w, y..y+h]` inside an RGBA8 buffer.
+pub(crate) fn classify_rgba_rect_alpha_mode(
+    pixels: &[u8],
+    buf_width: u32,
+    buf_height: u32,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+) -> SpriteAlphaMode {
+    if pixels.is_empty() || w == 0 || h == 0 || buf_width == 0 || buf_height == 0 {
+        return SpriteAlphaMode::Opaque;
+    }
+    let x0 = x.min(buf_width);
+    let y0 = y.min(buf_height);
+    let x1 = x.saturating_add(w).min(buf_width);
+    let y1 = y.saturating_add(h).min(buf_height);
+    if x0 >= x1 || y0 >= y1 {
+        return SpriteAlphaMode::Opaque;
+    }
+
+    let stride = buf_width as usize * 4;
+    let mut has_transparent = false;
+    for row in y0..y1 {
+        let row_start = row as usize * stride + x0 as usize * 4;
+        let row_end = row as usize * stride + x1 as usize * 4;
+        if row_end > pixels.len() {
+            break;
+        }
+        for px in pixels[row_start..row_end].as_chunks::<4>().0 {
+            let a = px[3];
+            if a == 255 {
+                continue;
+            }
+            if (TRANSLUCENT_ALPHA_MIN..=TRANSLUCENT_ALPHA_MAX).contains(&a) {
+                return SpriteAlphaMode::Translucent;
+            }
+            has_transparent = true;
+        }
+    }
+    if has_transparent {
+        SpriteAlphaMode::Cutout
+    } else {
+        SpriteAlphaMode::Opaque
+    }
+}
 
 /// High-performance 2D RGBA pixel buffer for atlas generation and blitting.
 #[derive(Debug, Clone, PartialEq)]
@@ -411,6 +464,26 @@ impl RgbaBuffer {
     #[inline]
     pub fn has_transparency(&self) -> bool {
         !self.is_opaque()
+    }
+
+    /// Classifies this entire buffer as `Opaque`, `Cutout`, or `Translucent`.
+    #[inline]
+    pub fn classify_alpha_mode(&self) -> SpriteAlphaMode {
+        classify_rgba_rect_alpha_mode(
+            &self.pixels,
+            self.width,
+            self.height,
+            0,
+            0,
+            self.width,
+            self.height,
+        )
+    }
+
+    /// Classifies sub-rectangle `[x..x+w, y..y+h]` as `Opaque`, `Cutout`, or `Translucent`.
+    #[inline]
+    pub fn classify_rect_alpha_mode(&self, x: u32, y: u32, w: u32, h: u32) -> SpriteAlphaMode {
+        classify_rgba_rect_alpha_mode(&self.pixels, self.width, self.height, x, y, w, h)
     }
 
     /// Calculates the average RGB solid color across the entire image buffer,

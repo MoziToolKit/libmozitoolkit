@@ -150,11 +150,9 @@ pub fn compute_block_cull_meta(
         || clean_name.ends_with("_bars")
         || clean_name == "glass_pane"
         || clean_name == "iron_bars";
-    let is_ice = clean_name == "ice"
-        || clean_name.ends_with("_ice")
-        || clean_name == "frosted_ice"
-        || clean_name == "blue_ice"
-        || clean_name == "packed_ice";
+    // Only translucent ice variants (`ice`, `frosted_ice`, `brittle_ice`) are HalfTransparentBlock;
+    // `packed_ice` and `blue_ice` are 100% opaque solid cubes in vanilla Minecraft.
+    let is_ice = clean_name == "ice" || clean_name == "frosted_ice" || clean_name == "brittle_ice";
     let is_glass = !is_air
         && !is_pane
         && (GLASS_NAMES

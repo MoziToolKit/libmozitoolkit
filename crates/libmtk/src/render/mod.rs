@@ -6,12 +6,14 @@
 mod batch_builder;
 mod scene_builder;
 
+pub use mtk_texture::SpriteAlphaMode as RenderLayer;
 pub use scene_builder::build_render_scene;
 
-/// Single atlas-chunk mesh batch with aligned `PerVertex` buffers.
+/// Single atlas-chunk & render-layer mesh batch with aligned `PerVertex` buffers.
 #[derive(Debug, Clone)]
 pub struct RenderBatch {
     pub chunk_id: i32,
+    pub render_layer: RenderLayer,
     pub is_animated: bool,
     pub albedo_chunk_id: Option<String>,
     pub overlay_chunk_id: Option<String>,

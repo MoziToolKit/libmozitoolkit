@@ -61,6 +61,12 @@ impl WasmRenderBatch {
         self.inner.chunk_id
     }
 
+    /// Render pass layer: `"opaque"`, `"cutout"`, or `"translucent"`.
+    #[wasm_bindgen(getter)]
+    pub fn render_layer(&self) -> String {
+        self.inner.render_layer.as_str().to_string()
+    }
+
     #[wasm_bindgen(getter)]
     pub fn is_animated(&self) -> bool {
         self.inner.is_animated

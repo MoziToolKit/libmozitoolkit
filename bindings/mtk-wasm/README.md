@@ -59,7 +59,7 @@
 ### 2.5 `WasmRenderScene` & `WasmRenderBatch`
 - `WasmRenderScene`：`batch_count`、`total_vertices`、`total_triangles`、`take_batch(index)`。
 - `WasmRenderBatch`：
-  - 元数据：`chunk_id`、`is_animated`、`has_animation`、`vertex_count`、`triangle_count`、`albedo_chunk_id`、`overlay_chunk_id`、`normal_chunk_id`、`orm_chunk_id`、`aux_chunk_id`
+  - 元数据：`chunk_id`、`render_layer`（`"opaque" | "cutout" | "translucent"`，按像素 Alpha 精确分批）、`is_animated`、`has_animation`、`vertex_count`、`triangle_count`、`albedo_chunk_id`、`overlay_chunk_id`、`normal_chunk_id`、`orm_chunk_id`、`aux_chunk_id`
   - 零拷贝指针与长度：
     - `positions_ptr() / positions_len()` (`Float32Array`, 3 floats/vertex)
     - `normals_ptr() / normals_len()` (`Float32Array`, 3 floats/vertex)
@@ -107,7 +107,8 @@ for (let i = 0; i < renderScene.batch_count; i++) {
     const tex = new THREE.Texture(bitmap);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.magFilter = THREE.NearestFilter;
-    tex.minFilter = THREE.NearestMipmapLinearFilter;
+    tex.minFilter = THREE.NearestFilter;
+    tex.generateMipmaps = false;
     tex.needsUpdate = true;
 
     const mat = new THREE.MeshStandardMaterial({

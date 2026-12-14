@@ -146,3 +146,30 @@ fn test_rgba_buffer_rect_opacity_check() {
     assert!(sheet.is_rect_opaque(0, 4, 4, 4));
     assert!(!sheet.is_rect_opaque(4, 4, 4, 4));
 }
+
+#[test]
+fn test_rgba_buffer_classify_alpha_mode() {
+    use mtk_texture::SpriteAlphaMode;
+
+    let opaque = RgbaBuffer::solid(4, 4, 100, 150, 200, 255);
+    assert_eq!(opaque.classify_alpha_mode(), SpriteAlphaMode::Opaque);
+
+    let mut cutout = RgbaBuffer::solid(4, 4, 100, 150, 200, 255);
+    cutout.set_pixel(0, 0, [0, 0, 0, 0]);
+    cutout.set_pixel(1, 0, [0, 0, 0, 2]); // minor edge noise stays cutout
+    cutout.set_pixel(2, 0, [100, 150, 200, 253]); // minor near-opaque noise stays cutout
+    assert_eq!(cutout.classify_alpha_mode(), SpriteAlphaMode::Cutout);
+
+    let ice = RgbaBuffer::solid(4, 4, 145, 183, 253, 190);
+    assert_eq!(ice.classify_alpha_mode(), SpriteAlphaMode::Translucent);
+
+    let water = RgbaBuffer::solid(4, 4, 63, 118, 228, 180);
+    assert_eq!(water.classify_alpha_mode(), SpriteAlphaMode::Translucent);
+
+    let mut stained_glass = RgbaBuffer::solid(4, 4, 100, 140, 255, 102);
+    stained_glass.set_pixel(0, 0, [100, 140, 255, 163]);
+    assert_eq!(
+        stained_glass.classify_alpha_mode(),
+        SpriteAlphaMode::Translucent
+    );
+}

@@ -384,6 +384,16 @@ impl DynamicAtlasChunk {
 
         for (skin_key, &slot_idx) in &self.slot_map {
             let info = self.slot_info_for(slot_idx);
+            let [px, py, pw, ph] = info.pixel_rect;
+            let slot_alpha = crate::image::classify_rgba_rect_alpha_mode(
+                &self.rgba_buffer,
+                self.width,
+                self.height,
+                px,
+                py,
+                pw,
+                ph,
+            );
             let loc = AtlasSpriteLocation {
                 chunk_id: self.chunk_id,
                 category: self.category.clone(),
@@ -403,7 +413,8 @@ impl DynamicAtlasChunk {
                 has_specular: false,
                 has_overlay: false,
                 average_color: None,
-                is_opaque: true,
+                is_opaque: slot_alpha == crate::atlas::SpriteAlphaMode::Opaque,
+                alpha_mode: Some(slot_alpha),
                 slot_index: Some(slot_idx),
             };
 

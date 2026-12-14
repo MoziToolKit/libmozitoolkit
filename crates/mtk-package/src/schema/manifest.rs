@@ -13,6 +13,9 @@ use serde::{Deserialize, Serialize};
 ///
 /// Bump whenever the baked payloads change meaning (geometry, atlas layout, manifest layout): old
 /// packages are rejected rather than served.
+/// v23: `AtlasSpriteLocation` records pixel-accurate `alpha_mode` (`opaque` / `cutout` /
+///      `translucent`) so GPU renderers (Web/wgpu) and LOD palettes route static & animated
+///      translucent blocks (`ice`, `brittle_ice`, stained glass, water, portals) accurately.
 /// v22: baked block and item models preserve lossless Minecraft geometry (including zero-thickness
 ///      opposing back faces and internal contact faces); DCC coplanar deduplication is now applied
 ///      at meshing time via `MesherConfig::deduplicate_coplanar_faces` so hardware backface-culled
@@ -35,7 +38,7 @@ use serde::{Deserialize, Serialize};
 ///      neighbour sprite; sprite rects and UVs are unchanged.
 /// v11: unified manifest (scene fields are present but defaulted).
 /// v10: chest up/down faces carry the corrected v orientation; copper/ender sheet selection.
-pub const ASSET_CACHE_FORMAT_VERSION: u32 = 22;
+pub const ASSET_CACHE_FORMAT_VERSION: u32 = 23;
 
 /// Minimum payload revision of a scene interchange package accepted for read-only import.
 ///

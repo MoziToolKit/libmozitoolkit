@@ -11,8 +11,9 @@ export const VIEWER_CONFIG = {
   },
   material: {
     defaultRoughness: 0.72,
-    staticAlphaTest: 0.45,
-    animatedAlphaTest: 0.05,
+    cutoutAlphaTest: 0.5,
+    translucentAlphaDiscard: 0.01,
+    peelLayers: 4,
     emissionStrength: 3.5,
     ticksPerSecond: 20.0,
   },

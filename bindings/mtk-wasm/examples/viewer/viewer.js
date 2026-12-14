@@ -78,8 +78,10 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = VIEWER_CONFIG.scene.exposure;
 
+const skyBackgroundColor = new THREE.Color(VIEWER_CONFIG.scene.backgroundColor);
+
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(VIEWER_CONFIG.scene.backgroundColor);
+scene.background = skyBackgroundColor;
 scene.fog = new THREE.FogExp2(VIEWER_CONFIG.scene.backgroundColor, VIEWER_CONFIG.scene.fogDensity);
 
 const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 2000);
@@ -100,7 +102,190 @@ fillLight.position.set(-70, 40, -60);
 scene.add(fillLight);
 
 const worldGroup = new THREE.Group();
+const opaqueGroup = new THREE.Group();
+const translucentGroup = new THREE.Group();
+worldGroup.add(opaqueGroup, translucentGroup);
 scene.add(worldGroup);
+
+// ---------------------------------------------------------------------------
+// Exact 4-Layer Front-to-Back Depth Peeling OIT Pipeline (WebGL2)
+// ---------------------------------------------------------------------------
+
+const glCtx = renderer.getContext();
+const oitColorType =
+  glCtx.getExtension('EXT_color_buffer_float') || glCtx.getExtension('EXT_color_buffer_half_float')
+    ? THREE.HalfFloatType
+    : THREE.UnsignedByteType;
+
+function createOitTarget(w, h, withDepth) {
+  const opts = {
+    type: oitColorType,
+    minFilter: THREE.NearestFilter,
+    magFilter: THREE.NearestFilter,
+    depthBuffer: withDepth,
+    stencilBuffer: false,
+  };
+  if (withDepth) {
+    const depthTex = new THREE.DepthTexture(w, h, THREE.FloatType);
+    depthTex.format = THREE.DepthFormat;
+    depthTex.minFilter = THREE.NearestFilter;
+    depthTex.magFilter = THREE.NearestFilter;
+    opts.depthTexture = depthTex;
+  }
+  return new THREE.WebGLRenderTarget(w, h, opts);
+}
+
+const oitFsCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+const oitFsGeom = new THREE.PlaneGeometry(2, 2);
+
+const oitUnderMat = new THREE.ShaderMaterial({
+  uniforms: { uLayerColor: { value: null } },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() {
+      vUv = position.xy * 0.5 + 0.5;
+      gl_Position = vec4(position.xy, 0.0, 1.0);
+    }`,
+  fragmentShader: `
+    uniform sampler2D uLayerColor;
+    varying vec2 vUv;
+    void main() {
+      gl_FragColor = texture2D(uLayerColor, vUv);
+    }`,
+  depthTest: false,
+  depthWrite: false,
+  blending: THREE.CustomBlending,
+  blendEquation: THREE.AddEquation,
+  blendSrc: THREE.DstAlphaFactor,
+  blendDst: THREE.OneFactor,
+  blendEquationAlpha: THREE.AddEquation,
+  blendSrcAlpha: THREE.ZeroFactor,
+  blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+});
+const oitUnderScene = new THREE.Scene();
+oitUnderScene.add(new THREE.Mesh(oitFsGeom, oitUnderMat));
+
+const oitFinalMat = new THREE.ShaderMaterial({
+  uniforms: {
+    uOpaqueColor: { value: null },
+    uAccumColor: { value: null },
+  },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() {
+      vUv = position.xy * 0.5 + 0.5;
+      gl_Position = vec4(position.xy, 0.0, 1.0);
+    }`,
+  fragmentShader: `
+    uniform sampler2D uOpaqueColor;
+    uniform sampler2D uAccumColor;
+    varying vec2 vUv;
+    void main() {
+      vec4 bg = texture2D(uOpaqueColor, vUv);
+      vec4 acc = texture2D(uAccumColor, vUv);
+      gl_FragColor = vec4(acc.rgb + bg.rgb * acc.a, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
+  depthTest: false,
+  depthWrite: false,
+  blending: THREE.NoBlending,
+  toneMapped: true,
+});
+const oitFinalScene = new THREE.Scene();
+oitFinalScene.add(new THREE.Mesh(oitFsGeom, oitFinalMat));
+
+const oitState = {
+  width: 1,
+  height: 1,
+  opaqueRT: createOitTarget(1, 1, true),
+  layerRTs: [createOitTarget(1, 1, true), createOitTarget(1, 1, true)],
+  accumRT: createOitTarget(1, 1, false),
+};
+
+const peelUniforms = {
+  uOpaqueDepth: { value: oitState.opaqueRT.depthTexture },
+  uPrevDepth: { value: oitState.layerRTs[1].depthTexture },
+  uPeelPass: { value: 0.0 },
+};
+
+const drawBufSize = new THREE.Vector2();
+
+function syncOitSize() {
+  renderer.getDrawingBufferSize(drawBufSize);
+  const pw = Math.max(1, Math.floor(drawBufSize.x));
+  const ph = Math.max(1, Math.floor(drawBufSize.y));
+  if (oitState.width === pw && oitState.height === ph) return;
+  oitState.width = pw;
+  oitState.height = ph;
+  oitState.opaqueRT.setSize(pw, ph);
+  oitState.layerRTs[0].setSize(pw, ph);
+  oitState.layerRTs[1].setSize(pw, ph);
+  oitState.accumRT.setSize(pw, ph);
+}
+
+function renderSceneFrame() {
+  if (translucentGroup.children.length === 0) {
+    opaqueGroup.visible = true;
+    translucentGroup.visible = false;
+    scene.background = skyBackgroundColor;
+    renderer.setRenderTarget(null);
+    renderer.render(scene, camera);
+    translucentGroup.visible = true;
+    return;
+  }
+
+  syncOitSize();
+  const prevAutoClear = renderer.autoClear;
+  renderer.autoClear = false;
+
+  // Pass 1: Opaque + Cutout + Sky -> linear HDR + Depth32F
+  opaqueGroup.visible = true;
+  translucentGroup.visible = false;
+  scene.background = skyBackgroundColor;
+  renderer.setRenderTarget(oitState.opaqueRT);
+  renderer.clear(true, true, false);
+  renderer.render(scene, camera);
+
+  // Clear Front-to-Back accumulation buffer to (0, 0, 0, 1) (zero color, 100% transmittance)
+  renderer.setRenderTarget(oitState.accumRT);
+  renderer.setClearColor(0x000000, 1.0);
+  renderer.clearColor();
+
+  // Pass 2: Exact K-layer Front-to-Back Depth Peeling
+  opaqueGroup.visible = false;
+  translucentGroup.visible = true;
+  scene.background = null;
+  const peelCount = VIEWER_CONFIG.material.peelLayers;
+  for (let k = 0; k < peelCount; k++) {
+    const writeSlot = k & 1;
+    const readSlot = 1 - writeSlot;
+    peelUniforms.uOpaqueDepth.value = oitState.opaqueRT.depthTexture;
+    peelUniforms.uPrevDepth.value = oitState.layerRTs[readSlot].depthTexture;
+    peelUniforms.uPeelPass.value = k > 0 ? 1.0 : 0.0;
+
+    renderer.setRenderTarget(oitState.layerRTs[writeSlot]);
+    renderer.setClearColor(0x000000, 0.0);
+    renderer.clear(true, true, false);
+    renderer.render(scene, camera);
+
+    oitUnderMat.uniforms.uLayerColor.value = oitState.layerRTs[writeSlot].texture;
+    renderer.setRenderTarget(oitState.accumRT);
+    renderer.render(oitUnderScene, oitFsCamera);
+  }
+
+  // Pass 3: Composite accumulated translucent layers OVER opaque scene + ACES tone map -> sRGB
+  oitFinalMat.uniforms.uOpaqueColor.value = oitState.opaqueRT.texture;
+  oitFinalMat.uniforms.uAccumColor.value = oitState.accumRT.texture;
+  renderer.setRenderTarget(null);
+  renderer.render(oitFinalScene, oitFsCamera);
+
+  opaqueGroup.visible = true;
+  translucentGroup.visible = true;
+  scene.background = skyBackgroundColor;
+  renderer.setClearColor(0x000000, 1.0);
+  renderer.autoClear = prevAutoClear;
+}
 
 // ---------------------------------------------------------------------------
 // Viewer State (S1 Scene Package OR S2 Asset Cache + Save Directory)
@@ -127,6 +312,7 @@ function resizeViewport() {
   const w = Math.max(1, Math.floor(rect.width));
   const h = Math.max(1, Math.floor(rect.height));
   renderer.setSize(w, h, false);
+  syncOitSize();
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }
@@ -144,7 +330,7 @@ function tick() {
     u.value = optAnim.checked ? elapsed : 0.0;
   }
   controls.update();
-  renderer.render(scene, camera);
+  renderSceneFrame();
   rafId = requestAnimationFrame(tick);
 }
 
@@ -174,17 +360,23 @@ function activeTextureReader() {
 
 function clearWorld() {
   activeAnimationUniforms = [];
-  while (worldGroup.children.length > 0) {
-    const child = worldGroup.children[0];
-    worldGroup.remove(child);
-    if (child.geometry) child.geometry.dispose();
-    if (child.material) {
-      const mats = Array.isArray(child.material) ? child.material : [child.material];
-      for (const m of mats) {
-        for (const tex of m.userData?.mtkTextures || []) {
-          tex.dispose();
+  const disposedTextures = new Set();
+  for (const group of [opaqueGroup, translucentGroup]) {
+    while (group.children.length > 0) {
+      const child = group.children[0];
+      group.remove(child);
+      if (child.geometry) child.geometry.dispose();
+      if (child.material) {
+        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        for (const m of mats) {
+          for (const tex of m.userData?.mtkTextures || []) {
+            if (!disposedTextures.has(tex)) {
+              disposedTextures.add(tex);
+              tex.dispose();
+            }
+          }
+          m.dispose();
         }
-        m.dispose();
       }
     }
   }
@@ -292,6 +484,7 @@ async function rebuildActiveScene({ refitCamera = false } = {}) {
     }
 
     const isAnimated = batch.is_animated;
+    const renderLayer = batch.render_layer || 'opaque';
     const [albedoTex, overlayTex, normalTex, ormTex, auxTex] = await Promise.all([
       getTex(batch.albedo_chunk_id, { srgb: true, isAnimated }),
       getTex(batch.overlay_chunk_id, { srgb: true, isAnimated }),
@@ -306,15 +499,19 @@ async function rebuildActiveScene({ refitCamera = false } = {}) {
       normalTex,
       ormTex,
       auxTex,
-      isAnimated,
+      renderLayer,
       hasAnimAttrs,
       materialConfig: VIEWER_CONFIG.material,
       animationUniforms: activeAnimationUniforms,
+      peelUniforms,
     });
 
     const mesh = new THREE.Mesh(geom, mat);
-    mesh.renderOrder = isAnimated ? 1 : 0;
-    worldGroup.add(mesh);
+    if (renderLayer === 'translucent') {
+      translucentGroup.add(mesh);
+    } else {
+      opaqueGroup.add(mesh);
+    }
     batch.free();
   }
 

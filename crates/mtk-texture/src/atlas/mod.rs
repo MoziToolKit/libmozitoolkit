@@ -6,7 +6,8 @@ mod pbr;
 
 pub(crate) use address_map::AtlasKeySource;
 pub use address_map::{
-    AtlasAddressMap, AtlasChunkMeta, AtlasSpriteLocation, AtlasTextureSlot, SpriteKind,
+    is_known_translucent_texture_key, AtlasAddressMap, AtlasChunkMeta, AtlasSpriteLocation,
+    AtlasTextureSlot, SpriteAlphaMode, SpriteKind,
 };
 pub use builder::{
     AtlasBuilder, AtlasBuilderConfig, BakedAtlas, BakedAtlasChunk, SkippedAnimatedSprite,

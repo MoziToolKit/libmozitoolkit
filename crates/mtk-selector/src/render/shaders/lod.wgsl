@@ -2,7 +2,7 @@
 // - Compact 20-byte vertices (position, discrete 6-way face direction, packed sRGB RGBA8)
 // - Zero texture fetches -> zero atlas cache misses and zero shimmer when zoomed far out
 // - Identical directional Lambert shading to voxel.wgsl for seamless Near <-> LOD transitions
-// - Supports instant GPU Y-Clip ceiling cuts (Nether bedrock / caves)
+// - Supports instant GPU Y-Clip ceiling cuts and Exact Front-to-Back Depth Peeling OIT
 
 struct CameraUniform {
     view_proj: mat4x4<f32>,
@@ -13,6 +13,14 @@ struct CameraUniform {
 @group(0) @binding(0)
 var<uniform> u_cam: CameraUniform;
 
+// Bound only by `fs_translucent_peel`.
+@group(1) @binding(0)
+var t_opaque_depth: texture_depth_2d;
+@group(1) @binding(1)
+var t_prev_depth: texture_depth_2d;
+@group(1) @binding(2)
+var<uniform> u_peel: vec4<u32>;
+
 struct LodVertexIn {
     @location(0) position: vec3<f32>,
     @location(1) normal_dir: u32,
@@ -20,7 +28,7 @@ struct LodVertexIn {
 };
 
 struct LodVertexOut {
-    @builtin(position) clip_pos: vec4<f32>,
+    @invariant @builtin(position) clip_pos: vec4<f32>,
     @location(0) world_pos: vec3<f32>,
     @location(1) color: vec4<f32>,
 };
@@ -67,9 +75,23 @@ fn fs_opaque(in: LodVertexOut) -> @location(0) vec4<f32> {
 }
 
 @fragment
-fn fs_translucent(in: LodVertexOut) -> @location(0) vec4<f32> {
+fn fs_translucent_peel(in: LodVertexOut) -> @location(0) vec4<f32> {
     if (u_cam.flags.x > 0.5 && in.world_pos.y > u_cam.flags.y) {
         discard;
     }
-    return in.color;
+    let px = vec2<i32>(in.clip_pos.xy);
+    let opaque_z = textureLoad(t_opaque_depth, px, 0);
+    if (in.clip_pos.z >= opaque_z) {
+        discard;
+    }
+    if (u_peel.x > 0u) {
+        let prev_z = textureLoad(t_prev_depth, px, 0);
+        if (in.clip_pos.z <= prev_z) {
+            discard;
+        }
+    }
+    if (in.color.a < 0.01) {
+        discard;
+    }
+    return vec4<f32>(in.color.rgb * in.color.a, in.color.a);
 }

@@ -20,21 +20,20 @@ export async function loadAtlasTexture(reader, chunkId, { srgb, isAnimated }) {
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.magFilter = THREE.NearestFilter;
-  if (isAnimated) {
-    // Strip atlases pack frames vertically; mipmaps would bleed adjacent frames.
-    tex.minFilter = THREE.NearestFilter;
-    tex.generateMipmaps = false;
-  } else {
-    tex.minFilter = THREE.NearestMipmapLinearFilter;
-    tex.generateMipmaps = true;
-  }
+  // Atlases are baked with mip_level = 0 (2px edge padding); generating full mip chains
+  // bleeds neighboring sprites and fades cutout alpha on distant leaves/glass.
+  tex.minFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
   tex.needsUpdate = true;
   return tex;
 }
 
 /**
  * Creates a Three.js PBR material implementing Blender `MtkPackedV1` +
- * `MC_Biome_Tint` + `MC_Animated_UV_Mapping` with frontend-supplied defaults.
+ * `MC_Biome_Tint` + `MC_Animated_UV_Mapping` with explicit render-layer routing:
+ * - `'opaque'`: solid depth-written front-face pass with zero alpha discard.
+ * - `'cutout'`: binary alpha-tested pass (`alphaTest = cutoutAlphaTest`).
+ * - `'translucent'`: exact front-to-back Depth Peeling OIT pass outputting premultiplied linear HDR.
  */
 export function createMtkPbrMaterial({
   albedoTex,
@@ -42,25 +41,31 @@ export function createMtkPbrMaterial({
   normalTex,
   ormTex,
   auxTex,
-  isAnimated,
+  renderLayer,
   hasAnimAttrs,
   materialConfig,
   animationUniforms,
+  peelUniforms,
 }) {
-  // Static atlas chunks bundle opaque terrain and cutout foliage together, so they
-  // stay opaque with alphaTest cutout; animated chunks (water/portal/etc.) enable blending.
+  const layer = renderLayer || 'opaque';
+  const isCutout = layer === 'cutout';
+  const isTranslucent = layer === 'translucent';
+
   const mat = new THREE.MeshStandardMaterial({
     map: albedoTex,
     normalMap: normalTex || null,
     roughness: ormTex ? 1.0 : materialConfig.defaultRoughness,
     metalness: ormTex ? 1.0 : 0.0,
-    alphaTest: isAnimated ? materialConfig.animatedAlphaTest : materialConfig.staticAlphaTest,
-    transparent: isAnimated,
-    side: isAnimated ? THREE.DoubleSide : THREE.FrontSide,
+    alphaTest: isCutout ? materialConfig.cutoutAlphaTest : 0.0,
+    transparent: false,
+    blending: isTranslucent ? THREE.NoBlending : THREE.NormalBlending,
+    side: THREE.FrontSide,
     depthWrite: true,
+    depthTest: true,
   });
 
   mat.userData.mtkTextures = [albedoTex, overlayTex, normalTex, ormTex, auxTex].filter(Boolean);
+  mat.userData.renderLayer = layer;
 
   const timeUniform = { value: 0.0 };
   if (hasAnimAttrs && animationUniforms) {
@@ -70,7 +75,8 @@ export function createMtkPbrMaterial({
   const atlasW = albedoTex?.image?.width ?? 512;
   const atlasH = albedoTex?.image?.height ?? 512;
 
-  mat.customProgramCacheKey = () => (hasAnimAttrs ? 'mtk-pbr-anim' : 'mtk-pbr-static');
+  mat.customProgramCacheKey = () =>
+    `mtk-pbr-${layer}-${hasAnimAttrs ? 'anim' : 'static'}`;
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = timeUniform;
@@ -83,6 +89,13 @@ export function createMtkPbrMaterial({
     shader.uniforms.uHasAux = { value: auxTex ? 1.0 : 0.0 };
     shader.uniforms.uEmissionStrength = { value: materialConfig.emissionStrength };
     shader.uniforms.uTicksPerSecond = { value: materialConfig.ticksPerSecond };
+
+    if (isTranslucent && peelUniforms) {
+      shader.uniforms.uOpaqueDepth = peelUniforms.uOpaqueDepth;
+      shader.uniforms.uPrevDepth = peelUniforms.uPrevDepth;
+      shader.uniforms.uPeelPass = peelUniforms.uPeelPass;
+      shader.uniforms.uTranslucentDiscard = { value: materialConfig.translucentAlphaDiscard };
+    }
 
     const animAttrDecl = hasAnimAttrs
       ? `attribute vec3 mtkAnimTiming;
@@ -119,10 +132,31 @@ export function createMtkPbrMaterial({
           nextUv = baseUv;
           blendFac = 0.0;`;
 
+    const peelVertDecl = isTranslucent ? 'invariant gl_Position;' : '';
+    const peelFragHeader = isTranslucent
+      ? `uniform sampler2D uOpaqueDepth;
+        uniform sampler2D uPrevDepth;
+        uniform float uPeelPass;
+        uniform float uTranslucentDiscard;`
+      : '';
+    const peelDepthTest = isTranslucent
+      ? `ivec2 mtkPeelPx = ivec2(gl_FragCoord.xy);
+        float mtkOpaqueZ = texelFetch(uOpaqueDepth, mtkPeelPx, 0).r;
+        if (gl_FragCoord.z >= mtkOpaqueZ) discard;
+        if (uPeelPass > 0.5) {
+          float mtkPrevZ = texelFetch(uPrevDepth, mtkPeelPx, 0).r;
+          if (gl_FragCoord.z <= mtkPrevZ) discard;
+        }`
+      : '';
+    const peelAlphaDiscard = isTranslucent
+      ? `if (diffuseColor.a < uTranslucentDiscard) discard;`
+      : '';
+
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
+        ${peelVertDecl}
         attribute vec4 mtkColor;
         attribute vec2 mtkTintWeights;
         attribute vec4 mtkUvTransform;
@@ -161,13 +195,15 @@ export function createMtkPbrMaterial({
         varying vec2 vMtkUv;
         varying vec4 vMtkUvTransform;
         ${animFragHeader}
+        ${peelFragHeader}
 
         // Mirrors Blender MC_Atlas_UV_Bounds_Tiling: greedy-merged quads store local
         // tiled UVs [0..W, 0..H] in vMtkUv and sprite bounds [u_min, v_min, u_size, v_size]
         // in vMtkUvTransform; unmerged 1x1 / complex faces carry zero size and bypass.
         vec2 resolveMtkAtlasUv(in vec2 rawUv, in vec4 uvTransform) {
           float isTiled = step(1e-6, uvTransform.z) * step(1e-6, uvTransform.w);
-          vec2 tiledUv = uvTransform.xy + fract(rawUv) * uvTransform.zw;
+          vec2 localUv = clamp(fract(rawUv), vec2(0.0001), vec2(0.9999));
+          vec2 tiledUv = uvTransform.xy + localUv * uvTransform.zw;
           return mix(rawUv, tiledUv, isTiled);
         }
 
@@ -176,23 +212,22 @@ export function createMtkPbrMaterial({
         }`,
       )
       .replace(
+        '#include <clipping_planes_fragment>',
+        `#include <clipping_planes_fragment>
+        ${peelDepthTest}`,
+      )
+      .replace(
         '#include <map_fragment>',
-        `float mtkIsTiled = step(1e-6, vMtkUvTransform.z) * step(1e-6, vMtkUvTransform.w);
-        vec2 mtkGradScale = mix(vec2(1.0), vMtkUvTransform.zw, mtkIsTiled);
-        vec2 mtkUvForGrad = vMtkUv * mtkGradScale;
-        vec2 mtkUvDx = dFdx(mtkUvForGrad);
-        vec2 mtkUvDy = dFdy(mtkUvForGrad);
-
-        vec2 mtkBaseUv = resolveMtkAtlasUv(vMtkUv, vMtkUvTransform);
+        `vec2 mtkBaseUv = resolveMtkAtlasUv(vMtkUv, vMtkUvTransform);
         vec2 mtkCurrUv;
         vec2 mtkNextUv;
         float mtkAnimBlend;
         computeMtkAnimUvs(mtkBaseUv, mtkCurrUv, mtkNextUv, mtkAnimBlend);
 
         #ifdef USE_MAP
-          vec4 baseSample = textureGrad(map, mtkCurrUv, mtkUvDx, mtkUvDy);
+          vec4 baseSample = textureLod(map, mtkCurrUv, 0.0);
           if (mtkAnimBlend > 0.001) {
-            vec4 nextSample = textureGrad(map, mtkNextUv, mtkUvDx, mtkUvDy);
+            vec4 nextSample = textureLod(map, mtkNextUv, 0.0);
             baseSample = mix(baseSample, nextSample, mtkAnimBlend);
           }
         #else
@@ -201,9 +236,9 @@ export function createMtkPbrMaterial({
 
         vec4 overlaySample = vec4(0.0);
         if (uHasOverlay > 0.5) {
-          overlaySample = textureGrad(uOverlayMap, mtkCurrUv, mtkUvDx, mtkUvDy);
+          overlaySample = textureLod(uOverlayMap, mtkCurrUv, 0.0);
           if (mtkAnimBlend > 0.001) {
-            vec4 nextOv = textureGrad(uOverlayMap, mtkNextUv, mtkUvDx, mtkUvDy);
+            vec4 nextOv = textureLod(uOverlayMap, mtkNextUv, 0.0);
             overlaySample = mix(overlaySample, nextOv, mtkAnimBlend);
           }
         }
@@ -214,16 +249,16 @@ export function createMtkPbrMaterial({
         vec3 tintedBase = baseSample.rgb * baseTint;
         vec3 tintedOverlay = overlaySample.rgb * overlayTint;
         vec3 compositedAlbedo = mix(tintedBase, tintedOverlay, overlaySample.a);
-        float compositedAlpha = max(baseSample.a, overlaySample.a);
+        float compositedAlpha = overlaySample.a + baseSample.a * (1.0 - overlaySample.a);
 
         float texAo = 1.0;
         float ormRough = 1.0;
         float ormMetal = 0.0;
         float ormEmit = 0.0;
         if (uHasOrm > 0.5) {
-          vec4 ormSample = textureGrad(uOrmMap, mtkCurrUv, mtkUvDx, mtkUvDy);
+          vec4 ormSample = textureLod(uOrmMap, mtkCurrUv, 0.0);
           if (mtkAnimBlend > 0.001) {
-            vec4 nextOrm = textureGrad(uOrmMap, mtkNextUv, mtkUvDx, mtkUvDy);
+            vec4 nextOrm = textureLod(uOrmMap, mtkNextUv, 0.0);
             ormSample = mix(ormSample, nextOrm, mtkAnimBlend);
           }
           texAo = ormSample.r;
@@ -234,7 +269,8 @@ export function createMtkPbrMaterial({
 
         // MtkPackedV1: BaseColor = albedo * orm.R * vertex_ao; Emission uses clean tinted albedo
         diffuseColor.rgb *= compositedAlbedo * texAo * vMtkColor.a;
-        diffuseColor.a *= compositedAlpha;`,
+        diffuseColor.a *= compositedAlpha;
+        ${peelAlphaDiscard}`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
@@ -247,9 +283,9 @@ export function createMtkPbrMaterial({
       .replace(
         '#include <normal_fragment_maps>',
         `#ifdef USE_NORMALMAP_OBJECTSPACE
-          vec3 normal = textureGrad(normalMap, mtkCurrUv, mtkUvDx, mtkUvDy).xyz * 2.0 - 1.0;
+          normal = textureLod(normalMap, mtkCurrUv, 0.0).xyz * 2.0 - 1.0;
           if (mtkAnimBlend > 0.001) {
-            vec3 nextNormal = textureGrad(normalMap, mtkNextUv, mtkUvDx, mtkUvDy).xyz * 2.0 - 1.0;
+            vec3 nextNormal = textureLod(normalMap, mtkNextUv, 0.0).xyz * 2.0 - 1.0;
             normal = normalize(mix(normal, nextNormal, mtkAnimBlend));
           }
           #ifdef FLIP_SIDED
@@ -260,9 +296,9 @@ export function createMtkPbrMaterial({
           #endif
           normal = normalize(normalMatrix * normal);
         #elif defined(USE_NORMALMAP_TANGENTSPACE)
-          vec3 mapN = textureGrad(normalMap, mtkCurrUv, mtkUvDx, mtkUvDy).xyz * 2.0 - 1.0;
+          vec3 mapN = textureLod(normalMap, mtkCurrUv, 0.0).xyz * 2.0 - 1.0;
           if (mtkAnimBlend > 0.001) {
-            vec3 nextMapN = textureGrad(normalMap, mtkNextUv, mtkUvDx, mtkUvDy).xyz * 2.0 - 1.0;
+            vec3 nextMapN = textureLod(normalMap, mtkNextUv, 0.0).xyz * 2.0 - 1.0;
             mapN = normalize(mix(mapN, nextMapN, mtkAnimBlend));
           }
           mapN.xy *= normalScale;
@@ -273,6 +309,21 @@ export function createMtkPbrMaterial({
         '#include <emissivemap_fragment>',
         `totalEmissiveRadiance += compositedAlbedo * ormEmit * uEmissionStrength;`,
       );
+
+    if (isTranslucent) {
+      // Preserve true alpha through Three.js's `#include <opaque_fragment>` (which otherwise
+      // forces `diffuseColor.a = 1.0` when `transparent: false`), then premultiply linear HDR
+      // color after `#include <fog_fragment>` for exact Front-to-Back UNDER accumulation.
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <opaque_fragment>',
+          `gl_FragColor = vec4( outgoingLight, diffuseColor.a );`,
+        )
+        .replace(
+          '#include <premultiplied_alpha_fragment>',
+          `gl_FragColor.rgb *= gl_FragColor.a;`,
+        );
+    }
   };
 
   return mat;

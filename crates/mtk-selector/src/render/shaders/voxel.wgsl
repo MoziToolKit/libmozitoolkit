@@ -1,4 +1,5 @@
-// Lightweight Minecraft voxel preview shader (two-pass: opaque/cutout + back-to-front translucent):
+// Lightweight Minecraft voxel preview shader:
+// - Three canonical layers: Opaque (zero discard), Cutout (alpha >= 0.5), Translucent (exact Depth Peeling OIT)
 // - Albedo + Overlay atlas sampling with greedy-mesh UV window tiling
 // - Linear biome tint + baked vertex AO + crisp directional lambert
 // - Instant GPU top-down surface-only culling (+Y) and Y-clip ceiling cut
@@ -19,6 +20,14 @@ var t_overlay: texture_2d<f32>;
 @group(1) @binding(2)
 var s_atlas: sampler;
 
+// Bound only by `fs_translucent_peel` (Exact Front-to-Back Depth Peeling).
+@group(2) @binding(0)
+var t_opaque_depth: texture_depth_2d;
+@group(2) @binding(1)
+var t_prev_depth: texture_depth_2d;
+@group(2) @binding(2)
+var<uniform> u_peel: vec4<u32>; // x: 0 = first peel layer, 1 = subsequent peel layers
+
 struct VertexIn {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
@@ -30,7 +39,7 @@ struct VertexIn {
 };
 
 struct VertexOut {
-    @builtin(position) clip_pos: vec4<f32>,
+    @invariant @builtin(position) clip_pos: vec4<f32>,
     @location(0) world_pos: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
@@ -56,19 +65,16 @@ fn vs_main(v: VertexIn) -> VertexOut {
 
 fn resolve_atlas_uv(raw_uv: vec2<f32>, uv_tf: vec4<f32>) -> vec2<f32> {
     let is_tiled = step(1e-6, uv_tf.z) * step(1e-6, uv_tf.w);
-    let tiled = uv_tf.xy + fract(raw_uv) * uv_tf.zw;
+    // Inset tiled fract() away from exact {0.0, 1.0} edges so float rounding never steps across
+    // adjacent animation frames inside a vertical strip.
+    let local = clamp(fract(raw_uv), vec2<f32>(0.0001), vec2<f32>(0.9999));
+    let tiled = uv_tf.xy + local * uv_tf.zw;
     let gl_uv = mix(raw_uv, tiled, is_tiled);
     // Convert OpenGL/Blender bottom-left V to wgpu top-left V without CPU image flip.
     return vec2<f32>(gl_uv.x, 1.0 - gl_uv.y);
 }
 
 fn shade_voxel(in: VertexOut) -> vec4<f32> {
-    let is_tiled = step(1e-6, in.uv_transform.z) * step(1e-6, in.uv_transform.w);
-    let grad_scale = mix(vec2<f32>(1.0), in.uv_transform.zw, is_tiled);
-    let uv_grad = vec2<f32>(in.uv.x, -in.uv.y) * grad_scale;
-    let ddx = dpdx(uv_grad);
-    let ddy = dpdy(uv_grad);
-
     let base_uv = resolve_atlas_uv(in.uv, in.uv_transform);
     var curr_uv = base_uv;
     var next_uv = base_uv;
@@ -84,16 +90,18 @@ fn shade_voxel(in: VertexOut) -> vec4<f32> {
         next_uv = vec2<f32>(base_uv.x, base_uv.y + next_frame * in.anim_params.w);
     }
 
-    var base_sample = textureSampleGrad(t_albedo, s_atlas, curr_uv, ddx, ddy);
-    var overlay_sample = textureSampleGrad(t_overlay, s_atlas, curr_uv, ddx, ddy);
+    // Atlas textures are single-mip Nearest; `textureSampleLevel(..., 0.0)` avoids derivative quad
+    // overhead and remains safe after early depth-peel discards.
+    var base_sample = textureSampleLevel(t_albedo, s_atlas, curr_uv, 0.0);
+    var overlay_sample = textureSampleLevel(t_overlay, s_atlas, curr_uv, 0.0);
     if (blend_fac > 0.001) {
-        let next_base = textureSampleGrad(t_albedo, s_atlas, next_uv, ddx, ddy);
-        let next_ov = textureSampleGrad(t_overlay, s_atlas, next_uv, ddx, ddy);
+        let next_base = textureSampleLevel(t_albedo, s_atlas, next_uv, 0.0);
+        let next_ov = textureSampleLevel(t_overlay, s_atlas, next_uv, 0.0);
         base_sample = mix(base_sample, next_base, blend_fac);
         overlay_sample = mix(overlay_sample, next_ov, blend_fac);
     }
 
-    let alpha = max(base_sample.a, overlay_sample.a);
+    let alpha = overlay_sample.a + base_sample.a * (1.0 - overlay_sample.a);
 
     let base_tint = mix(vec3<f32>(1.0), in.color_ao.rgb, in.tint_weights.x);
     let overlay_tint = mix(vec3<f32>(1.0), in.color_ao.rgb, in.tint_weights.y);
@@ -118,7 +126,7 @@ fn shade_voxel(in: VertexOut) -> vec4<f32> {
     return vec4<f32>(albedo * dir_shade * ao, alpha);
 }
 
-// Pass 1A: Opaque + Alpha-Cutout (foliage, grass, flowers) with depth write enabled.
+// Pass 1A-Opaque: Fully opaque terrain & blocks (no alpha discard).
 @fragment
 fn fs_opaque(in: VertexOut) -> @location(0) vec4<f32> {
     if (u_cam.flags.x > 0.5 && in.world_pos.y > u_cam.flags.y) {
@@ -128,15 +136,12 @@ fn fs_opaque(in: VertexOut) -> @location(0) vec4<f32> {
         discard;
     }
     let col = shade_voxel(in);
-    if (col.a < 0.90) {
-        discard;
-    }
     return vec4<f32>(col.rgb, 1.0);
 }
 
-// Pass 1B: Translucent (water, stained glass, ice, portals) with alpha blend & depth_write = false.
+// Pass 1A-Cutout: Binary alpha-tested blocks (leaves, grass, flowers, clear glass, doors).
 @fragment
-fn fs_translucent(in: VertexOut) -> @location(0) vec4<f32> {
+fn fs_cutout(in: VertexOut) -> @location(0) vec4<f32> {
     if (u_cam.flags.x > 0.5 && in.world_pos.y > u_cam.flags.y) {
         discard;
     }
@@ -144,8 +149,36 @@ fn fs_translucent(in: VertexOut) -> @location(0) vec4<f32> {
         discard;
     }
     let col = shade_voxel(in);
-    if (col.a >= 0.90 || col.a < 0.05) {
+    if (col.a < 0.5) {
         discard;
     }
-    return col;
+    return vec4<f32>(col.rgb, 1.0);
+}
+
+// Pass 1B-Peel: Exact Front-to-Back Depth Peeling for translucent surfaces (water, ice, stained glass, portals).
+// Outputs premultiplied linear RGBA into `peel_layer` with hardware Z-buffer selecting the exact nearest layer.
+@fragment
+fn fs_translucent_peel(in: VertexOut) -> @location(0) vec4<f32> {
+    if (u_cam.flags.x > 0.5 && in.world_pos.y > u_cam.flags.y) {
+        discard;
+    }
+    if (u_cam.flags.z > 0.5 && in.normal.y < 0.45) {
+        discard;
+    }
+    let px = vec2<i32>(in.clip_pos.xy);
+    let opaque_z = textureLoad(t_opaque_depth, px, 0);
+    if (in.clip_pos.z >= opaque_z) {
+        discard;
+    }
+    if (u_peel.x > 0u) {
+        let prev_z = textureLoad(t_prev_depth, px, 0);
+        if (in.clip_pos.z <= prev_z) {
+            discard;
+        }
+    }
+    let col = shade_voxel(in);
+    if (col.a < 0.01) {
+        discard;
+    }
+    return vec4<f32>(col.rgb * col.a, col.a);
 }

@@ -731,23 +731,37 @@ fn build_section_kinds<const N: usize>(
                 let z0 = gz * step;
                 for gx in 0..N {
                     let x0 = gx * step;
-                    let mut best = 0u8;
-                    for dy in 0..step {
+                    // Must mirror `build_section_grid`'s exact priority (upper `dy` first,
+                    // then `Opaque > Cutout > Translucent`) so neighbor chunk boundary culling
+                    // matches the rendered macro-voxel kind 1:1.
+                    let mut best_prio = 0u8;
+                    let mut best_kind = 0u8;
+                    for dy in (0..step).rev() {
+                        let ly = y0 + dy;
                         for dz in 0..step {
+                            let lz = z0 + dz;
                             for dx in 0..step {
-                                let p = sec.voxels[block_index(x0 + dx, y0 + dy, z0 + dz)] as usize;
+                                let p = sec.voxels[block_index(x0 + dx, ly, lz)] as usize;
                                 if p != 0 && p < pal_kind.len() {
                                     let k = pal_kind[p];
-                                    if k == LodBlockKind::Opaque as u8
-                                        || (best != LodBlockKind::Opaque as u8 && k != 0)
-                                    {
-                                        best = k;
+                                    let prio = if k == LodBlockKind::Opaque as u8 {
+                                        3 + (dy as u8 * 4)
+                                    } else if k == LodBlockKind::Cutout as u8 {
+                                        2 + (dy as u8 * 4)
+                                    } else if k == LodBlockKind::Translucent as u8 {
+                                        1 + (dy as u8 * 4)
+                                    } else {
+                                        0
+                                    };
+                                    if prio > best_prio {
+                                        best_prio = prio;
+                                        best_kind = k;
                                     }
                                 }
                             }
                         }
                     }
-                    kinds[cell_idx::<N>(gx, gy, gz)] = best;
+                    kinds[cell_idx::<N>(gx, gy, gz)] = best_kind;
                 }
             }
         }

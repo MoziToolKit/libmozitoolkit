@@ -1,4 +1,4 @@
-use crate::{AtlasAddressMap, RgbaBuffer};
+use crate::{AtlasAddressMap, RgbaBuffer, SpriteAlphaMode};
 use std::collections::HashMap;
 
 /// For sprite-sheet CTM textures (e.g. Fusion `pieced` 5x1, `horizontal` 4x1, `vertical` 1x4,
@@ -64,6 +64,61 @@ pub(crate) fn collect_ctm_spritesheet_active_rects(
         }
     }
     map
+}
+
+/// Evaluates the pixel-accurate [`SpriteAlphaMode`] of a sprite across active sub-tile rects
+/// (so unused transparent CTM spritesheet cells do not demote solid blocks to cutout/translucent).
+///
+/// When `overlay` is present and `albedo` is already 100% opaque (e.g., `grass_block_side` +
+/// `grass_block_side_overlay`), the composited surface remains `Opaque` because `overlay.a + 1 * (1 - overlay.a) == 1`.
+pub(crate) fn sprite_alpha_mode(
+    albedo: &RgbaBuffer,
+    overlay: Option<&RgbaBuffer>,
+    frame_height: u32,
+    frame_count: u32,
+    active_rects: Option<&[[f32; 4]]>,
+) -> SpriteAlphaMode {
+    let base_mode = classify_buffer_active_rects(albedo, frame_height, frame_count, active_rects);
+    if base_mode == SpriteAlphaMode::Opaque {
+        return SpriteAlphaMode::Opaque;
+    }
+    if let Some(ov) = overlay {
+        let ov_mode = classify_buffer_active_rects(ov, frame_height, frame_count, active_rects);
+        return base_mode.merge(ov_mode);
+    }
+    base_mode
+}
+
+fn classify_buffer_active_rects(
+    buf: &RgbaBuffer,
+    frame_height: u32,
+    frame_count: u32,
+    active_rects: Option<&[[f32; 4]]>,
+) -> SpriteAlphaMode {
+    let Some(rects) = active_rects.filter(|r| !r.is_empty()) else {
+        return buf.classify_alpha_mode();
+    };
+    let frames = frame_count.max(1);
+    let mut mode = SpriteAlphaMode::Opaque;
+    for frame_idx in 0..frames {
+        let y_off = frame_idx.saturating_mul(frame_height);
+        for &[u0, v0, u1, v1] in rects {
+            let x0 = (u0.clamp(0.0, 1.0) * buf.width as f32).round() as u32;
+            let y0 = y_off + (v0.clamp(0.0, 1.0) * frame_height as f32).round() as u32;
+            let x1 = (u1.clamp(0.0, 1.0) * buf.width as f32).round() as u32;
+            let y1 = y_off + (v1.clamp(0.0, 1.0) * frame_height as f32).round() as u32;
+            mode = mode.merge(buf.classify_rect_alpha_mode(
+                x0,
+                y0,
+                x1.saturating_sub(x0),
+                y1.saturating_sub(y0),
+            ));
+            if mode == SpriteAlphaMode::Translucent {
+                return SpriteAlphaMode::Translucent;
+            }
+        }
+    }
+    mode
 }
 
 /// Evaluates whether a sprite is opaque, checking only active sub-tile rects when the sprite is

@@ -351,3 +351,26 @@ fn test_glass_pane_and_stained_glass_pane_do_not_skip_rendering_with_glass_block
         None
     ));
 }
+
+#[test]
+fn test_ice_variants_opaque_vs_translucent_culling() {
+    let culler = FaceCuller::default();
+    let ice = culler.get_meta("minecraft:ice", None, None);
+    let frosted_ice = culler.get_meta("minecraft:frosted_ice[age=0]", None, None);
+    let brittle_ice = culler.get_meta("minecraft:brittle_ice[age=0]", None, None);
+    let packed_ice = culler.get_meta("minecraft:packed_ice", None, None);
+    let blue_ice = culler.get_meta("minecraft:blue_ice", None, None);
+    let stone = culler.get_meta("minecraft:stone", None, None);
+
+    for trans in [&ice, &frosted_ice, &brittle_ice] {
+        assert_eq!(trans.category, CullCategory::GlassTranslucent);
+        assert!(!trans.is_opaque);
+        assert!(culler.should_render_face(&stone, Some(trans), Direction::Up, None, None, None));
+    }
+
+    for solid in [&packed_ice, &blue_ice] {
+        assert_eq!(solid.category, CullCategory::SolidOpaque);
+        assert!(solid.is_opaque);
+        assert!(!culler.should_render_face(&stone, Some(solid), Direction::Up, None, None, None));
+    }
+}

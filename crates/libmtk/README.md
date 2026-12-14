@@ -19,7 +19,7 @@
 | **`prebake`** | 端到端资源包栈预编译为 `.mtkcache` (`precompile_all_assets`)、模型预烘焙 (`prebake_all_models`)、缓存目录锁与就绪度解析 (`resolve_active_cache_package`, `evaluate_stack_readiness`) |
 | **`save`** | Anvil 存档区域加载与网格化 (`load_and_mesh_save`, `start_save_region_stream`) |
 | **`scene`** | 解包 `.mtkscene` 并完成体素世界重建与网格化 (`load_and_mesh_scene_package`) |
-| **`render`** | 将 `MeshData` 转换为按图集分块的 `PerVertex` 渲染批次 (`build_render_scene`, `RenderScene`, `RenderBatch`) |
+| **`render`** | 将 `MeshData` 转换为按渲染层与图集分块的 `PerVertex` 渲染批次 (`build_render_scene`, `RenderScene`, `RenderBatch`, `RenderLayer`) |
 
 ---
 
