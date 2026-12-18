@@ -13,7 +13,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: "1"
-  # Temporary real-pack asset mirror (see `tests` job). Remove this variable and the
+  # Temporary real-pack asset mirror (see `test` job). Remove this variable and the
   # "Download real Minecraft assets" step once CI migrates to a maintained source.
   # The step is intentionally non-fatal: if the mirror disappears, tests fall back to the
   # vendored `mtk-testkit` fixtures instead of failing.
@@ -45,7 +45,7 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
 
   test:
-    name: Test (workspace, real packs)
+    name: Test (Linux, real packs)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -55,35 +55,52 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install unzip
-        run: sudo apt-get update && sudo apt-get install -y unzip
-      - name: Download real Minecraft assets
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
+      - name: Cache real Minecraft asset archives
+        id: assets-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/mtk-assets-dl
+          key: mtk-ci-assets-v1-linux
+      - name: Prepare real Minecraft assets
         run: |
           set -euo pipefail
+          command -v unzip >/dev/null || (sudo apt-get update && sudo apt-get install -y --no-install-recommends unzip)
+          dl="$RUNNER_TEMP/mtk-assets-dl"
           work="$RUNNER_TEMP/mtk-assets"
-          mkdir -p "$work"
+          mkdir -p "$dl" "$work"
+
+          fetch_asset() {
+            local file="$1"
+            if [ -s "$dl/$file" ]; then
+              return 0
+            fi
+            curl -fL --retry 3 -sS -o "$dl/$file.part" "$MTK_CI_ASSETS_BASE/$file" && mv "$dl/$file.part" "$dl/$file"
+          }
+
           jar_ok=0
           pack_ok=0
           save_ok=0
           mods_ok=0
           scene_v11_ok=0
-          if curl -fL --retry 3 -o "$work/mc.jar" "$MTK_CI_ASSETS_BASE/26.2-Fabric.jar"; then
+          if fetch_asset "26.2-Fabric.jar"; then
             mkdir -p "$work/mc"
-            unzip -q "$work/mc.jar" -d "$work/mc"
+            unzip -q "$dl/26.2-Fabric.jar" -d "$work/mc"
             echo "MTK_TEST_ASSETS=$work/mc" >> "$GITHUB_ENV"
-            echo "MTK_TEST_JAR=$work/mc.jar" >> "$GITHUB_ENV"
+            echo "MTK_TEST_JAR=$dl/26.2-Fabric.jar" >> "$GITHUB_ENV"
             jar_ok=1
           else
             echo "::warning::Real Minecraft jar unavailable; real-pack tests will fall back to vendored fixtures."
           fi
-          if curl -fL --retry 3 -o "$work/SPBR-21.zip" "$MTK_CI_ASSETS_BASE/SPBR-21.zip"; then
-            echo "MTK_TEST_RESOURCE_PACK=$work/SPBR-21.zip" >> "$GITHUB_ENV"
+          if fetch_asset "SPBR-21.zip"; then
+            echo "MTK_TEST_RESOURCE_PACK=$dl/SPBR-21.zip" >> "$GITHUB_ENV"
             pack_ok=1
           else
             echo "::warning::External resource pack unavailable; companion-pack tests will be skipped."
           fi
-          if curl -fL --retry 3 -o "$work/mtk-save-world.tar.gz" "$MTK_CI_ASSETS_BASE/mtk-save-world.tar.gz"; then
-            tar -xzf "$work/mtk-save-world.tar.gz" -C "$work"
+          if fetch_asset "mtk-save-world.tar.gz"; then
+            tar -xzf "$dl/mtk-save-world.tar.gz" -C "$work"
             if [ -d "$work/mtk-save-world" ]; then
               echo "MTK_TEST_SAVE=$work/mtk-save-world" >> "$GITHUB_ENV"
               save_ok=1
@@ -93,8 +110,8 @@ jobs:
           else
             echo "::warning::Sample save world unavailable; save tests will skip if not present."
           fi
-          if curl -fL --retry 3 -o "$work/mod-samples.tar.gz" "$MTK_CI_ASSETS_BASE/mod-samples.tar.gz"; then
-            tar -xzf "$work/mod-samples.tar.gz" -C "$work"
+          if fetch_asset "mod-samples.tar.gz"; then
+            tar -xzf "$dl/mod-samples.tar.gz" -C "$work"
             if [ -d "$work/mod-samples" ]; then
               echo "MTK_TEST_MOD_DIR=$work/mod-samples" >> "$GITHUB_ENV"
               mods_ok=1
@@ -104,8 +121,8 @@ jobs:
           else
             echo "::warning::Sample mod archive unavailable; OBJ mod tests will skip if not present."
           fi
-          if curl -fL --retry 3 -o "$work/scene_v11.mtkscene" "$MTK_CI_ASSETS_BASE/scene_v11.mtkscene"; then
-            echo "MTK_TEST_SCENE_V11=$work/scene_v11.mtkscene" >> "$GITHUB_ENV"
+          if fetch_asset "scene_v11.mtkscene"; then
+            echo "MTK_TEST_SCENE_V11=$dl/scene_v11.mtkscene" >> "$GITHUB_ENV"
             scene_v11_ok=1
           else
             echo "::warning::v11 golden .mtkscene fixture unavailable; backward-compat test will skip if not present."
@@ -115,11 +132,13 @@ jobs:
           if [ "$jar_ok" = "1" ] && [ "$pack_ok" = "1" ] && [ "$save_ok" = "1" ] && [ "$mods_ok" = "1" ] && [ "$scene_v11_ok" = "1" ]; then
             echo "MTK_REQUIRE_REAL_ASSETS=1" >> "$GITHUB_ENV"
           fi
-      - name: cargo test --workspace
-        run: cargo test --workspace --no-fail-fast
+      - name: cargo nextest run --workspace
+        run: cargo nextest run --workspace --no-fail-fast
+      - name: cargo test --workspace --doc
+        run: cargo test --workspace --doc --no-fail-fast
 
   test-windows:
-    name: Test (Windows workspace)
+    name: Test (Windows)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -129,10 +148,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
       # Asset-dependent tests resolve vendored `mtk-testkit` fixtures and skip
       # gracefully when the real Minecraft pack is unavailable.
-      - name: cargo test --workspace
-        run: cargo test --workspace --no-fail-fast
+      - name: cargo nextest run --workspace
+        run: cargo nextest run --workspace --no-fail-fast
+      - name: cargo test --workspace --doc
+        run: cargo test --workspace --doc --no-fail-fast
       - name: Smoke check JNI dynamic library (Windows)
         run: |
           cargo build -p mtk-jni --release
@@ -174,18 +197,17 @@ jobs:
           fi
       - name: Build wheels
         run: |
-          python -m pip install --upgrade pip maturin
-          maturin build --release --out dist -m bindings/mtk-py/Cargo.toml
-          maturin build --release --out dist -m adapters/blender/mtk-blender-dna-py/Cargo.toml
+          python -m pip install --quiet --only-binary=maturin "maturin>=1.5,<2.0" pytest numpy
+          python -m maturin build --release --out dist -m bindings/mtk-py/Cargo.toml
+          python -m maturin build --release --out dist -m adapters/blender/mtk-blender-dna-py/Cargo.toml
           python tools/build_wheels.py --selector-only --out-dir dist
-      - name: Verify wheel imports
+      - name: Verify wheel imports & Python binding tests
         run: |
-          python -m pip install --upgrade pip pytest numpy
-          python -m pip install dist/*.whl
+          python -m pip install --quiet --force-reinstall dist/*.whl
           python -c "import libmtk_py; print('libmtk_py', libmtk_py.version(), 'api', libmtk_py.api_version())"
           python -c "import libmtk_blender_dna; print('libmtk_blender_dna', libmtk_blender_dna.api_version())"
           python -c "import libmtk_selector; assert libmtk_selector.is_available(); print('libmtk_selector', libmtk_selector.version(), 'api', libmtk_selector.api_version(), 'bin', libmtk_selector.binary_path())"
-          if curl -fL --retry 3 -o "$RUNNER_TEMP/scene_v11.mtkscene" "$MTK_CI_ASSETS_BASE/scene_v11.mtkscene"; then
+          if curl -fL --retry 3 -sS -o "$RUNNER_TEMP/scene_v11.mtkscene" "$MTK_CI_ASSETS_BASE/scene_v11.mtkscene"; then
             export MTK_TEST_SCENE_V11="$RUNNER_TEMP/scene_v11.mtkscene"
           fi
           pytest bindings/mtk-py/tests/ -q
@@ -195,4 +217,3 @@ jobs:
         run: |
           cargo build -p mtk-jni --release
           test -f target/release/libmtk_jni.so
-

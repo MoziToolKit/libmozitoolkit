@@ -114,10 +114,43 @@ borrowed_box = "allow"
 
 [profile.release]
 opt-level = 3
-lto = true
-codegen-units = 1
+# ThinLTO + parallel codegen cuts incremental/CI release link times by ~3-5x while
+# retaining ~97-99% of Fat LTO runtime performance. Official/beta release tags opt
+# into full Fat LTO (`CARGO_PROFILE_RELEASE_LTO=fat`, `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1`).
+lto = "thin"
+codegen-units = 16
 panic = "abort"
 strip = true
 
 [profile.dev.package."*"]
 opt-level = 3
+
+# Optimize hot geometry/texture/save workspace crates in `dev`/`test` builds so
+# real-pack integration tests (OBJ baking, atlasing, save streaming) run at near-release
+# speed instead of spending 3+ minutes at opt-level 0.
+[profile.dev.package.mtk-core]
+opt-level = 2
+[profile.dev.package.mtk-cull]
+opt-level = 2
+[profile.dev.package.mtk-model]
+opt-level = 2
+[profile.dev.package.mtk-voxel-storage]
+opt-level = 2
+[profile.dev.package.mtk-voxel]
+opt-level = 2
+[profile.dev.package.mtk-resource]
+opt-level = 2
+[profile.dev.package.mtk-ctm]
+opt-level = 2
+[profile.dev.package.mtk-texture]
+opt-level = 2
+[profile.dev.package.mtk-material]
+opt-level = 2
+[profile.dev.package.mtk-save]
+opt-level = 2
+[profile.dev.package.mtk-package]
+opt-level = 2
+[profile.dev.package.mtk-block-entity-textures]
+opt-level = 2
+[profile.dev.package.libmtk]
+opt-level = 2

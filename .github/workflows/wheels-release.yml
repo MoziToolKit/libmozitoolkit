@@ -1,8 +1,13 @@
 name: Build & Release Wheels
 
 on:
-  push:
+  # Rolling `ci-latest` builds only start after `CI` succeeds on `main`, preventing
+  # broken rolling wheels and avoiding wasted 6-platform builds on failing or superseded commits.
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
     branches: [main]
+  push:
     tags:
       - 'v*'
   workflow_dispatch:
@@ -23,8 +28,8 @@ on:
         default: ''
 
 concurrency:
-  group: wheels-${{ github.ref }}
-  cancel-in-progress: true
+  group: wheels-${{ github.event_name == 'workflow_run' && 'refs/heads/main' || github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -32,19 +37,21 @@ env:
 jobs:
   prepare:
     name: Resolve Release & Wheel Version
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     outputs:
       channel: ${{ steps.meta.outputs.channel }}
       wheel_version: ${{ steps.meta.outputs.wheel_version }}
       target_tag: ${{ steps.meta.outputs.target_tag }}
       is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      use_fat_lto: ${{ steps.meta.outputs.use_fat_lto }}
+      checkout_ref: ${{ steps.meta.outputs.checkout_ref }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
 
       - name: Determine Release Target & Wheel Version
         id: meta
@@ -112,11 +119,22 @@ jobs:
             fi
           fi
 
+          # Rolling `ci-latest` uses fast ThinLTO (`[profile.release]`); official/beta tags opt into full Fat LTO.
+          if [ "$CHANNEL" = "release" ] || [ "$CHANNEL" = "beta" ]; then
+            USE_FAT_LTO="true"
+          else
+            USE_FAT_LTO="false"
+          fi
+
+          CHECKOUT_REF="${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}"
+
           echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
           echo "wheel_version=$WHEEL_VERSION" >> "$GITHUB_OUTPUT"
           echo "target_tag=$TARGET_TAG" >> "$GITHUB_OUTPUT"
           echo "is_prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
-          echo "Channel: $CHANNEL | Wheel Version: $WHEEL_VERSION | Target Tag: $TARGET_TAG (Pre-release: $IS_PRERELEASE)"
+          echo "use_fat_lto=$USE_FAT_LTO" >> "$GITHUB_OUTPUT"
+          echo "checkout_ref=$CHECKOUT_REF" >> "$GITHUB_OUTPUT"
+          echo "Channel: $CHANNEL | Wheel Version: $WHEEL_VERSION | Target Tag: $TARGET_TAG | Fat LTO: $USE_FAT_LTO | Ref: $CHECKOUT_REF"
 
   build-wheels:
     name: Wheel (${{ matrix.platform_id }})
@@ -127,73 +145,71 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
+            targets: x86_64-unknown-linux-gnu
+            rust_targets: x86_64-unknown-linux-gnu
             platform_id: linux-x64
-            # Pinned so wheel filenames stay stable across runner upgrades.
-            # `auto` changes tag when the runner image changes (2_17 → 2_28 → 2_34),
-            # which leaves stale duplicates on the release.
-            manylinux: "2_28"
           - os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
+            targets: aarch64-unknown-linux-gnu
+            rust_targets: aarch64-unknown-linux-gnu
             platform_id: linux-arm64
-            manylinux: "2_28"
           - os: windows-latest
-            target: x86_64-pc-windows-msvc
+            targets: x86_64-pc-windows-msvc
+            rust_targets: x86_64-pc-windows-msvc
             platform_id: windows-x64
           - os: windows-11-arm
-            target: aarch64-pc-windows-msvc
+            targets: aarch64-pc-windows-msvc
+            rust_targets: aarch64-pc-windows-msvc
             platform_id: windows-arm64
+          # Single Apple Silicon runner builds both arm64 and x64 (cross-compiled),
+          # sharing host proc-macro/build-script cache and halving macOS runner queue pressure.
           - os: macos-latest
-            target: x86_64-apple-darwin
-            platform_id: macos-x64
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            platform_id: macos-arm64
+            targets: aarch64-apple-darwin x86_64-apple-darwin
+            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
+            platform_id: macos
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.checkout_ref }}
 
+      # Non-Linux hosts use pre-installed hostedtoolcache Python 3.x (avoids ~2m Python 3.11 install
+      # on windows-11-arm; abi3-py311 wheels do not link against a specific build-time Python).
+      # Linux uses system python3 on the host and /opt/python/cp311-cp311 inside manylinux_2_28.
       - name: Set up Python
+        if: runner.os != 'Linux'
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.x"
 
       - name: Apply wheel version (${{ needs.prepare.outputs.wheel_version }})
-        run: python3 tools/wheel_version.py apply --version "${{ needs.prepare.outputs.wheel_version }}"
+        shell: bash
+        run: |
+          PYTHON="$(command -v python3 || command -v python)"
+          "$PYTHON" tools/wheel_version.py apply --version "${{ needs.prepare.outputs.wheel_version }}"
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.rust_targets }}
 
-      # Generic Cargo cache: downloads registry, git deps and compiled artifacts.
-      # Works for host builds (macOS/Windows) and for maturin-action's manylinux
-      # Docker builds because the workspace `target/` directory is bind-mounted.
       - name: Cache Cargo build
         uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.platform_id }}
+          key: ${{ matrix.platform_id }}-${{ needs.prepare.outputs.use_fat_lto == 'true' && 'dist' || 'thin' }}
           workspaces: ". -> target"
 
-      - name: Build core wheel via maturin-action
-        uses: PyO3/maturin-action@v1
-        with:
-          target: ${{ matrix.target }}
-          manylinux: ${{ matrix.manylinux || 'off' }}
-          args: --release --out dist -m bindings/mtk-py/Cargo.toml
-
-      - name: Build Blender DNA wheel via maturin-action
-        uses: PyO3/maturin-action@v1
-        with:
-          target: ${{ matrix.target }}
-          manylinux: ${{ matrix.manylinux || 'off' }}
-          args: --release --out dist -m adapters/blender/mtk-blender-dna-py/Cargo.toml
-
-      - name: Build 3D Selector wheel (Linux manylinux_2_28)
+      # Linux: run ALL 3 builds inside ONE manylinux_2_28 container with EXACT host paths
+      # (`-v "$PWD:$PWD" -w "$PWD"` and identical `CARGO_HOME` / `RUSTUP_HOME` / UID).
+      # This keeps Cargo fingerprints 100% consistent with Swatinem/rust-cache and eliminates
+      # redundant crate downloads + double compilation across maturin & mtk-selector.
+      - name: Build all 3 wheels (Linux manylinux_2_28)
         if: runner.os == 'Linux'
+        env:
+          USE_FAT_LTO: ${{ needs.prepare.outputs.use_fat_lto }}
         run: |
           set -euo pipefail
-          case "${{ matrix.target }}" in
+          TARGET="${{ matrix.targets }}"
+          case "$TARGET" in
             x86_64-unknown-linux-gnu)
               MANYLINUX_IMAGE="quay.io/pypa/manylinux_2_28_x86_64"
               ;;
@@ -201,23 +217,58 @@ jobs:
               MANYLINUX_IMAGE="quay.io/pypa/manylinux_2_28_aarch64"
               ;;
             *)
-              echo "::error::Unsupported Linux target: ${{ matrix.target }}"
+              echo "::error::Unsupported Linux target: $TARGET"
               exit 1
               ;;
           esac
+
+          HOST_CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+          HOST_RUSTUP_HOME="$(rustup show home 2>/dev/null || echo "${RUSTUP_HOME:-$HOME/.rustup}")"
+          DOCKER_HOME="$RUNNER_TEMP/docker-home"
+          mkdir -p "$DOCKER_HOME" "$PWD/dist"
+
+          EXTRA_ENV=()
+          if [ "$USE_FAT_LTO" = "true" ]; then
+            EXTRA_ENV+=(-e CARGO_PROFILE_RELEASE_LTO=fat -e CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1)
+          fi
+
           docker run --rm \
             -u "$(id -u):$(id -g)" \
-            -v "$PWD:/io" \
-            -v "${CARGO_HOME:-$HOME/.cargo}:/cargo" \
-            -v "${RUSTUP_HOME:-$HOME/.rustup}:/rustup" \
-            -e CARGO_HOME=/cargo \
-            -e RUSTUP_HOME=/rustup \
-            -e PATH="/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
-            -w /io \
+            -v "$PWD:$PWD" \
+            -v "$HOST_CARGO_HOME:$HOST_CARGO_HOME" \
+            -v "$HOST_RUSTUP_HOME:$HOST_RUSTUP_HOME" \
+            -v "$RUNNER_TEMP:$RUNNER_TEMP" \
+            -e HOME="$DOCKER_HOME" \
+            -e CARGO_HOME="$HOST_CARGO_HOME" \
+            -e RUSTUP_HOME="$HOST_RUSTUP_HOME" \
+            -e CARGO_TERM_COLOR=always \
+            -e CARGO_INCREMENTAL=0 \
+            -e TARGET="$TARGET" \
+            -e RUNNER_TEMP="$RUNNER_TEMP" \
+            -e PATH="$HOST_CARGO_HOME/bin:$RUNNER_TEMP/maturin-venv/bin:/opt/python/cp311-cp311/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+            "${EXTRA_ENV[@]+"${EXTRA_ENV[@]}"}" \
+            -w "$PWD" \
             "$MANYLINUX_IMAGE" \
-            cargo build --release -p mtk-selector --target "${{ matrix.target }}"
+            bash -euo pipefail -c '
+              /opt/python/cp311-cp311/bin/python3 -m venv "$RUNNER_TEMP/maturin-venv"
+              "$RUNNER_TEMP/maturin-venv/bin/pip" install --quiet --no-cache-dir --only-binary=maturin "maturin>=1.5,<2.0"
 
-          BIN_PATH="target/${{ matrix.target }}/release/mtk-selector"
+              maturin build --release --compatibility manylinux_2_28 \
+                --target "$TARGET" \
+                -i /opt/python/cp311-cp311/bin/python3 \
+                --out dist \
+                -m bindings/mtk-py/Cargo.toml
+
+              maturin build --release --compatibility manylinux_2_28 \
+                --target "$TARGET" \
+                -i /opt/python/cp311-cp311/bin/python3 \
+                --out dist \
+                -m adapters/blender/mtk-blender-dna-py/Cargo.toml
+
+              cargo build --release -p mtk-selector --target "$TARGET"
+            '
+
+          BIN_PATH="target/${TARGET}/release/mtk-selector"
           test -f "$BIN_PATH"
           python3 - "$BIN_PATH" <<'PY'
           import re, subprocess, sys
@@ -231,13 +282,36 @@ jobs:
           PY
           python3 tools/build_wheels.py \
             --selector-only \
-            --target "${{ matrix.target }}" \
+            --target "$TARGET" \
             --selector-binary "$BIN_PATH" \
             --out-dir dist
 
-      - name: Build 3D Selector wheel (macOS / Windows)
+      # Windows / macOS: install prebuilt maturin wheel once and build all configured target(s).
+      - name: Build all 3 wheels (macOS / Windows)
         if: runner.os != 'Linux'
-        run: python tools/build_wheels.py --selector-only --target "${{ matrix.target }}" --out-dir dist
+        shell: bash
+        env:
+          USE_FAT_LTO: ${{ needs.prepare.outputs.use_fat_lto }}
+        run: |
+          set -euo pipefail
+          if [ "$USE_FAT_LTO" = "true" ]; then
+            export CARGO_PROFILE_RELEASE_LTO=fat
+            export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
+          fi
+
+          PYTHON="$(command -v python || command -v python3)"
+          "$PYTHON" -m pip install --quiet --no-cache-dir --only-binary=maturin "maturin>=1.5,<2.0"
+
+          for TARGET in ${{ matrix.targets }}; do
+            echo "::group::Building wheels for $TARGET"
+            if [[ "$TARGET" == *apple-darwin* ]]; then
+              export MACOSX_DEPLOYMENT_TARGET=11.0
+            fi
+            "$PYTHON" -m maturin build --release --target "$TARGET" --out dist -m bindings/mtk-py/Cargo.toml
+            "$PYTHON" -m maturin build --release --target "$TARGET" --out dist -m adapters/blender/mtk-blender-dna-py/Cargo.toml
+            "$PYTHON" tools/build_wheels.py --selector-only --target "$TARGET" --out-dir dist
+            echo "::endgroup::"
+          done
 
       - name: Upload wheel artifact
         uses: actions/upload-artifact@v4
@@ -249,9 +323,12 @@ jobs:
 
   build-wasm:
     name: WASM (web)
+    needs: [prepare]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.checkout_ref }}
 
       - name: Install Rust toolchain (wasm32)
         uses: dtolnay/rust-toolchain@stable
@@ -261,7 +338,7 @@ jobs:
       - name: Cache Cargo build
         uses: Swatinem/rust-cache@v2
         with:
-          key: wasm32
+          key: wasm32-${{ needs.prepare.outputs.use_fat_lto == 'true' && 'dist' || 'thin' }}
           workspaces: ". -> target"
 
       - name: Set up Node.js
@@ -270,7 +347,14 @@ jobs:
           node-version: "22"
 
       - name: Build, smoke test & package mtk-wasm
+        env:
+          USE_FAT_LTO: ${{ needs.prepare.outputs.use_fat_lto }}
         run: |
+          set -euo pipefail
+          if [ "$USE_FAT_LTO" = "true" ]; then
+            export CARGO_PROFILE_RELEASE_LTO=fat
+            export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
+          fi
           python3 tools/build_wasm.py \
             --out-dir "$RUNNER_TEMP/mtk-wasm-pkg" \
             --install-cli \
@@ -293,6 +377,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.checkout_ref }}
 
       - name: Download all wheel artifacts
         uses: actions/download-artifact@v4
