@@ -80,11 +80,21 @@ def test_real_process_ipc_roundtrip_and_stderr_drain(tmp_path):
         cfg = json.loads(sys.stdin.read())
         assert cfg["dimension"] == "nether"
         assert cfg["initial_selection"] == [1, 2, 3, 10, 20, 30]
-        assert cfg["language"] == "zh_CN"
+        assert cfg["translation_file"].endswith("zh_HANS.json")
         assert abs(cfg["ui_scale"] - 1.25) < 1e-6
         assert cfg["theme"]["is_dark"] is True
         assert cfg["skin_cache_dir"] is not None
         assert cfg["enable_animated_textures"] is True
+        assert cfg["targets"] == [
+            {
+                "id": "uuid-1",
+                "name": "Castle",
+                "dimension": "nether",
+                "min": [1, 2, 3],
+                "max": [10, 20, 30],
+            }
+        ]
+        assert cfg["active_target_id"] == "uuid-1"
 
         # Flood stderr beyond typical 64 KiB pipe buffer
         for i in range(2000):
@@ -95,6 +105,7 @@ def test_real_process_ipc_roundtrip_and_stderr_drain(tmp_path):
         with socket.create_connection((host, int(port_str)), timeout=5.0) as sock:
             sock.sendall((json.dumps({
                 "type": "apply",
+                "target_id": "uuid-1",
                 "dimension": "nether",
                 "min": [1, 2, 3],
                 "max": [11, 22, 33],
@@ -107,8 +118,15 @@ def test_real_process_ipc_roundtrip_and_stderr_drain(tmp_path):
                 assert status["busy"] is False
                 assert status["message"] == "Synced OK"
 
+                targets_line = reader.readline()
+                tmsg = json.loads(targets_line)
+                assert tmsg["type"] == "targets_updated"
+                assert tmsg["active_target_id"] == "uuid-2"
+                assert len(tmsg["targets"]) == 1
+
             sock.sendall((json.dumps({
                 "type": "apply_and_close",
+                "target_id": None,
                 "dimension": "the_end",
                 "min": [-5, 0, -5],
                 "max": [5, 64, 5],
@@ -120,6 +138,9 @@ def test_real_process_ipc_roundtrip_and_stderr_drain(tmp_path):
     if os.name != "nt":
         assert not (fake_bin.stat().st_mode & stat.S_IXUSR)
 
+    tr_file = tmp_path / "zh_HANS.json"
+    tr_file.write_text('{"top.spawn": "出生点"}', encoding="utf-8")
+
     session = libmtk_selector.open_session(
         world_dir=tmp_path,
         cache_path=tmp_path / "assets.mtkcache",
@@ -127,10 +148,20 @@ def test_real_process_ipc_roundtrip_and_stderr_drain(tmp_path):
         dimension="nether",
         initial_selection=((1, 2, 3), (10, 20, 30)),
         window_title="Test Selector",
-        language="zh_CN",
+        translation_file=tr_file,
         ui_scale=1.25,
         theme={"is_dark": True},
         enable_animated_textures=True,
+        targets=[
+            {
+                "id": "uuid-1",
+                "name": "Castle",
+                "dimension": "nether",
+                "min": [1, 2, 3],
+                "max": [10, 20, 30],
+            }
+        ],
+        active_target_id="uuid-1",
         binary=fake_bin,
     )
     try:
@@ -146,12 +177,28 @@ def test_real_process_ipc_roundtrip_and_stderr_drain(tmp_path):
         assert first_events[0] == {
             "type": "apply",
             "close_after": False,
+            "target_id": "uuid-1",
             "dimension": "nether",
             "min": (1, 2, 3),
             "max": (11, 22, 33),
         }
 
         assert session.send_status(busy=False, message="Synced OK") is True
+        assert (
+            session.send_targets(
+                [
+                    {
+                        "id": "uuid-2",
+                        "name": "New_Castle",
+                        "dimension": "nether",
+                        "min": [1, 2, 3],
+                        "max": [11, 22, 33],
+                    }
+                ],
+                active_target_id="uuid-2",
+            )
+            is True
+        )
 
         # Wait for `apply_and_close`
         second_events = []
@@ -165,6 +212,7 @@ def test_real_process_ipc_roundtrip_and_stderr_drain(tmp_path):
         assert second_events[0] == {
             "type": "apply_and_close",
             "close_after": True,
+            "target_id": None,
             "dimension": "the_end",
             "min": (-5, 0, -5),
             "max": (5, 64, 5),

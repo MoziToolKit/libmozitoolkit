@@ -142,9 +142,12 @@ def _normalize_event(raw: dict[str, Any]) -> Optional[dict[str, Any]]:
         mx = raw.get("max")
         if not (isinstance(mn, list) and len(mn) == 3 and isinstance(mx, list) and len(mx) == 3):
             return None
+        raw_tid = raw.get("target_id")
+        target_id = str(raw_tid) if isinstance(raw_tid, str) and raw_tid else None
         return {
             "type": mtype,
             "close_after": mtype == "apply_and_close",
+            "target_id": target_id,
             "dimension": dim,
             "min": (int(mn[0]), int(mn[1]), int(mn[2])),
             "max": (int(mx[0]), int(mx[1]), int(mx[2])),
@@ -184,10 +187,12 @@ class SelectorSession:
         dimension: Optional[str] = None,
         initial_selection: Optional[_SelectionInput] = None,
         window_title: Optional[str] = None,
-        language: str = "en_US",
+        translation_file: Optional[_PathLike] = None,
         ui_scale: float = 1.0,
         theme: Optional[dict[str, Any]] = None,
         enable_animated_textures: bool = False,
+        targets: Optional[Sequence[dict[str, Any]]] = None,
+        active_target_id: Optional[str] = None,
         binary: Optional[_PathLike] = None,
     ) -> None:
         self.world_dir = Path(world_dir).resolve()
@@ -196,10 +201,12 @@ class SelectorSession:
         self.dimension = dimension
         self.initial_selection = _normalize_initial_selection(initial_selection)
         self.window_title = window_title
-        self.language = str(language or "en_US")
+        self.translation_file = Path(translation_file).resolve() if translation_file else None
         self.ui_scale = float(ui_scale) if ui_scale and float(ui_scale) > 0.25 else 1.0
         self.theme = dict(theme) if theme is not None else None
         self.enable_animated_textures = bool(enable_animated_textures)
+        self.targets = [dict(t) for t in targets] if targets else []
+        self.active_target_id = str(active_target_id) if active_target_id else None
         self._binary_override = binary
 
         self._inbox: "queue.Queue[dict[str, Any]]" = queue.Queue()
@@ -242,10 +249,12 @@ class SelectorSession:
             "initial_selection": self.initial_selection,
             "ipc_addr": f"127.0.0.1:{port}",
             "window_title": self.window_title,
-            "language": self.language,
+            "translation_file": str(self.translation_file) if self.translation_file else None,
             "ui_scale": self.ui_scale,
             "theme": self.theme,
             "enable_animated_textures": self.enable_animated_textures,
+            "targets": self.targets,
+            "active_target_id": self.active_target_id,
         }
 
         try:
@@ -357,21 +366,36 @@ class SelectorSession:
 
     def send_status(self, *, busy: bool, message: str) -> bool:
         """Sends a `sync_status` feedback line back to the running `mtk-selector` HUD."""
+        return self._send_host_message(
+            {
+                "type": "sync_status",
+                "busy": bool(busy),
+                "message": str(message),
+            }
+        )
+
+    def send_targets(
+        self,
+        targets: Sequence[dict[str, Any]],
+        *,
+        active_target_id: Optional[str] = None,
+    ) -> bool:
+        """Pushes the latest host target container list (and optional auto-bind ID) to `mtk-selector`."""
+        return self._send_host_message(
+            {
+                "type": "targets_updated",
+                "targets": [dict(t) for t in targets],
+                "active_target_id": str(active_target_id) if active_target_id else None,
+            }
+        )
+
+    def _send_host_message(self, payload: dict[str, Any]) -> bool:
         with self._client_lock:
             sock = self._client_sock
         if sock is None:
             return False
         try:
-            line = (
-                json.dumps(
-                    {
-                        "type": "sync_status",
-                        "busy": bool(busy),
-                        "message": str(message),
-                    }
-                )
-                + "\n"
-            )
+            line = json.dumps(payload) + "\n"
             sock.sendall(line.encode("utf-8"))
             return True
         except OSError:
@@ -447,10 +471,12 @@ def open_session(
     dimension: Optional[str] = None,
     initial_selection: Optional[_SelectionInput] = None,
     window_title: Optional[str] = None,
-    language: str = "en_US",
+    translation_file: Optional[_PathLike] = None,
     ui_scale: float = 1.0,
     theme: Optional[dict[str, Any]] = None,
     enable_animated_textures: bool = False,
+    targets: Optional[Sequence[dict[str, Any]]] = None,
+    active_target_id: Optional[str] = None,
     binary: Optional[_PathLike] = None,
 ) -> SelectorSession:
     """Starts a new `mtk-selector` session and returns its live `SelectorSession` handle."""
@@ -461,10 +487,12 @@ def open_session(
         dimension=dimension,
         initial_selection=initial_selection,
         window_title=window_title,
-        language=language,
+        translation_file=translation_file,
         ui_scale=ui_scale,
         theme=theme,
         enable_animated_textures=enable_animated_textures,
+        targets=targets,
+        active_target_id=active_target_id,
         binary=binary,
     )
     return session.start()

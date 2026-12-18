@@ -6,7 +6,7 @@
 
 ### 核心设计原则
 1. **独立 Sidecar 进程**：绝不嵌入 Blender 进程内弹窗（规避 macOS `AppKit` 主线程限制与跨图形上下文冲突），通过本地 IPC 与宿主通信，同时支持脱离 Blender 独立 CLI 启动。
-2. **宿主视觉融合**：Blender 拉起前提取当前激活主题（`preferences.themes[0]`）、`ui_scale` 与界面语言，通过 session JSON 透传给 `mtk-selector`，实时映射到 `egui::Visuals` 与 3D 视口配色（独立启动时回退到内置 Blender Dark 主题）。
+2. **宿主视觉融合与外部化多语言**：Blender 拉起前提取当前激活主题（`preferences.themes[0]`）、`ui_scale` 并按 Blender 界面语言解析对应外部语言包文件（`i18n/selector/<locale>.json`），通过 session JSON 透传给 `mtk-selector`，实时映射到 `egui::Visuals`、3D 视口配色与全部 HUD 文案（独立启动或未命中键时自动回退内置英文，新增语种无需重编 Rust）。
 3. **体素特化轻渲染**：直接 `mmap` 读取 `.mtkcache` 里的 `BakedModelDatabase`、Biome 调色板与 Albedo Atlas（跳过 PBR 法线/ORM/阴影），后台按需流式解压 `.mca` 区块并快速网格化，追求高帧率、低延迟启动。
 4. **零阻塞预览**：选区器内不设置未知方块门禁拦截；未知方块统一按 `UnknownBlockStrategy::FallbackCube` 渲染为 `mozi:fallback` 棋盘格，并在底部状态栏亮起**红色警示徽章**（支持展开查看缺失方块列表）。
 5. **稳定可控的显式工作流**：不做拖拽松手自动触发重算；用户通过 **`Apply`**（同步至 Blender 且保持窗口打开）、**`Apply & Close`**（同步并退出）、**`Cancel`** 主动提交，并配备完整的选区 **`Undo / Redo`** 历史栈。
@@ -100,14 +100,15 @@ flowchart LR
 ### 3.5 主题透传与 IPC 通信协议
 - **启动输入（`SessionConfig` JSON）**：
   - 通过 `--session-file <path>` 或 `--session-stdin` 传入，也可通过独立 CLI 参数 `--world <dir> --cache <path>` 直接运行。
-  - 包含：`world_dir`, `cache_path`, `dimension`, `initial_selection` (`Option<[i32; 6]>`), `ipc_addr` (`Option<String>`), `language`, `ui_scale`, `theme` (`Option<ThemePalette>`)。
+  - 包含：`world_dir`, `cache_path`, `skin_cache_dir`, `dimension`, `initial_selection` (`Option<[i32; 6]>`), `ipc_addr` (`Option<String>`), `translation_file` (`Option<PathBuf>`), `ui_scale`, `theme` (`ThemePalette`), `enable_animated_textures`。
 - **IPC 消息（JSON Lines over Localhost TCP）**：
   - Selector → Host：
-    - `{"type":"apply","dimension":"overworld","min":[...],"max":[...]}`（触发 Blender 导入/刷新，窗口保持开启）
-    - `{"type":"apply_and_close","dimension":"overworld","min":[...],"max":[...]}`（触发导入/刷新并关闭窗口）
+    - `{"type":"apply","target_id":null|"<save_uuid>","dimension":"overworld","min":[...],"max":[...]}`（`target_id = null` 时新建容器并自动绑定；`Some(uuid)` 时原地更新对应容器，窗口保持开启）
+    - `{"type":"apply_and_close","target_id":null|"<save_uuid>","dimension":"overworld","min":[...],"max":[...]}`（新建或更新容器并关闭窗口）
     - `{"type":"cancel"}`（用户取消，无副作用关闭）
-  - Host → Selector（可选反馈）：
-    - `{"type":"sync_status","busy":true|false,"message":"..."}`（用于同步期间在 Apply 按钮上显示状态反馈）
+  - Host → Selector（双向状态同步）：
+    - `{"type":"sync_status","busy":true|false,"message":"..."}`（用于同步期间在主按钮上显示状态反馈）
+    - `{"type":"targets_updated","targets":[...],"active_target_id":null|"<save_uuid>"}`（Blender 场景内同存档容器增/删/改名或异步新建容器落地后实时推送，驱动目标容器下拉列表与「导入 / 更新」按钮状态机）
 
 ---
 

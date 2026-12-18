@@ -8,7 +8,6 @@ use crate::ui::UiAction;
 
 pub fn draw_top_bar(ctx: &egui::Context, state: &mut SelectorState) -> UiAction {
     let mut action = UiAction::None;
-    let zh = state.config.is_zh();
     let topbar_frame = egui::Frame::side_top_panel(&ctx.style())
         .fill(rgba_to_opaque_color32(state.config.theme.topbar_bg()));
 
@@ -28,7 +27,7 @@ pub fn draw_top_bar(ctx: &egui::Context, state: &mut SelectorState) -> UiAction 
                 ui.separator();
 
                 // Dimension selector
-                ui.label(if zh { "维度" } else { "Dim" });
+                ui.label(state.tr.get("top.dimension", "Dim"));
                 let current_dim = state.dimension.clone();
                 let mut chosen_dim = current_dim.clone();
                 egui::ComboBox::from_id_salt("dimension_combo")
@@ -48,21 +47,14 @@ pub fn draw_top_bar(ctx: &egui::Context, state: &mut SelectorState) -> UiAction 
                 // View Mode toggle: 3D Perspective <-> Top-Down Ortho Surface
                 let is_3d = state.view_mode == ViewMode::Perspective3D;
                 if ui
-                    .selectable_label(is_3d, if zh { "3D 透视" } else { "3D Persp" })
+                    .selectable_label(is_3d, state.tr.get("top.view_3d", "3D Persp"))
                     .clicked()
                     && !is_3d
                 {
                     action = UiAction::SetViewMode(ViewMode::Perspective3D);
                 }
                 if ui
-                    .selectable_label(
-                        !is_3d,
-                        if zh {
-                            "顶面正交 (T)"
-                        } else {
-                            "Top Ortho (T)"
-                        },
-                    )
+                    .selectable_label(!is_3d, state.tr.get("top.view_top_ortho", "Top Ortho (T)"))
                     .clicked()
                     && is_3d
                 {
@@ -74,7 +66,7 @@ pub fn draw_top_bar(ctx: &egui::Context, state: &mut SelectorState) -> UiAction 
                 // Y-Clip ceiling cut (essential for Nether bedrock & caves)
                 ui.checkbox(
                     &mut state.y_clip_enabled,
-                    if zh { "Y 剖切" } else { "Y-Clip" },
+                    state.tr.get("top.y_clip", "Y-Clip"),
                 );
                 if state.y_clip_enabled {
                     ui.add(
@@ -88,22 +80,19 @@ pub fn draw_top_bar(ctx: &egui::Context, state: &mut SelectorState) -> UiAction 
 
                 // Quick focus buttons
                 if !state.players.is_empty() {
-                    let pl_label = if zh { "玩家位置" } else { "Player" };
+                    let pl_label = state.tr.get("top.player", "Player");
                     if state.players.len() == 1 {
                         if ui.button(pl_label).clicked() {
                             action = UiAction::FocusPlayer(0);
                         }
                     } else {
+                        let singleplayer_label = state.tr.get("top.singleplayer", "Singleplayer");
                         egui::ComboBox::from_id_salt("player_jump_combo")
                             .selected_text(pl_label)
                             .width(86.0)
                             .show_ui(ui, |ui| {
                                 for (idx, p) in state.players.iter().enumerate() {
-                                    let name = p.player_id.as_deref().unwrap_or(if zh {
-                                        "单人玩家"
-                                    } else {
-                                        "Singleplayer"
-                                    });
+                                    let name = p.player_id.as_deref().unwrap_or(singleplayer_label);
                                     if ui
                                         .selectable_label(
                                             false,
@@ -117,13 +106,13 @@ pub fn draw_top_bar(ctx: &egui::Context, state: &mut SelectorState) -> UiAction 
                             });
                     }
                 }
-                if ui.button(if zh { "出生点" } else { "Spawn" }).clicked() {
+                if ui.button(state.tr.get("top.spawn", "Spawn")).clicked() {
                     action = UiAction::FocusSpawn;
                 }
                 if ui
                     .add_enabled(
                         state.selection.is_some(),
-                        egui::Button::new(if zh { "聚焦选区 (V)" } else { "Focus (V)" }),
+                        egui::Button::new(state.tr.get("top.focus", "Focus (V)")),
                     )
                     .clicked()
                 {
@@ -137,9 +126,7 @@ pub fn draw_top_bar(ctx: &egui::Context, state: &mut SelectorState) -> UiAction 
 
 pub fn draw_side_panel(ctx: &egui::Context, state: &mut SelectorState) -> UiAction {
     let mut action = UiAction::None;
-    let zh = state.config.is_zh();
     let theme = state.config.theme.clone();
-
     let panel_frame =
         egui::Frame::side_top_panel(&ctx.style()).fill(rgba_to_opaque_color32(theme.panel_bg));
 
@@ -149,7 +136,7 @@ pub fn draw_side_panel(ctx: &egui::Context, state: &mut SelectorState) -> UiActi
         .exact_width(256.0)
         .show(ctx, |ui| {
             ui.add_space(4.0);
-            ui.heading(if zh { "三维选区" } else { "3D Selection" });
+            ui.heading(state.tr.get("panel.title", "3D Selection"));
             ui.separator();
 
             // Quick Yefira-aligned selection actions: Clear (X) & Preset 16³ (C)
@@ -157,32 +144,22 @@ pub fn draw_side_panel(ctx: &egui::Context, state: &mut SelectorState) -> UiActi
                 if ui
                     .add_enabled(
                         state.selection.is_some(),
-                        egui::Button::new(if zh {
-                            "× 清空选区 (X)"
-                        } else {
-                            "× Clear (X)"
-                        }),
+                        egui::Button::new(state.tr.get("panel.clear", "× Clear (X)")),
                     )
-                    .on_hover_text(if zh {
-                        "清空当前选区，随后可直接左键拖拽地形重新框选 (可 Ctrl+Z 撤回)"
-                    } else {
-                        "Clear active selection to freely LMB-drag a new box (undoable with Ctrl+Z)"
-                    })
+                    .on_hover_text(state.tr.get(
+                        "panel.clear_tip",
+                        "Clear active selection to freely LMB-drag a new box (undoable with Ctrl+Z)",
+                    ))
                     .clicked()
                 {
                     action = UiAction::ClearSelection;
                 }
                 if ui
-                    .button(if zh {
-                        "+ 16³ 预设 (C)"
-                    } else {
-                        "+ 16³ Preset (C)"
-                    })
-                    .on_hover_text(if zh {
-                        "在鼠标悬停方块或视角焦点处快速生成 16×16×16 选区"
-                    } else {
-                        "Create a 16x16x16 preset selection box at hovered block or camera focus"
-                    })
+                    .button(state.tr.get("panel.preset", "+ 16³ Preset (C)"))
+                    .on_hover_text(state.tr.get(
+                        "panel.preset_tip",
+                        "Create a 16x16x16 preset selection box at hovered block or camera focus",
+                    ))
                     .clicked()
                 {
                     action = UiAction::CreatePresetBox;
@@ -193,11 +170,11 @@ pub fn draw_side_panel(ctx: &egui::Context, state: &mut SelectorState) -> UiActi
 
             if let Some(ref mut sel) = state.selection {
                 let mut edited_done = false;
-                ui.label(RichText::new(if zh { "最小坐标 (Min)" } else { "Min Block" }).strong());
+                ui.label(RichText::new(state.tr.get("panel.min_block", "Min Block")).strong());
                 edited_done |= draw_xyz_row(ui, &mut sel.min, &theme);
 
                 ui.add_space(4.0);
-                ui.label(RichText::new(if zh { "最大坐标 (Max)" } else { "Max Block" }).strong());
+                ui.label(RichText::new(state.tr.get("panel.max_block", "Max Block")).strong());
                 edited_done |= draw_xyz_row(ui, &mut sel.max, &theme);
 
                 if edited_done {
@@ -217,7 +194,7 @@ pub fn draw_side_panel(ctx: &egui::Context, state: &mut SelectorState) -> UiActi
                     ui.label(
                         RichText::new(format!(
                             "{}: {} × {} × {}",
-                            if zh { "尺寸" } else { "Size" },
+                            state.tr.get("panel.size", "Size"),
                             dx,
                             dy,
                             dz
@@ -227,19 +204,18 @@ pub fn draw_side_panel(ctx: &egui::Context, state: &mut SelectorState) -> UiActi
                     ui.label(
                         RichText::new(format!(
                             "{}: {} {}",
-                            if zh { "体积" } else { "Volume" },
+                            state.tr.get("panel.volume", "Volume"),
                             format_thousands(vol),
-                            if zh { "方块" } else { "blocks" }
+                            state.tr.get("panel.blocks_unit", "blocks")
                         ))
                         .color(vol_color),
                     );
                     if oversized {
                         ui.label(
-                            RichText::new(if zh {
-                                "⚠ 选区较大，同步可能耗时较长"
-                            } else {
-                                "⚠ Large selection; sync may take longer"
-                            })
+                            RichText::new(state.tr.get(
+                                "panel.oversized_warn",
+                                "⚠ Large selection; sync may take longer",
+                            ))
                             .small()
                             .color(Color32::from_rgb(255, 68, 68)),
                         );
@@ -248,25 +224,20 @@ pub fn draw_side_panel(ctx: &egui::Context, state: &mut SelectorState) -> UiActi
             } else {
                 ui.add_space(4.0);
                 ui.label(
-                    RichText::new(if zh {
-                        "当前无活动选区"
-                    } else {
-                        "No active selection"
-                    })
-                    .strong()
-                    .color(Color32::from_rgb(255, 255, 85)),
+                    RichText::new(state.tr.get("panel.no_selection", "No active selection"))
+                        .strong()
+                        .color(Color32::from_rgb(255, 255, 85)),
                 );
-                ui.small(if zh {
-                    "• 在地形上按住左键拖拽直接框选\n• 或按 C 在焦点处生成 16×16×16 预设\n• 或按 Ctrl+Z 恢复上次选区"
-                } else {
-                    "• Hold LMB and drag on terrain to select\n• Press C for a 16x16x16 preset box\n• Press Ctrl+Z to restore previous box"
-                });
+                ui.small(state.tr.get(
+                    "panel.no_selection_hint",
+                    "• Hold LMB and drag on terrain to select\n• Press C for a 16x16x16 preset box\n• Press Ctrl+Z to restore previous box",
+                ));
                 if let Some([bx, by, bz]) = state.hovered_block {
                     ui.add_space(2.0);
                     ui.small(
                         RichText::new(format!(
                             "{}: ({bx}, {by}, {bz})",
-                            if zh { "目标方块" } else { "Hovered" }
+                            state.tr.get("panel.hovered_block", "Hovered")
                         ))
                         .color(Color32::from_rgb(0, 255, 238)),
                     );
@@ -276,7 +247,7 @@ pub fn draw_side_panel(ctx: &egui::Context, state: &mut SelectorState) -> UiActi
             ui.separator();
 
             // Undo / Redo / Reset history controls
-            ui.label(RichText::new(if zh { "选区历史" } else { "History" }).strong());
+            ui.label(RichText::new(state.tr.get("panel.history", "History")).strong());
             ui.horizontal(|ui| {
                 let can_undo = state.history.can_undo();
                 let can_redo = state.history.can_redo();
@@ -284,7 +255,7 @@ pub fn draw_side_panel(ctx: &egui::Context, state: &mut SelectorState) -> UiActi
                 if ui
                     .add_enabled(
                         can_undo,
-                        egui::Button::new(if zh { "↩ 撤回" } else { "↩ Undo" }),
+                        egui::Button::new(state.tr.get("panel.undo", "↩ Undo")),
                     )
                     .on_hover_text("Ctrl+Z / Cmd+Z")
                     .clicked()
@@ -294,7 +265,7 @@ pub fn draw_side_panel(ctx: &egui::Context, state: &mut SelectorState) -> UiActi
                 if ui
                     .add_enabled(
                         can_redo,
-                        egui::Button::new(if zh { "↪ 重做" } else { "↪ Redo" }),
+                        egui::Button::new(state.tr.get("panel.redo", "↪ Redo")),
                     )
                     .on_hover_text("Ctrl+Shift+Z")
                     .clicked()
@@ -304,7 +275,7 @@ pub fn draw_side_panel(ctx: &egui::Context, state: &mut SelectorState) -> UiActi
                 if ui
                     .add_enabled(
                         can_reset,
-                        egui::Button::new(if zh { "重置" } else { "Reset" }),
+                        egui::Button::new(state.tr.get("panel.reset", "Reset")),
                     )
                     .clicked()
                 {
@@ -321,11 +292,7 @@ pub fn draw_side_panel(ctx: &egui::Context, state: &mut SelectorState) -> UiActi
             {
                 ui.add_space(4.0);
                 if ui
-                    .button(if zh {
-                        "读取 Yefira 选区"
-                    } else {
-                        "Load Yefira Selection"
-                    })
+                    .button(state.tr.get("panel.load_yefira", "Load Yefira Selection"))
                     .clicked()
                 {
                     action = UiAction::LoadYefira;
@@ -337,42 +304,48 @@ pub fn draw_side_panel(ctx: &egui::Context, state: &mut SelectorState) -> UiActi
             // Optional animated textures toggle (disabled by default for maximum viewport throughput)
             ui.checkbox(
                 &mut state.config.enable_animated_textures,
-                if zh {
-                    "启用动态纹理动画"
-                } else {
-                    "Animated Textures"
-                },
+                state.tr.get("panel.animated_textures", "Animated Textures"),
             )
-            .on_hover_text(if zh {
-                "可选启用水流/岩浆/火焰等帧动画（默认关闭以保持高帧率）"
-            } else {
-                "Optionally animate water/lava/fire strip textures (off by default for performance)"
-            });
+            .on_hover_text(state.tr.get(
+                "panel.animated_textures_tip",
+                "Optionally animate water/lava/fire strip textures (off by default for performance)",
+            ));
 
             ui.separator();
 
             // Yefira-aligned controls cheat sheet
-            ui.collapsing(if zh { "操作提示 (对齐 Yefira)" } else { "Controls (Yefira-Aligned)" }, |ui| {
-                ui.small(if zh {
-                    "• 中键拖拽: 围绕鼠标指向位置旋转 (Auto Depth)\n• Shift+中键: 平移视角\n• Ctrl+中键 / 滚轮: 指向位置缩放\n• 右键+WASD/QE: 飞行漫游\n• 无选区时左键拖拽: 直接框选\n• 左键拖红/绿/蓝箭头: 调角点或平移\n• 右键 / ESC: 取消当前拖拽\n• X: 清空选区 | C: 16³ 预设\n• V / F: 聚焦选区 | T / 小键盘7: 顶面正交\n• Ctrl+Z / Ctrl+Shift+Z: 撤回/重做"
-                } else {
-                    "• MMB Drag: Auto-Depth Orbit at Cursor\n• Shift+MMB: Pan\n• Ctrl+MMB / Scroll: Zoom to Cursor\n• RMB+WASD/QE: Fly\n• LMB Drag (when cleared): Create Box\n• LMB RGB Arrows: Resize / Move\n• RMB / ESC: Cancel Active Drag\n• X: Clear | C: 16³ Preset\n• V / F: Focus Box | T / Num7: Top Ortho\n• Ctrl+Z / Ctrl+Shift+Z: Undo / Redo"
-                });
-            });
+            ui.collapsing(
+                state.tr.get("panel.controls_header", "Controls (Yefira-Aligned)"),
+                |ui| {
+                    ui.small(state.tr.get(
+                        "panel.controls_body",
+                        "• MMB Drag: Auto-Depth Orbit at Cursor\n• Shift+MMB: Pan\n• Ctrl+MMB / Scroll: Zoom to Cursor\n• RMB+WASD/QE: Fly\n• LMB Drag (when cleared): Create Box\n• LMB RGB Arrows: Resize / Move\n• RMB / ESC: Cancel Active Drag\n• X: Clear | C: 16³ Preset\n• V / F: Focus Box | T / Num7: Top Ortho\n• Ctrl+Z / Ctrl+Shift+Z: Undo / Redo",
+                    ));
+                },
+            );
 
-            // Explicit Apply / Apply & Close / Cancel pinned near bottom
+            // Explicit target container selector + Import/Update / & Close / Cancel pinned near bottom
             let can_apply = state.selection.is_some() && !state.host_busy;
+            let is_bound = state.bound_target().is_some();
             ui.with_layout(
                 egui::Layout::bottom_up(egui::Align::Center).with_cross_justify(true),
                 |ui| {
                     ui.add_space(4.0);
-                    if ui.button(if zh { "取消" } else { "Cancel" }).clicked() {
+                    if ui.button(state.tr.get("panel.cancel", "Cancel")).clicked() {
                         action = UiAction::Cancel;
                     }
                     ui.add_space(2.0);
-                    let apply_close_btn = egui::Button::new(
-                        RichText::new(if zh { "应用并关闭" } else { "Apply & Close" }).strong(),
-                    );
+                    let apply_close_label = if is_bound {
+                        state
+                            .tr
+                            .get("panel.update_and_close", "Update & Close")
+                    } else {
+                        state
+                            .tr
+                            .get("panel.import_and_close", "Import & Close")
+                    };
+                    let apply_close_btn =
+                        egui::Button::new(RichText::new(apply_close_label).strong());
                     if ui.add_enabled(can_apply, apply_close_btn).clicked() {
                         action = UiAction::ApplyAndClose;
                     }
@@ -380,22 +353,150 @@ pub fn draw_side_panel(ctx: &egui::Context, state: &mut SelectorState) -> UiActi
                     let accent = rgba_to_opaque_color32(theme.accent);
                     let apply_fg = rgba_to_opaque_color32(theme.text_active);
                     let apply_label = if state.host_busy {
-                        if zh { "同步中..." } else { "Syncing..." }
-                    } else if zh {
-                        "应用到 Blender (Apply)"
+                        state.tr.get("panel.syncing", "Syncing...")
+                    } else if is_bound {
+                        state.tr.get("panel.update", "Update Container")
                     } else {
-                        "Apply to Blender"
+                        state.tr.get("panel.import", "Import to Blender")
                     };
-                    let apply_btn = egui::Button::new(
-                        RichText::new(apply_label).strong().color(apply_fg),
-                    )
-                    .fill(accent);
+                    let apply_btn =
+                        egui::Button::new(RichText::new(apply_label).strong().color(apply_fg))
+                            .fill(accent);
                     if ui.add_enabled(can_apply, apply_btn).clicked() {
                         action = UiAction::Apply;
                     }
                     if !state.status_message.is_empty() {
                         ui.small(&state.status_message);
                     }
+
+                    // Bound container actions placed cleanly below the target dropdown.
+                    // Note: never use `ui.columns(...)` inside `Layout::bottom_up` because it
+                    // consumes the full remaining vertical rect and pushes upper widgets off-screen.
+                    if is_bound {
+                        ui.add_space(3.0);
+                        let row_w = ui.available_width();
+                        let gap = ui.spacing().item_spacing.x;
+                        let half_w = ((row_w - gap) * 0.5).max(60.0);
+                        let btn_h = ui.spacing().interact_size.y;
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_sized(
+                                    [half_w, btn_h],
+                                    egui::Button::new(
+                                        state.tr.get("panel.target_load_bounds", "Focus Bounds"),
+                                    ),
+                                )
+                                .on_hover_text(state.tr.get(
+                                    "panel.target_load_bounds_tip",
+                                    "Load and focus this container's current selection bounds (undoable with Ctrl+Z)",
+                                ))
+                                .clicked()
+                            {
+                                action = UiAction::LoadTargetBounds;
+                            }
+                            if ui
+                                .add_sized(
+                                    [half_w, btn_h],
+                                    egui::Button::new(state.tr.get("panel.target_unbind", "× Unbind")),
+                                )
+                                .on_hover_text(state.tr.get(
+                                    "panel.target_unbind_tip",
+                                    "Unbind container and switch back to creating a new container",
+                                ))
+                                .clicked()
+                            {
+                                action = UiAction::SelectTarget(None);
+                            }
+                        });
+                    }
+
+                    // Full-width target container dropdown opening UPWARD (ample vertical room above)
+                    ui.add_space(2.0);
+                    let new_label = state.tr.get("panel.target_new", "+ New Container");
+                    let selected_name = state
+                        .bound_target()
+                        .map(|t| t.name.as_str())
+                        .unwrap_or(new_label);
+                    let mut chosen_target = state.bound_target_id.clone();
+                    let popup_id = ui.make_persistent_id("target_container_popup");
+                    let is_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
+                    let btn_w = ui.available_width();
+                    let btn_h = ui.spacing().interact_size.y;
+                    let btn_resp = ui.add_sized(
+                        [btn_w, btn_h],
+                        egui::Button::new(selected_name)
+                            .right_text("   ")
+                            .truncate(),
+                    );
+                    // Paint crisp vector chevron (immune to missing-glyph tofu boxes across OS/fonts)
+                    let arrow_center =
+                        egui::pos2(btn_resp.rect.right() - 10.0, btn_resp.rect.center().y);
+                    let arrow_rect =
+                        egui::Rect::from_center_size(arrow_center, egui::vec2(8.0, 5.0));
+                    let arrow_color = ui.style().interact(&btn_resp).fg_stroke.color;
+                    let arrow_pts = if is_open {
+                        vec![
+                            arrow_rect.left_top(),
+                            arrow_rect.right_top(),
+                            arrow_rect.center_bottom(),
+                        ]
+                    } else {
+                        vec![
+                            arrow_rect.left_bottom(),
+                            arrow_rect.right_bottom(),
+                            arrow_rect.center_top(),
+                        ]
+                    };
+                    ui.painter().add(egui::Shape::convex_polygon(
+                        arrow_pts,
+                        arrow_color,
+                        egui::Stroke::NONE,
+                    ));
+                    egui::Popup::menu(&btn_resp)
+                        .id(popup_id)
+                        .align(egui::RectAlign::TOP_START)
+                        .align_alternatives(&[
+                            egui::RectAlign::TOP_END,
+                            egui::RectAlign::BOTTOM_START,
+                        ])
+                        .width(btn_resp.rect.width())
+                        .show(|ui| {
+                            ui.set_min_width(ui.available_width());
+                            egui::ScrollArea::vertical()
+                                .max_height(220.0)
+                                .show(ui, |ui| {
+                                    ui.selectable_value(&mut chosen_target, None, new_label);
+                                    if !state.targets.is_empty() {
+                                        ui.separator();
+                                        for t in &state.targets {
+                                            let tip = format!(
+                                                "{}: ({}, {}, {}) -> ({}, {}, {})",
+                                                t.dimension,
+                                                t.min[0],
+                                                t.min[1],
+                                                t.min[2],
+                                                t.max[0],
+                                                t.max[1],
+                                                t.max[2]
+                                            );
+                                            ui.selectable_value(
+                                                &mut chosen_target,
+                                                Some(t.id.clone()),
+                                                &t.name,
+                                            )
+                                            .on_hover_text(tip);
+                                        }
+                                    }
+                                });
+                        });
+                    if chosen_target != state.bound_target_id && action == UiAction::None {
+                        action = UiAction::SelectTarget(chosen_target);
+                    }
+                    ui.small(
+                        RichText::new(state.tr.get("panel.target_label", "Target Container"))
+                            .strong(),
+                    );
+                    ui.separator();
                 },
             );
         });
@@ -408,27 +509,32 @@ pub fn draw_side_panel(ctx: &egui::Context, state: &mut SelectorState) -> UiActi
 
 /// Renders Yefira `GhostHudOverlay`-aligned live selection/drag/hover status banner at bottom-left.
 fn draw_yefira_viewport_pill(ctx: &egui::Context, state: &SelectorState) {
-    let zh = state.config.is_zh();
-
     let banner: Option<(String, Color32, Color32)> = if let Some(bc) = state.box_create {
         let preview = bc.preview_box(&state.dimension);
         let [sx, sy, sz] = preview.size();
+        let sx_s = sx.to_string();
+        let sy_s = sy.to_string();
+        let sz_s = sz.to_string();
         let vol = format_thousands(preview.volume());
+        let args = [
+            ("sx", sx_s.as_str()),
+            ("sy", sy_s.as_str()),
+            ("sz", sz_s.as_str()),
+            ("vol", vol.as_str()),
+        ];
         let oversized = preview.is_oversized();
         let text = if oversized {
-            if zh {
-                format!("⚠ [选区过大] 正在拖拽: {sx}×{sy}×{sz} ({vol} 方块) [右键/ESC 取消]")
-            } else {
-                format!(
-                    "⚠ [OVERSIZED] Drag-Selecting: {sx}x{sy}x{sz} ({vol} blocks) [RMB/ESC cancel]"
-                )
-            }
-        } else if zh {
-            format!(
-                "[框选] 正在拖拽选区: {sx}×{sy}×{sz} ({vol} 方块) [松开左键完成，右键/ESC 取消]"
+            state.tr.format(
+                "pill.drag_oversized",
+                "⚠ [OVERSIZED] Drag-Selecting: {sx}×{sy}×{sz} ({vol} blocks) [RMB/ESC cancel]",
+                &args,
             )
         } else {
-            format!("[Select] Drag-Selecting: {sx}x{sy}x{sz} ({vol} blocks) [Release LMB to finish, RMB/ESC cancel]")
+            state.tr.format(
+                "pill.drag_selecting",
+                "[Select] Drag-Selecting: {sx}×{sy}×{sz} ({vol} blocks) [Release LMB to finish, RMB/ESC cancel]",
+                &args,
+            )
         };
         let bg = if oversized {
             Color32::from_rgba_unmultiplied(85, 0, 0, 220)
@@ -443,13 +549,21 @@ fn draw_yefira_viewport_pill(ctx: &egui::Context, state: &SelectorState) {
         Some((text, bg, fg))
     } else if let Some(ref prev) = state.drag_preview {
         let [sx, sy, sz] = prev.size();
+        let sx_s = sx.to_string();
+        let sy_s = sy.to_string();
+        let sz_s = sz.to_string();
         let vol = format_thousands(prev.volume());
         let oversized = prev.is_oversized();
-        let text = if zh {
-            format!("↔ 调整选区: {sx}×{sy}×{sz} ({vol} 方块) [松开左键确认，右键/ESC 取消]")
-        } else {
-            format!("↔ Adjusting: {sx}x{sy}x{sz} ({vol} blocks) [Release LMB to commit, RMB/ESC cancel]")
-        };
+        let text = state.tr.format(
+            "pill.adjusting",
+            "↔ Adjusting: {sx}×{sy}×{sz} ({vol} blocks) [Release LMB to commit, RMB/ESC cancel]",
+            &[
+                ("sx", sx_s.as_str()),
+                ("sy", sy_s.as_str()),
+                ("sz", sz_s.as_str()),
+                ("vol", vol.as_str()),
+            ],
+        );
         let bg = if oversized {
             Color32::from_rgba_unmultiplied(85, 0, 0, 220)
         } else {
@@ -463,19 +577,28 @@ fn draw_yefira_viewport_pill(ctx: &egui::Context, state: &SelectorState) {
         Some((text, bg, fg))
     } else if let Some(ref sel) = state.selection {
         let [sx, sy, sz] = sel.size();
+        let sx_s = sx.to_string();
+        let sy_s = sy.to_string();
+        let sz_s = sz.to_string();
         let vol = format_thousands(sel.volume());
+        let args = [
+            ("sx", sx_s.as_str()),
+            ("sy", sy_s.as_str()),
+            ("sz", sz_s.as_str()),
+            ("vol", vol.as_str()),
+        ];
         let oversized = sel.is_oversized();
         let text = if oversized {
-            if zh {
-                format!("⚠ [选区过大] {sx}×{sy}×{sz} ({vol} 方块) [拖动手柄微调 | X 清空]")
-            } else {
-                format!("⚠ [OVERSIZED] {sx}x{sy}x{sz} ({vol} blocks) [Drag Gizmo | X Clear]")
-            }
-        } else if zh {
-            format!("选区: {sx}×{sy}×{sz} ({vol} 方块) [拖动手柄微调 | X 清空 | C 16³预设]")
+            state.tr.format(
+                "pill.selection_oversized",
+                "⚠ [OVERSIZED] {sx}×{sy}×{sz} ({vol} blocks) [Drag Gizmo | X Clear]",
+                &args,
+            )
         } else {
-            format!(
-                "Selection: {sx}x{sy}x{sz} ({vol} blocks) [Drag Gizmo | X Clear | C 16³ Preset]"
+            state.tr.format(
+                "pill.selection",
+                "Selection: {sx}×{sy}×{sz} ({vol} blocks) [Drag Gizmo | X Clear | C 16³ Preset]",
+                &args,
             )
         };
         let bg = if oversized {
@@ -490,11 +613,18 @@ fn draw_yefira_viewport_pill(ctx: &egui::Context, state: &SelectorState) {
         };
         Some((text, bg, fg))
     } else if let Some([bx, by, bz]) = state.hovered_block {
-        let text = if zh {
-            format!("目标方块: ({bx}, {by}, {bz}) [按住左键拖拽框选 | C 生成 16³ 预设]")
-        } else {
-            format!("Target Block: ({bx}, {by}, {bz}) [Hold LMB & Drag to select | C 16³ Preset]")
-        };
+        let bx_s = bx.to_string();
+        let by_s = by.to_string();
+        let bz_s = bz.to_string();
+        let text = state.tr.format(
+            "pill.hovered",
+            "Target Block: ({bx}, {by}, {bz}) [Hold LMB & Drag to select | C 16³ Preset]",
+            &[
+                ("bx", bx_s.as_str()),
+                ("by", by_s.as_str()),
+                ("bz", bz_s.as_str()),
+            ],
+        );
         Some((
             text,
             Color32::from_rgba_unmultiplied(0, 0, 0, 150),

@@ -7,7 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mtk_save::{LevelData, PlayerLocation};
 
-use crate::protocol::{SelectionBox, SessionConfig};
+use crate::protocol::{SelectionBox, SessionConfig, TargetContainer};
+use crate::ui::i18n::Translations;
 use gizmo::{ActiveDrag, GizmoHandle};
 use history::{HistoryEntry, SelectionHistory};
 
@@ -107,6 +108,7 @@ impl BoxCreateDrag {
 /// Complete non-GPU state of the 3D selector application.
 pub struct SelectorState {
     pub config: SessionConfig,
+    pub tr: Translations,
     pub level_data: LevelData,
     pub dimensions: Vec<String>,
     pub players: Vec<PlayerLocation>,
@@ -131,6 +133,10 @@ pub struct SelectorState {
     pub near_tile_count: usize,
     pub host_busy: bool,
     pub status_message: String,
+    /// Same-world Blender containers available for binding / updating.
+    pub targets: Vec<TargetContainer>,
+    /// Currently bound Blender container UUID (`None` = create a new container on Apply).
+    pub bound_target_id: Option<String>,
     pub should_close: bool,
     /// Set when the dimension changes so the chunk stream reloads the new dimension.
     pub dimension_dirty: bool,
@@ -146,11 +152,22 @@ impl SelectorState {
         initial_selection: Option<SelectionBox>,
     ) -> Self {
         let is_nether = dimension == "the_nether";
+        let tr = config
+            .translation_file
+            .as_deref()
+            .map(Translations::load_file)
+            .unwrap_or_default();
+        let targets = config.targets.clone();
+        let bound_target_id = config
+            .active_target_id
+            .clone()
+            .filter(|id| targets.iter().any(|t| t.id == *id));
         let init_entry = HistoryEntry::new(dimension.clone(), initial_selection);
         let selection = init_entry.selection.clone();
         let history = SelectionHistory::new(init_entry);
         Self {
             config,
+            tr,
             level_data,
             dimensions,
             players,
@@ -171,6 +188,8 @@ impl SelectorState {
             near_tile_count: 0,
             host_busy: false,
             status_message: String::new(),
+            targets,
+            bound_target_id,
             should_close: false,
             dimension_dirty: false,
         }
@@ -298,6 +317,58 @@ impl SelectorState {
         }
         false
     }
+
+    /// Returns the currently bound Blender container target, if any.
+    #[inline]
+    pub fn bound_target(&self) -> Option<&TargetContainer> {
+        let id = self.bound_target_id.as_deref()?;
+        self.targets.iter().find(|t| t.id == id)
+    }
+
+    /// Reconciles an updated container list pushed from Blender.
+    ///
+    /// - If `active_target_id` is `Some(id)` and present in `targets`, binds to `id` (e.g. right after creating a new container).
+    /// - If the previously bound container disappeared (deleted in Blender), automatically unbinds back to "New Container".
+    pub fn update_targets(
+        &mut self,
+        targets: Vec<TargetContainer>,
+        active_target_id: Option<String>,
+    ) {
+        self.targets = targets;
+        if let Some(req_id) = active_target_id {
+            if self.targets.iter().any(|t| t.id == req_id) {
+                self.bound_target_id = Some(req_id);
+                return;
+            }
+        }
+        if let Some(ref cur_id) = self.bound_target_id {
+            if !self.targets.iter().any(|t| t.id == *cur_id) {
+                self.bound_target_id = None;
+            }
+        }
+    }
+
+    /// Switches target binding (`None` = create new container).
+    ///
+    /// Preserves any existing selection so changing target after drawing a box never discards work;
+    /// only auto-loads the container's saved bounds when there is currently no active selection.
+    pub fn select_target(&mut self, target_id: Option<String>) -> Option<SelectionBox> {
+        let valid_id = target_id.filter(|id| self.targets.iter().any(|t| t.id == *id));
+        self.bound_target_id = valid_id;
+        if self.selection.is_none() {
+            return self.load_bound_target_bounds();
+        }
+        None
+    }
+
+    /// Explicitly loads the currently bound container's `(dimension, min, max)` into the selection
+    /// (pushing onto Undo history so `Ctrl+Z` can restore the previous box).
+    pub fn load_bound_target_bounds(&mut self) -> Option<SelectionBox> {
+        let target = self.bound_target()?.clone();
+        let sel = SelectionBox::from_corners(target.dimension, target.min, target.max);
+        self.set_selection(sel.clone());
+        Some(sel)
+    }
 }
 
 #[cfg(test)]
@@ -334,5 +405,93 @@ mod tests {
         tracker.remove_chunk(1, 0);
         assert_eq!(tracker.unique_count(), 2);
         assert!(!tracker.namespaces().contains_key("botania"));
+    }
+
+    #[test]
+    fn target_binding_state_machine_handles_create_rename_delete_and_bounds() {
+        let t1 = TargetContainer {
+            id: "uuid-1".to_string(),
+            name: "Castle".to_string(),
+            dimension: "overworld".to_string(),
+            min: [0, 60, 0],
+            max: [31, 90, 31],
+        };
+        let t2 = TargetContainer {
+            id: "uuid-2".to_string(),
+            name: "NetherHub".to_string(),
+            dimension: "the_nether".to_string(),
+            min: [-16, 40, -16],
+            max: [16, 80, 16],
+        };
+        let level = mtk_save::LevelData {
+            level_name: "Test".to_string(),
+            version_name: "1.21".to_string(),
+            data_version: 4000,
+            spawn: glam::IVec3::new(0, 64, 0),
+            player: None,
+            time: 0,
+            day_time: 0,
+            hardcore: false,
+            game_type: 1,
+        };
+        let mut state = SelectorState::new(
+            SessionConfig::default(),
+            level,
+            vec!["overworld".to_string(), "the_nether".to_string()],
+            Vec::new(),
+            "overworld".to_string(),
+            Some(SelectionBox::from_corners(
+                "overworld",
+                [100, 64, 100],
+                [115, 79, 115],
+            )),
+        );
+        assert!(state.bound_target().is_none());
+
+        // Host reports newly created container and auto-binds it.
+        state.update_targets(vec![t1.clone()], Some("uuid-1".to_string()));
+        assert_eq!(
+            state.bound_target().map(|t| t.name.as_str()),
+            Some("Castle")
+        );
+
+        // Switching target while user has an active selection does NOT overwrite their box.
+        state.update_targets(vec![t1.clone(), t2.clone()], None);
+        assert!(state.select_target(Some("uuid-2".to_string())).is_none());
+        assert_eq!(state.bound_target().map(|t| t.id.as_str()), Some("uuid-2"));
+        assert_eq!(
+            state.selection.as_ref().map(|s| s.min),
+            Some([100, 64, 100])
+        );
+
+        // Explicit load pulls the bound container's bounds and is undoable via Ctrl+Z.
+        let loaded = state.load_bound_target_bounds().expect("loaded");
+        assert_eq!(loaded.dimension, "the_nether");
+        assert_eq!(loaded.min, [-16, 40, -16]);
+        assert!(state.undo());
+        assert_eq!(
+            state.selection.as_ref().map(|s| s.min),
+            Some([100, 64, 100])
+        );
+
+        // When selection is cleared, selecting an existing target auto-loads its bounds.
+        state.clear_selection();
+        let auto_loaded = state
+            .select_target(Some("uuid-1".to_string()))
+            .expect("auto");
+        assert_eq!(auto_loaded.min, [0, 60, 0]);
+
+        // Rename in Blender updates display name without losing binding.
+        let mut t1_renamed = t1.clone();
+        t1_renamed.name = "Main_Castle".to_string();
+        state.update_targets(vec![t1_renamed], None);
+        assert_eq!(
+            state.bound_target().map(|t| t.name.as_str()),
+            Some("Main_Castle")
+        );
+
+        // Deleting the bound container in Blender automatically unbinds back to New Container.
+        state.update_targets(vec![t2], None);
+        assert!(state.bound_target().is_none());
     }
 }

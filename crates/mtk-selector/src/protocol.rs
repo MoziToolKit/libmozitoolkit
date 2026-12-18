@@ -184,6 +184,21 @@ impl ThemePalette {
     }
 }
 
+/// One Blender save-container target linked to the same Minecraft world.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TargetContainer {
+    /// Immutable container UUID (`mozi_save_uuid` / `mtk:container_id`).
+    pub id: String,
+    /// Current Blender object display name (`obj.name`).
+    pub name: String,
+    /// Last synced dimension (`overworld`, `the_nether`, `the_end`, ...).
+    pub dimension: String,
+    /// Last synced inclusive min block coordinates.
+    pub min: [i32; 3],
+    /// Last synced inclusive max block coordinates.
+    pub max: [i32; 3],
+}
+
 /// Launch session payload passed via `--session-stdin`, `--session-file`, or CLI flags.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -195,10 +210,15 @@ pub struct SessionConfig {
     pub initial_selection: Option<[i32; 6]>,
     pub ipc_addr: Option<String>,
     pub window_title: Option<String>,
-    pub language: String,
+    /// Optional path to an external JSON translation catalog supplied by the host.
+    pub translation_file: Option<PathBuf>,
     pub ui_scale: f32,
     pub theme: ThemePalette,
     pub enable_animated_textures: bool,
+    /// Existing Blender containers bound to this world available for in-place updates.
+    pub targets: Vec<TargetContainer>,
+    /// Optional container ID initially bound when launching from an existing Blender container.
+    pub active_target_id: Option<String>,
 }
 
 impl Default for SessionConfig {
@@ -211,19 +231,13 @@ impl Default for SessionConfig {
             initial_selection: None,
             ipc_addr: None,
             window_title: None,
-            language: "en_US".to_string(),
+            translation_file: None,
             ui_scale: 1.0,
             theme: ThemePalette::default(),
             enable_animated_textures: false,
+            targets: Vec::new(),
+            active_target_id: None,
         }
-    }
-}
-
-impl SessionConfig {
-    /// Returns `true` when the UI language is Chinese.
-    #[inline]
-    pub fn is_zh(&self) -> bool {
-        self.language.to_ascii_lowercase().starts_with("zh")
     }
 }
 
@@ -232,11 +246,15 @@ impl SessionConfig {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SelectorMessage {
     Apply {
+        #[serde(default)]
+        target_id: Option<String>,
         dimension: String,
         min: [i32; 3],
         max: [i32; 3],
     },
     ApplyAndClose {
+        #[serde(default)]
+        target_id: Option<String>,
         dimension: String,
         min: [i32; 3],
         max: [i32; 3],
@@ -248,7 +266,15 @@ pub enum SelectorMessage {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum HostMessage {
-    SyncStatus { busy: bool, message: String },
+    SyncStatus {
+        busy: bool,
+        message: String,
+    },
+    TargetsUpdated {
+        targets: Vec<TargetContainer>,
+        #[serde(default)]
+        active_target_id: Option<String>,
+    },
     Close,
 }
 
@@ -362,10 +388,18 @@ mod tests {
             initial_selection: Some([-16, 32, -16, 16, 96, 16]),
             ipc_addr: Some("127.0.0.1:12345".to_string()),
             window_title: Some("MTK Selector".to_string()),
-            language: "zh_CN".to_string(),
+            translation_file: Some(PathBuf::from("/tmp/zh_HANS.json")),
             ui_scale: 1.25,
             theme: ThemePalette::default(),
             enable_animated_textures: true,
+            targets: vec![TargetContainer {
+                id: "save-uuid-1".to_string(),
+                name: "Castle_Save".to_string(),
+                dimension: "overworld".to_string(),
+                min: [-16, 32, -16],
+                max: [16, 96, 16],
+            }],
+            active_target_id: Some("save-uuid-1".to_string()),
         };
         let raw = serde_json::to_string(&cfg).expect("serialize");
         let parsed: SessionConfig = serde_json::from_str(&raw).expect("deserialize");
@@ -373,7 +407,12 @@ mod tests {
         assert_eq!(parsed.skin_cache_dir, Some(PathBuf::from("/tmp/skins")));
         assert!(parsed.enable_animated_textures);
         assert_eq!(parsed.initial_selection, Some([-16, 32, -16, 16, 96, 16]));
-        assert!(parsed.is_zh());
+        assert_eq!(
+            parsed.translation_file,
+            Some(PathBuf::from("/tmp/zh_HANS.json"))
+        );
+        assert_eq!(parsed.targets.len(), 1);
+        assert_eq!(parsed.active_target_id.as_deref(), Some("save-uuid-1"));
         assert_eq!(parsed.theme, ThemePalette::default());
     }
 
@@ -391,6 +430,7 @@ mod tests {
             assert_eq!(
                 msg,
                 SelectorMessage::Apply {
+                    target_id: Some("save-uuid-1".to_string()),
                     dimension: "overworld".to_string(),
                     min: [0, 60, 0],
                     max: [15, 75, 15],
@@ -407,6 +447,7 @@ mod tests {
 
         let bridge = IpcBridge::connect(&addr).expect("connect");
         bridge.send(SelectorMessage::Apply {
+            target_id: Some("save-uuid-1".to_string()),
             dimension: "overworld".to_string(),
             min: [0, 60, 0],
             max: [15, 75, 15],

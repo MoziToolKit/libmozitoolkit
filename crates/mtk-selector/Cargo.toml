@@ -33,6 +33,7 @@ bytemuck = { workspace = true, features = ["derive"] }
 clap = { workspace = true }
 crossbeam-channel = { workspace = true }
 glam = { workspace = true }
+image = { workspace = true }
 rayon = { workspace = true }
 rustc-hash = { workspace = true }
 serde = { workspace = true }
@@ -47,3 +48,8 @@ egui-winit = { version = "0.33.3", default-features = false, features = ["clipbo
 pollster = "1.0.3"
 wgpu = "27.0.1"
 winit = "0.30.12"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.5.3"
+objc2-app-kit = { version = "0.2.2", features = ["NSApplication", "NSImage"] }
+objc2-foundation = { version = "0.2.2", features = ["NSData"] }

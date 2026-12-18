@@ -2,6 +2,7 @@
 
 mod camera;
 mod chunk_stream;
+mod icon;
 mod lod_mesher;
 mod lod_palette;
 mod protocol;
@@ -72,6 +73,9 @@ struct CliArgs {
     /// Optional host loopback TCP IPC endpoint (`127.0.0.1:<port>`).
     #[arg(long)]
     ipc: Option<String>,
+    /// Optional external JSON translation file (`{ "key": "translated text" }`).
+    #[arg(long)]
+    translation_file: Option<PathBuf>,
     /// Enable animated water/lava/fire textures in Near view (default: off for maximum throughput).
     #[arg(long)]
     animated_textures: bool,
@@ -108,6 +112,9 @@ fn load_session_config(args: CliArgs) -> Result<SessionConfig, String> {
     }
     if let Some(ipc) = args.ipc {
         cfg.ipc_addr = Some(ipc);
+    }
+    if let Some(tr_file) = args.translation_file {
+        cfg.translation_file = Some(tr_file);
     }
     if args.animated_textures {
         cfg.enable_animated_textures = true;
@@ -380,9 +387,11 @@ impl SelectorApp {
                 if let Some(ref mut sel) = self.state.selection {
                     sel.dimension = self.state.dimension.clone();
                     sel.normalize();
+                    let target_id = self.state.bound_target_id.clone();
                     if let Some(ref ipc) = self.ipc {
                         self.state.host_busy = true;
                         ipc.send(SelectorMessage::Apply {
+                            target_id,
                             dimension: sel.dimension.clone(),
                             min: sel.min,
                             max: sel.max,
@@ -396,8 +405,10 @@ impl SelectorApp {
                 if let Some(ref mut sel) = self.state.selection {
                     sel.dimension = self.state.dimension.clone();
                     sel.normalize();
+                    let target_id = self.state.bound_target_id.clone();
                     if let Some(ref ipc) = self.ipc {
                         ipc.send(SelectorMessage::ApplyAndClose {
+                            target_id,
                             dimension: sel.dimension.clone(),
                             min: sel.min,
                             max: sel.max,
@@ -446,6 +457,16 @@ impl SelectorApp {
                     self.state.set_selection(sel);
                 }
             }
+            UiAction::SelectTarget(target_id) => {
+                if let Some(sel) = self.state.select_target(target_id) {
+                    self.camera.animate_frame_box(&sel);
+                }
+            }
+            UiAction::LoadTargetBounds => {
+                if let Some(sel) = self.state.load_bound_target_bounds() {
+                    self.camera.animate_frame_box(&sel);
+                }
+            }
         }
     }
 
@@ -465,6 +486,12 @@ impl SelectorApp {
                     HostMessage::SyncStatus { busy, message } => {
                         self.state.host_busy = busy;
                         self.state.status_message = message;
+                    }
+                    HostMessage::TargetsUpdated {
+                        targets,
+                        active_target_id,
+                    } => {
+                        self.state.update_targets(targets, active_target_id);
                     }
                     HostMessage::Close => {
                         self.state.should_close = true;
@@ -650,9 +677,12 @@ impl ApplicationHandler for SelectorApp {
                 format!("MTK 3D Selector — {}", self.state.level_data.level_name)
             });
 
-        let attrs = WindowAttributes::default()
-            .with_title(title)
-            .with_inner_size(LogicalSize::new(1360.0, 860.0));
+        icon::install_macos_dock_icon();
+        let attrs = icon::apply_window_icon(
+            WindowAttributes::default()
+                .with_title(title)
+                .with_inner_size(LogicalSize::new(1360.0, 860.0)),
+        );
         let Ok(win) = event_loop.create_window(attrs) else {
             event_loop.exit();
             return;

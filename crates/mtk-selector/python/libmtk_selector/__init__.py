@@ -11,7 +11,10 @@ from ._version import __version__
 
 # v2: added `skin_cache_dir` (local-only disk hit, zero network) and optional
 #     `enable_animated_textures` (default False) to `SelectorSession` / `open_session`.
-_API_VERSION = 2
+# v3: replaced hardcoded `language` with host-supplied external JSON `translation_file`.
+# v4: added bidirectional Blender target-container binding (`targets`, `active_target_id`,
+#     `send_targets`, and `target_id` on `apply` / `apply_and_close` events).
+_API_VERSION = 4
 
 
 def api_version() -> int:

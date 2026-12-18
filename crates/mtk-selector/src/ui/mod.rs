@@ -1,6 +1,7 @@
 //! egui UI composition, Blender theme application, CJK font fallback, and user action dispatch.
 
 pub mod hud;
+pub mod i18n;
 pub mod status_bar;
 pub mod theme;
 
@@ -23,6 +24,8 @@ pub enum UiAction {
     FocusSpawn,
     SetViewMode(ViewMode),
     LoadYefira,
+    SelectTarget(Option<String>),
+    LoadTargetBounds,
 }
 
 /// Draws the entire egui overlay (top bar, side inspector, bottom status bar) and returns any action.
