@@ -11,6 +11,13 @@ pub fn rgba_to_color32(c: [f32; 4]) -> Color32 {
     Color32::from_rgba_unmultiplied(to_u8(c[0]), to_u8(c[1]), to_u8(c[2]), to_u8(c[3]))
 }
 
+/// Converts normalized sRGB `[r, g, b, _]` into an opaque `egui::Color32` (`a = 255`).
+#[inline]
+pub fn rgba_to_opaque_color32(c: [f32; 4]) -> Color32 {
+    let to_u8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    Color32::from_rgb(to_u8(c[0]), to_u8(c[1]), to_u8(c[2]))
+}
+
 /// Builds an `egui::Visuals` matching the active Blender theme palette.
 pub fn build_egui_visuals(palette: &ThemePalette) -> Visuals {
     let mut visuals = if palette.is_dark {
@@ -19,20 +26,23 @@ pub fn build_egui_visuals(palette: &ThemePalette) -> Visuals {
         Visuals::light()
     };
 
-    let panel_bg = rgba_to_color32(palette.panel_bg);
-    let header_bg = rgba_to_color32(palette.panel_header);
-    let widget_bg = rgba_to_color32(palette.widget_bg);
-    let widget_active = rgba_to_color32(palette.widget_bg_active);
+    let panel_bg = rgba_to_opaque_color32(palette.panel_bg);
+    let header_bg = rgba_to_opaque_color32(palette.panel_header);
+    let window_bg = rgba_to_opaque_color32(palette.window_bg());
+    let input_bg = rgba_to_opaque_color32(palette.input_bg());
+    let panel_outline = rgba_to_color32(palette.panel_outline());
+    let widget_bg = rgba_to_opaque_color32(palette.widget_bg);
+    let widget_active = rgba_to_opaque_color32(palette.widget_bg_active);
     let widget_outline = rgba_to_color32(palette.widget_outline);
-    let text = rgba_to_color32(palette.text);
-    let text_active = rgba_to_color32(palette.text_active);
-    let accent = rgba_to_color32(palette.accent);
-    let error = rgba_to_color32(palette.error);
-    let warning = rgba_to_color32(palette.warning);
+    let text = rgba_to_opaque_color32(palette.text);
+    let text_active = rgba_to_opaque_color32(palette.text_active);
+    let accent = rgba_to_opaque_color32(palette.accent);
+    let error = rgba_to_opaque_color32(palette.error);
+    let warning = rgba_to_opaque_color32(palette.warning);
 
-    visuals.window_fill = panel_bg;
+    visuals.window_fill = window_bg;
     visuals.panel_fill = panel_bg;
-    visuals.extreme_bg_color = header_bg;
+    visuals.extreme_bg_color = input_bg;
     visuals.faint_bg_color = header_bg;
     visuals.override_text_color = Some(text);
     visuals.error_fg_color = error;
@@ -42,11 +52,11 @@ pub fn build_egui_visuals(palette: &ThemePalette) -> Visuals {
 
     let cr = CornerRadius::same(4);
     visuals.window_corner_radius = CornerRadius::same(6);
-    visuals.window_stroke = Stroke::new(1.0_f32, widget_outline);
+    visuals.window_stroke = Stroke::new(1.0_f32, panel_outline);
 
     visuals.widgets.noninteractive.bg_fill = header_bg;
     visuals.widgets.noninteractive.weak_bg_fill = header_bg;
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, widget_outline);
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, panel_outline);
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, text);
     visuals.widgets.noninteractive.corner_radius = cr;
 
@@ -67,6 +77,12 @@ pub fn build_egui_visuals(palette: &ThemePalette) -> Visuals {
     visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, text_active);
     visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, text_active);
     visuals.widgets.active.corner_radius = cr;
+
+    visuals.widgets.open.bg_fill = widget_active;
+    visuals.widgets.open.weak_bg_fill = widget_active;
+    visuals.widgets.open.bg_stroke = Stroke::new(1.0_f32, accent);
+    visuals.widgets.open.fg_stroke = Stroke::new(1.0_f32, text_active);
+    visuals.widgets.open.corner_radius = cr;
 
     visuals
 }
@@ -94,15 +110,25 @@ mod tests {
         let dark = ThemePalette::default();
         let v_dark = build_egui_visuals(&dark);
         assert!(v_dark.dark_mode);
-        assert_eq!(v_dark.error_fg_color, rgba_to_color32(dark.error));
+        assert_eq!(v_dark.error_fg_color, rgba_to_opaque_color32(dark.error));
 
         let light = ThemePalette {
             is_dark: false,
             panel_bg: [0.92, 0.92, 0.92, 0.95],
+            window_bg: Some([0.96, 0.96, 0.96, 1.0]),
+            input_bg: Some([0.85, 0.85, 0.85, 1.0]),
             ..ThemePalette::default()
         };
         let v_light = build_egui_visuals(&light);
         assert!(!v_light.dark_mode);
-        assert_eq!(v_light.panel_fill, rgba_to_color32(light.panel_bg));
+        assert_eq!(v_light.panel_fill, rgba_to_opaque_color32(light.panel_bg));
+        assert_eq!(
+            v_light.window_fill,
+            rgba_to_opaque_color32(light.window_bg())
+        );
+        assert_eq!(
+            v_light.extreme_bg_color,
+            rgba_to_opaque_color32(light.input_bg())
+        );
     }
 }

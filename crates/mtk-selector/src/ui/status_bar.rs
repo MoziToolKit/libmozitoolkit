@@ -4,13 +4,16 @@ use egui::{Color32, RichText};
 
 use crate::camera::SelectorCamera;
 use crate::state::SelectorState;
-use crate::ui::theme::rgba_to_color32;
+use crate::ui::theme::rgba_to_opaque_color32;
 
 pub fn draw_status_bar(ctx: &egui::Context, state: &mut SelectorState, camera: &SelectorCamera) {
     let zh = state.config.is_zh();
-    let error_col = rgba_to_color32(state.config.theme.error);
+    let error_col = rgba_to_opaque_color32(state.config.theme.error);
+    let status_frame = egui::Frame::side_top_panel(&ctx.style())
+        .fill(rgba_to_opaque_color32(state.config.theme.statusbar_bg()));
 
     egui::TopBottomPanel::bottom("selector_status_bar")
+        .frame(status_frame)
         .exact_height(26.0)
         .show(ctx, |ui| {
             ui.horizontal_centered(|ui| {

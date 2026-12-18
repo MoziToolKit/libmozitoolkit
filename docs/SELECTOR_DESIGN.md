@@ -85,10 +85,10 @@ flowchart LR
 ### 3.4 多级 LOD 轻量化体素渲染与严格视锥流式加载
 - **并行容错存档流式解码**：
   - `mtk-save::SaveBoxStreamLoader::load_chunk_sections_only` 跳过实体 `.mca` 与地图文件、按 `.mca` 文件分组读取原始压缩块后由 Rayon 并行解压与 NBT 解析，且单区块故障严格隔离，杜绝单块异常导致相邻区块出现空洞。
-- **三级 LOD 渲染管线（参考 Distant Horizons / Horizon-Rust）**：
-  - **LOD 0（近景精细，默认 `6` 区块可调 `2..=16`）**：完整 `BakedModelDatabase` 实体模型 + Albedo/Overlay 图集双 Pass 渲染（不透明/Cutout 前向排序 + 半透明水/玻璃后向混合）。
-  - **LOD 1（中景，`1×1×1` 标准 6 面体 + `.mtkcache` `average_color` 贪心合并）**：无复杂模型与图集采样，20 字节紧凑顶点 + 生物群系染色，单 Draw Call 绘制，与 LOD 0 共享相同方向光影。
-  - **LOD 2（远景 / 正交顶视远缩放，`2×2×2` 降采样 6 面体 + `average_color` 贪心合并）**：支持高达 **64 区块**视距与正交大范围俯瞰满帧流畅。
+- **全自动四级 LOD 渲染管线（参考 Distant Horizons / Horizon-Rust）**：
+  - **LOD 0（近景精细，自动 `16` 区块 / `256` 格）**：完整 `BakedModelDatabase` 实体模型 + Albedo/Overlay 图集渲染（不透明/Cutout 前向排序 + 4 层 Front-to-Back 深度剥离 OIT 半透明层）。
+  - **LOD 1（中景，`16..32` 区块，`1×1×1` 标准 6 面体 + `.mtkcache` `average_color` 贪心合并）**：无复杂模型与图集采样，20 字节紧凑顶点 + 生物群系染色，单 Draw Call 绘制，与 LOD 0 共享相同方向光影。
+  - **LOD 2 / LOD 3（远景 `32..64` 区块 `2×2×2` / 超远 `> 64` 区块 `4×4×4` 降采样 6 面体 + `average_color` 贪心合并）**：视口范围随相机缩放自动扩展至整个窗口（直至 `z_far = 8192` 远裁剪面），GPU 驱逐永不裁切视锥内可见瓦片，消除全景俯瞰时的圆形截断。
 - **严格视锥加载与迟滞 LRU 缓存**：
   - **加载**：严格仅排队与当前相机视锥相交的区块（绝不加载相机背后或视野外隐藏环），先快速填充 LOD 1/2 铺满视野，再就近无缝升级为 LOD 0。
   - **卸载**：采用距离迟滞 + LRU 显存上限（不会因轻微转头立即销毁已加载区块），远去的 LOD 0 平滑降级回已缓存的 LOD 1（零闪白、零空洞）。

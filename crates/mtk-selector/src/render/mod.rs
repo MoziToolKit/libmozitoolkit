@@ -515,7 +515,7 @@ impl SelectorRenderer {
         let frustum = camera.frustum(self.aspect());
         let eye_pos = camera.eye_position();
         let top_down_ortho = state.view_mode == ViewMode::TopDownOrtho;
-        let detail_blocks = (state.config.detail_radius_chunks.clamp(2, 16) * 16) as f32;
+        let detail_blocks = crate::chunk_stream::DETAIL_RADIUS_BLOCKS;
         let y_clip = state.y_clip_enabled.then_some(state.y_clip_max);
         let visible_frame = self.voxel_pass.prepare_frame(
             &frustum,

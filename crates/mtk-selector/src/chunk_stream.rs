@@ -49,10 +49,14 @@ use crate::state::gizmo::Ray;
 pub const TILE_CHUNKS: i32 = 2;
 pub const TILE_BLOCKS: i32 = TILE_CHUNKS * 16;
 
-/// Maximum horizon cap in chunks supported by the multi-LOD viewport streamer (128 ch = 2048 blocks).
-pub const MAX_RENDER_RADIUS_CHUNKS: i32 = 128;
-/// Maximum near-detail (LOD 0 full model + atlas) radius in chunks around the camera eye.
-pub const MAX_DETAIL_RADIUS_CHUNKS: i32 = 16;
+/// Automatic near-detail (LOD 0 full model + atlas) radius in chunks around the camera eye.
+pub const DETAIL_RADIUS_CHUNKS: i32 = 16;
+/// Automatic near-detail (LOD 0) radius in world blocks (`16 * 16 = 256` blocks).
+pub const DETAIL_RADIUS_BLOCKS: f32 = (DETAIL_RADIUS_CHUNKS * 16) as f32;
+/// Automatic LOD 1 (`Mid`, 1x1x1 flat cubes) outer radius in world blocks (`32` chunks).
+const MID_RADIUS_BLOCKS: f32 = 32.0 * 16.0;
+/// Automatic LOD 2 (`Far`, 2x2x2 macro-voxels) outer radius in world blocks (`64` chunks).
+const FAR_RADIUS_BLOCKS: f32 = 64.0 * 16.0;
 
 /// Preloaded asset bundle read once from `.mtkcache` (albedo & overlay atlases, CTM, banners, paintings).
 pub struct SelectorAssets {
@@ -190,8 +194,6 @@ pub struct StreamViewParams {
     pub target_pos: Vec3,
     pub yaw: f32,
     pub pitch: f32,
-    pub radius_chunks: i32,
-    pub detail_radius_chunks: i32,
     pub top_down_ortho: bool,
     pub ortho_half_height: f32,
     /// Active Y-clip ceiling cut (`Some(y)` triggers solid cross-section cap streaming at `y`).
@@ -243,13 +245,13 @@ pub fn desired_tile_lod(
     ortho_half_height: f32,
 ) -> LodLevel {
     if top_down_ortho {
-        if ortho_half_height > 480.0 {
+        if ortho_half_height > 520.0 {
             return LodLevel::UltraFar;
         }
-        if ortho_half_height > 200.0 {
+        if ortho_half_height > 240.0 {
             return LodLevel::Far;
         }
-        if ortho_half_height > 80.0 {
+        if ortho_half_height > 112.0 {
             return LodLevel::Mid;
         }
         return LodLevel::Near;
@@ -274,8 +276,6 @@ pub struct ChunkStreamer {
     last_eye: Option<Vec3>,
     last_target: Option<Vec3>,
     last_yaw_pitch: Option<(f32, f32)>,
-    last_radius: i32,
-    last_detail_radius: i32,
     last_ortho_state: (bool, i32),
     last_viewport_xz: Option<(f32, f32, f32, f32)>,
     last_y_clip: Option<i32>,
@@ -318,8 +318,6 @@ impl ChunkStreamer {
             last_eye: None,
             last_target: None,
             last_yaw_pitch: None,
-            last_radius: 0,
-            last_detail_radius: 0,
             last_ortho_state: (false, 0),
             last_viewport_xz: None,
             last_y_clip: None,
@@ -360,8 +358,6 @@ impl ChunkStreamer {
             && !viewport_changed
             && !y_clip_changed
             && !anim_changed
-            && self.last_radius == params.radius_chunks
-            && self.last_detail_radius == params.detail_radius_chunks
         {
             return;
         }
@@ -373,8 +369,6 @@ impl ChunkStreamer {
         self.last_eye = Some(params.eye_pos);
         self.last_target = Some(params.target_pos);
         self.last_yaw_pitch = Some((params.yaw, params.pitch));
-        self.last_radius = params.radius_chunks;
-        self.last_detail_radius = params.detail_radius_chunks;
         self.last_ortho_state = (params.top_down_ortho, ortho_bucket);
         self.last_viewport_xz = Some(vp);
         self.last_y_clip = params.y_clip;
@@ -576,7 +570,7 @@ fn worker_loop(
 
     const MAX_DECODED_CHUNKS: usize = 16384;
     const CAP_BATCH_SIZE: usize = 64;
-    const LOD_BATCH_SIZE: usize = 24;
+    const LOD_BATCH_SIZE: usize = 32;
     const NEAR_BATCH_SIZE: usize = 4;
 
     loop {
@@ -1115,23 +1109,14 @@ fn rebuild_strict_frustum_queue(
 ) {
     queue.clear();
 
-    let detail_chunks = params
-        .detail_radius_chunks
-        .clamp(2, MAX_DETAIL_RADIUS_CHUNKS);
-    let mid_chunks = (detail_chunks + 12).max(20);
-    let far_chunks = (mid_chunks + 28).max(48);
-
-    let detail_dist_blocks = (detail_chunks * 16) as f32;
-    let mid_dist_blocks = (mid_chunks * 16) as f32;
-    let far_dist_blocks = (far_chunks * 16) as f32;
-
     let (vx_min, vx_max, vz_min, vz_max) = params.viewport_xz;
     let scan_lo_tx = (vx_min.floor() as i32).div_euclid(TILE_BLOCKS) - 1;
     let scan_hi_tx = (vx_max.ceil() as i32).div_euclid(TILE_BLOCKS) + 1;
     let scan_lo_tz = (vz_min.floor() as i32).div_euclid(TILE_BLOCKS) - 1;
     let scan_hi_tz = (vz_max.ceil() as i32).div_euclid(TILE_BLOCKS) + 1;
 
-    const MAX_SCAN_HALF: i32 = 130;
+    // 260 tiles * 32 blocks = 8320 blocks, covering the full 8192-block camera far plane.
+    const MAX_SCAN_HALF: i32 = 260;
     let anchor = if params.top_down_ortho {
         params.target_pos
     } else {
@@ -1152,10 +1137,13 @@ fn rebuild_strict_frustum_queue(
 
     for tz in lo_tz..=hi_tz {
         let mca_rz = tz.div_euclid(16);
-        for tx in lo_tx..=hi_tx {
+        let mut tx = lo_tx;
+        while tx <= hi_tx {
             if let Some(regions) = existing_regions {
                 let mca_rx = tx.div_euclid(16);
                 if !regions.contains(&(mca_rx, mca_rz)) {
+                    // Jump directly past the remaining tiles in this non-existent 16-tile .mca region.
+                    tx += 16 - tx.rem_euclid(16);
                     continue;
                 }
             }
@@ -1163,15 +1151,16 @@ fn rebuild_strict_frustum_queue(
             // STRICT frustum filter: never load chunks outside the camera view frustum.
             let (mn, mx) = tile_world_aabb(tx, tz);
             if !params.frustum.intersects_aabb(mn, mx) {
+                tx += 1;
                 continue;
             }
 
             let dist_eye = tile_distance_to_eye(tx, tz, params.eye_pos, params.target_pos.y);
             let desired = desired_tile_lod(
                 dist_eye,
-                detail_dist_blocks,
-                mid_dist_blocks,
-                far_dist_blocks,
+                DETAIL_RADIUS_BLOCKS,
+                MID_RADIUS_BLOCKS,
+                FAR_RADIUS_BLOCKS,
                 params.top_down_ortho,
                 params.ortho_half_height,
             );
@@ -1253,6 +1242,7 @@ fn rebuild_strict_frustum_queue(
                     ));
                 }
             }
+            tx += 1;
         }
     }
 
@@ -1411,15 +1401,15 @@ mod tests {
         );
         // Zoomed-out Top-Down Ortho automatically forces LOD Mid/Far/UltraFar uniformly!
         assert_eq!(
-            desired_tile_lod(10.0, 96.0, 320.0, 768.0, true, 120.0),
+            desired_tile_lod(10.0, 256.0, 512.0, 1024.0, true, 160.0),
             LodLevel::Mid
         );
         assert_eq!(
-            desired_tile_lod(10.0, 96.0, 320.0, 768.0, true, 260.0),
+            desired_tile_lod(10.0, 256.0, 512.0, 1024.0, true, 300.0),
             LodLevel::Far
         );
         assert_eq!(
-            desired_tile_lod(10.0, 96.0, 320.0, 768.0, true, 600.0),
+            desired_tile_lod(10.0, 256.0, 512.0, 1024.0, true, 600.0),
             LodLevel::UltraFar
         );
     }
@@ -1440,8 +1430,6 @@ mod tests {
             target_pos: cam.target,
             yaw: cam.yaw,
             pitch: cam.pitch,
-            radius_chunks: 32,
-            detail_radius_chunks: 6,
             top_down_ortho: false,
             ortho_half_height: cam.ortho_half_height(),
             y_clip: None,

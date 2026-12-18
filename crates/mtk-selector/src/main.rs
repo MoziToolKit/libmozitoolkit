@@ -28,7 +28,7 @@ use winit::window::{Window, WindowAttributes, WindowId};
 use camera::{OrbitAnchor, SelectorCamera, WHEEL_ZOOM_FACTOR};
 use chunk_stream::{
     ChunkStreamer, SelectorAssets, StreamViewParams, StreamedTilePayload, StreamerAssets,
-    MAX_DETAIL_RADIUS_CHUNKS, MAX_RENDER_RADIUS_CHUNKS,
+    DETAIL_RADIUS_CHUNKS,
 };
 use protocol::{HostMessage, IpcBridge, SelectionBox, SelectorMessage, SessionConfig};
 use render::SelectorRenderer;
@@ -72,12 +72,6 @@ struct CliArgs {
     /// Optional host loopback TCP IPC endpoint (`127.0.0.1:<port>`).
     #[arg(long)]
     ipc: Option<String>,
-    /// Chunk streaming LOD radius around camera focus (4..=64).
-    #[arg(long)]
-    radius: Option<i32>,
-    /// Near-detail (LOD 0 full model + atlas) radius around camera focus (2..=16).
-    #[arg(long)]
-    detail_radius: Option<i32>,
     /// Enable animated water/lava/fire textures in Near view (default: off for maximum throughput).
     #[arg(long)]
     animated_textures: bool,
@@ -114,12 +108,6 @@ fn load_session_config(args: CliArgs) -> Result<SessionConfig, String> {
     }
     if let Some(ipc) = args.ipc {
         cfg.ipc_addr = Some(ipc);
-    }
-    if let Some(rad) = args.radius {
-        cfg.render_radius_chunks = rad.clamp(4, MAX_RENDER_RADIUS_CHUNKS);
-    }
-    if let Some(drad) = args.detail_radius {
-        cfg.detail_radius_chunks = drad.clamp(2, MAX_DETAIL_RADIUS_CHUNKS);
     }
     if args.animated_textures {
         cfg.enable_animated_textures = true;
@@ -538,31 +526,15 @@ impl SelectorApp {
             let aspect = renderer.aspect();
             let frustum = self.camera.frustum(aspect);
             let eye_pos = self.camera.eye_position();
-            let horizon_chunks = self
-                .state
-                .config
-                .render_radius_chunks
-                .clamp(16, MAX_RENDER_RADIUS_CHUNKS);
-            let detail_chunks = self
-                .state
-                .config
-                .detail_radius_chunks
-                .clamp(2, MAX_DETAIL_RADIUS_CHUNKS);
             let top_down_ortho = self.state.view_mode == ViewMode::TopDownOrtho;
             let ortho_hh = self.camera.ortho_half_height();
 
-            // Window-viewport-driven footprint: fills the entire visible window automatically
-            // (expanding with zoom in both Ortho and 3D) up to the horizon cap.
-            let max_cap_blocks = (MAX_RENDER_RADIUS_CHUNKS * 16) as f32;
-            let horizon_blocks = (horizon_chunks * 16) as f32;
+            // Fully automatic viewport-driven horizon: expands to fill the entire window
+            // (up to the 8192-block far plane) in both Top-Down Ortho and 3D Perspective.
             let effective_horizon = if top_down_ortho {
-                (ortho_hh * aspect.max(1.0) + 128.0)
-                    .max(horizon_blocks)
-                    .min(max_cap_blocks)
+                (ortho_hh * aspect.max(1.0) + 128.0).min(8000.0)
             } else {
-                (self.camera.distance * 2.2)
-                    .max(horizon_blocks)
-                    .min(max_cap_blocks)
+                (self.camera.distance * 3.0).clamp(1024.0, 6144.0)
             };
             let viewport_xz = self.camera.visible_xz_footprint(aspect, effective_horizon);
 
@@ -575,8 +547,6 @@ impl SelectorApp {
                 target_pos: self.camera.target,
                 yaw: self.camera.yaw,
                 pitch: self.camera.pitch,
-                radius_chunks: horizon_chunks,
-                detail_radius_chunks: detail_chunks,
                 top_down_ortho,
                 ortho_half_height: ortho_hh,
                 y_clip,
@@ -609,7 +579,7 @@ impl SelectorApp {
 
             // Viewport-footprint LRU eviction: keeps visible tiles warm; gracefully downgrades
             // heavy Near tiles based on camera-eye 3D distance without void flashing.
-            let near_keep_blocks = ((detail_chunks + 4) * 16) as f32;
+            let near_keep_blocks = ((DETAIL_RADIUS_CHUNKS + 4) * 16) as f32;
             let evict = renderer.evict_tiles(
                 &frustum,
                 viewport_xz,

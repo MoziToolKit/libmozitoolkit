@@ -18,10 +18,11 @@ use crate::chunk_stream::{tile_distance_to_eye, TILE_BLOCKS};
 use crate::lod_mesher::{LodLevel, LodMeshData, LodVertex};
 use crate::render::oit::OIT_COLOR_FORMAT;
 
-/// Generous GPU cache cap for tiny textureless LOD tiles (~4096 tiles ≈ 20–50 MB VRAM).
-const MAX_GPU_TILES: usize = 4096;
-/// Cap for heavier textured LOD 0 (`Near`) tiles.
-const MAX_NEAR_TILES: usize = 128;
+/// Warm off-screen + visible GPU tile cache budget for lightweight textureless LOD tiles.
+/// Visible in-frustum tiles are never evicted below this cap so panoramic zoom fills the window.
+const MAX_GPU_TILES: usize = 16384;
+/// Cap for heavier textured LOD 0 (`Near`) tiles (covers full 16-chunk circle + hysteresis ring).
+const MAX_NEAR_TILES: usize = 320;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
@@ -587,7 +588,7 @@ impl VoxelPass {
         ortho_half_height: f32,
     ) -> EvictResult {
         let mut res = EvictResult::default();
-        let force_lod_ortho = top_down_ortho && ortho_half_height > 110.0;
+        let force_lod_ortho = top_down_ortho && ortho_half_height > 150.0;
         let pad = 256.0_f32;
         let (vx_min, vx_max, vz_min, vz_max) = (
             viewport_xz.0 - pad,
@@ -651,27 +652,30 @@ impl VoxelPass {
             }
         }
 
-        // 3. Enforce MAX_GPU_TILES budget by evicting out-of-frustum farthest tiles first.
+        // 3. Enforce MAX_GPU_TILES budget by evicting out-of-frustum farthest tiles only
+        //    (never evict currently visible tiles, eliminating circular cutoff & rebuild thrashing).
         if self.tiles.len() > MAX_GPU_TILES {
-            let mut scored: Vec<(bool, f32, (i32, i32))> = self
+            let mut offscreen_scored: Vec<(f32, (i32, i32))> = self
                 .tiles
                 .iter()
-                .map(|(&key, tile)| {
+                .filter_map(|(&key, tile)| {
+                    let (mn, mx) = tile.world_aabb();
+                    if frustum.intersects_aabb(mn, mx) {
+                        return None;
+                    }
                     let (cx, cz) = tile.center_xz();
                     let dist_sq = (cx - target_pos.x).powi(2) + (cz - target_pos.z).powi(2);
-                    let (mn, mx) = tile.world_aabb();
-                    let visible = frustum.intersects_aabb(mn, mx);
-                    (visible, dist_sq, key)
+                    Some((dist_sq, key))
                 })
                 .collect();
-            scored.sort_by(|a, b| {
-                a.0.cmp(&b.0)
-                    .then_with(|| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal))
-            });
-            let excess = self.tiles.len() - MAX_GPU_TILES;
-            for (_, _, key) in scored.into_iter().take(excess) {
-                self.tiles.remove(&key);
-                res.full_evicts.push(key);
+            if !offscreen_scored.is_empty() {
+                offscreen_scored
+                    .sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+                let excess = self.tiles.len() - MAX_GPU_TILES;
+                for (_, key) in offscreen_scored.into_iter().take(excess) {
+                    self.tiles.remove(&key);
+                    res.full_evicts.push(key);
+                }
             }
         }
 
@@ -764,7 +768,7 @@ impl VoxelPass {
             }
 
             let prefer_near = if top_down_ortho {
-                ortho_half_height <= 85.0
+                ortho_half_height <= 120.0
             } else {
                 dist_eye_3d <= near_cutoff_eye
             };

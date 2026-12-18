@@ -110,6 +110,11 @@ pub struct ThemePalette {
     pub axis_z: [f32; 4],
     pub panel_bg: [f32; 4],
     pub panel_header: [f32; 4],
+    pub topbar_bg: Option<[f32; 4]>,
+    pub statusbar_bg: Option<[f32; 4]>,
+    pub window_bg: Option<[f32; 4]>,
+    pub input_bg: Option<[f32; 4]>,
+    pub panel_outline: Option<[f32; 4]>,
     pub widget_bg: [f32; 4],
     pub widget_bg_active: [f32; 4],
     pub widget_outline: [f32; 4],
@@ -135,6 +140,11 @@ impl Default for ThemePalette {
             axis_z: [0.18, 0.52, 0.96, 1.0],
             panel_bg: [0.188, 0.188, 0.188, 0.94],
             panel_header: [0.157, 0.157, 0.157, 0.96],
+            topbar_bg: None,
+            statusbar_bg: None,
+            window_bg: None,
+            input_bg: None,
+            panel_outline: None,
             widget_bg: [0.329, 0.329, 0.329, 1.0],
             widget_bg_active: [0.278, 0.447, 0.702, 1.0],
             widget_outline: [0.239, 0.239, 0.239, 1.0],
@@ -144,6 +154,33 @@ impl Default for ThemePalette {
             error: [0.85, 0.18, 0.22, 1.0],
             warning: [0.90, 0.60, 0.12, 1.0],
         }
+    }
+}
+
+impl ThemePalette {
+    #[inline]
+    pub fn topbar_bg(&self) -> [f32; 4] {
+        self.topbar_bg.unwrap_or(self.panel_header)
+    }
+
+    #[inline]
+    pub fn statusbar_bg(&self) -> [f32; 4] {
+        self.statusbar_bg.unwrap_or(self.panel_header)
+    }
+
+    #[inline]
+    pub fn window_bg(&self) -> [f32; 4] {
+        self.window_bg.unwrap_or(self.panel_bg)
+    }
+
+    #[inline]
+    pub fn input_bg(&self) -> [f32; 4] {
+        self.input_bg.unwrap_or(self.panel_header)
+    }
+
+    #[inline]
+    pub fn panel_outline(&self) -> [f32; 4] {
+        self.panel_outline.unwrap_or(self.widget_outline)
     }
 }
 
@@ -161,8 +198,6 @@ pub struct SessionConfig {
     pub language: String,
     pub ui_scale: f32,
     pub theme: ThemePalette,
-    pub render_radius_chunks: i32,
-    pub detail_radius_chunks: i32,
     pub enable_animated_textures: bool,
 }
 
@@ -179,8 +214,6 @@ impl Default for SessionConfig {
             language: "en_US".to_string(),
             ui_scale: 1.0,
             theme: ThemePalette::default(),
-            render_radius_chunks: 64,
-            detail_radius_chunks: 8,
             enable_animated_textures: false,
         }
     }
@@ -332,8 +365,6 @@ mod tests {
             language: "zh_CN".to_string(),
             ui_scale: 1.25,
             theme: ThemePalette::default(),
-            render_radius_chunks: 8,
-            detail_radius_chunks: 6,
             enable_animated_textures: true,
         };
         let raw = serde_json::to_string(&cfg).expect("serialize");

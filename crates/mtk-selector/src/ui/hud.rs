@@ -2,17 +2,18 @@
 
 use egui::{Color32, RichText, Ui};
 
-use crate::chunk_stream::{MAX_DETAIL_RADIUS_CHUNKS, MAX_RENDER_RADIUS_CHUNKS};
 use crate::state::{SelectorState, ViewMode};
-use crate::ui::theme::rgba_to_color32;
+use crate::ui::theme::{rgba_to_color32, rgba_to_opaque_color32};
 use crate::ui::UiAction;
 
 pub fn draw_top_bar(ctx: &egui::Context, state: &mut SelectorState) -> UiAction {
     let mut action = UiAction::None;
     let zh = state.config.is_zh();
-    let theme = state.config.theme.clone();
+    let topbar_frame = egui::Frame::side_top_panel(&ctx.style())
+        .fill(rgba_to_opaque_color32(state.config.theme.topbar_bg()));
 
     egui::TopBottomPanel::top("selector_top_bar")
+        .frame(topbar_frame)
         .exact_height(34.0)
         .show(ctx, |ui| {
             ui.horizontal_centered(|ui| {
@@ -128,41 +129,6 @@ pub fn draw_top_bar(ctx: &egui::Context, state: &mut SelectorState) -> UiAction 
                 {
                     action = UiAction::FocusBox;
                 }
-
-                // Right-aligned viewport horizon cap & near-detail radius controls
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.add(
-                        egui::DragValue::new(&mut state.config.render_radius_chunks)
-                            .range(16..=MAX_RENDER_RADIUS_CHUNKS)
-                            .suffix(if zh { " 区块" } else { " ch" }),
-                    )
-                    .on_hover_text(if zh {
-                        "窗口视野自动填充地平线上限（远景自动降级为平均色 6 面体，消除拉远黑边）"
-                    } else {
-                        "Max viewport horizon cap (automatically fills window with average-color LOD)"
-                    });
-                    ui.label(
-                        RichText::new(if zh { "视野上限" } else { "Horizon" })
-                            .color(rgba_to_color32(theme.text)),
-                    );
-
-                    ui.separator();
-
-                    ui.add(
-                        egui::DragValue::new(&mut state.config.detail_radius_chunks)
-                            .range(2..=MAX_DETAIL_RADIUS_CHUNKS)
-                            .suffix(if zh { " 区块" } else { " ch" }),
-                    )
-                    .on_hover_text(if zh {
-                        "相机近景精细半径（距离相机镜头此范围内实例化完整方块模型与贴图图集）"
-                    } else {
-                        "Camera-eye near detail radius (full block models & atlas textures within this range)"
-                    });
-                    ui.label(
-                        RichText::new(if zh { "精细" } else { "Detail" })
-                            .color(rgba_to_color32(theme.text)),
-                    );
-                });
             });
         });
 
@@ -174,7 +140,11 @@ pub fn draw_side_panel(ctx: &egui::Context, state: &mut SelectorState) -> UiActi
     let zh = state.config.is_zh();
     let theme = state.config.theme.clone();
 
+    let panel_frame =
+        egui::Frame::side_top_panel(&ctx.style()).fill(rgba_to_opaque_color32(theme.panel_bg));
+
     egui::SidePanel::right("selector_side_panel")
+        .frame(panel_frame)
         .resizable(false)
         .exact_width(256.0)
         .show(ctx, |ui| {
@@ -407,7 +377,8 @@ pub fn draw_side_panel(ctx: &egui::Context, state: &mut SelectorState) -> UiActi
                         action = UiAction::ApplyAndClose;
                     }
                     ui.add_space(2.0);
-                    let accent = rgba_to_color32(theme.accent);
+                    let accent = rgba_to_opaque_color32(theme.accent);
+                    let apply_fg = rgba_to_opaque_color32(theme.text_active);
                     let apply_label = if state.host_busy {
                         if zh { "同步中..." } else { "Syncing..." }
                     } else if zh {
@@ -416,7 +387,7 @@ pub fn draw_side_panel(ctx: &egui::Context, state: &mut SelectorState) -> UiActi
                         "Apply to Blender"
                     };
                     let apply_btn = egui::Button::new(
-                        RichText::new(apply_label).strong().color(Color32::WHITE),
+                        RichText::new(apply_label).strong().color(apply_fg),
                     )
                     .fill(accent);
                     if ui.add_enabled(can_apply, apply_btn).clicked() {
