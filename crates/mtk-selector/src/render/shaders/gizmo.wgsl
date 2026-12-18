@@ -3,6 +3,9 @@
 struct CameraUniform {
     view_proj: mat4x4<f32>,
     flags: vec4<f32>,
+    preview_flags: vec4<f32>,
+    sel_min: vec4<f32>,
+    sel_max: vec4<f32>,
 };
 
 @group(0) @binding(0)

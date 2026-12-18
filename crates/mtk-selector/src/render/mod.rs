@@ -232,6 +232,9 @@ impl SelectorRenderer {
         let init_uniform = CameraUniform {
             view_proj: glam::Mat4::IDENTITY.to_cols_array_2d(),
             flags: [0.0, 321.0, 0.0, 1.0],
+            preview_flags: [1.0, 0.0, 0.0, 0.0],
+            sel_min: [0.0; 4],
+            sel_max: [0.0; 4],
         };
         let camera_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("camera_uniform_buf"),
@@ -470,6 +473,19 @@ impl SelectorRenderer {
         elapsed_secs: f32,
     ) -> Result<(), wgpu::SurfaceError> {
         let vp = camera.view_proj(self.aspect());
+        let active_sel = state.effective_selection();
+        let (has_sel, sel_min, sel_max) = if let Some(sel) = active_sel {
+            let mn = sel.aabb_min();
+            let mx = sel.aabb_max();
+            (1.0, [mn.x, mn.y, mn.z, 0.0], [mx.x, mx.y, mx.z, 0.0])
+        } else {
+            (0.0, [0.0; 4], [0.0; 4])
+        };
+        let region_step_blocks = if state.meshing_options.region_chunks > 0 {
+            (state.meshing_options.region_chunks * 16) as f32
+        } else {
+            0.0
+        };
         let cam_uniform = CameraUniform {
             view_proj: vp.to_cols_array_2d(),
             flags: [
@@ -481,12 +497,24 @@ impl SelectorRenderer {
                 } else {
                     0.0
                 },
-                if state.config.enable_animated_textures {
+                if state.meshing_options.enable_animated_textures {
                     elapsed_secs
                 } else {
                     0.0
                 },
             ],
+            preview_flags: [
+                if state.meshing_options.enable_ao {
+                    1.0
+                } else {
+                    0.0
+                },
+                region_step_blocks,
+                has_sel,
+                0.0,
+            ],
+            sel_min,
+            sel_max,
         };
         self.queue
             .write_buffer(&self.camera_buf, 0, bytemuck::bytes_of(&cam_uniform));
@@ -568,6 +596,8 @@ impl SelectorRenderer {
                     state.selection.as_ref(),
                     state.drag_preview.as_ref(),
                     state.box_create,
+                    &state.targets,
+                    state.bound_target_id.as_deref(),
                     &state.config.theme,
                     state.hovered_handle,
                     state.active_drag.as_ref().map(|d| d.handle),
@@ -649,6 +679,8 @@ impl SelectorRenderer {
                 state.selection.as_ref(),
                 state.drag_preview.as_ref(),
                 state.box_create,
+                &state.targets,
+                state.bound_target_id.as_deref(),
                 &state.config.theme,
                 state.hovered_handle,
                 state.active_drag.as_ref().map(|d| d.handle),

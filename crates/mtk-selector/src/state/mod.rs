@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mtk_save::{LevelData, PlayerLocation};
 
-use crate::protocol::{SelectionBox, SessionConfig, TargetContainer};
+use crate::protocol::{MeshingOptions, SelectionBox, SessionConfig, TargetContainer};
 use crate::ui::i18n::Translations;
 use gizmo::{ActiveDrag, GizmoHandle};
 use history::{HistoryEntry, SelectionHistory};
@@ -137,6 +137,8 @@ pub struct SelectorState {
     pub targets: Vec<TargetContainer>,
     /// Currently bound Blender container UUID (`None` = create a new container on Apply).
     pub bound_target_id: Option<String>,
+    /// Active meshing & shading options for the bound container (or defaults when creating a new container).
+    pub meshing_options: MeshingOptions,
     pub should_close: bool,
     /// Set when the dimension changes so the chunk stream reloads the new dimension.
     pub dimension_dirty: bool,
@@ -157,11 +159,25 @@ impl SelectorState {
             .as_deref()
             .map(Translations::load_file)
             .unwrap_or_default();
-        let targets = config.targets.clone();
+        let targets: Vec<TargetContainer> = config
+            .targets
+            .iter()
+            .cloned()
+            .map(|mut t| {
+                t.meshing_options = t.meshing_options.normalized();
+                t
+            })
+            .collect();
+        let default_meshing = config.meshing_options.clone().normalized();
         let bound_target_id = config
             .active_target_id
             .clone()
             .filter(|id| targets.iter().any(|t| t.id == *id));
+        let meshing_options = bound_target_id
+            .as_deref()
+            .and_then(|id| targets.iter().find(|t| t.id == id))
+            .map(|t| t.meshing_options.clone())
+            .unwrap_or(default_meshing);
         let init_entry = HistoryEntry::new(dimension.clone(), initial_selection);
         let selection = init_entry.selection.clone();
         let history = SelectionHistory::new(init_entry);
@@ -190,6 +206,7 @@ impl SelectorState {
             status_message: String::new(),
             targets,
             bound_target_id,
+            meshing_options,
             should_close: false,
             dimension_dirty: false,
         }
@@ -240,9 +257,10 @@ impl SelectorState {
         }
     }
 
-    /// Yefira `C` action: creates a `size x size x size` preset box anchored at `base` extending upward.
-    pub fn create_preset_box(&mut self, base: [i32; 3], size: i32) {
-        let preset = SelectionBox::preset_above(self.dimension.clone(), base, size);
+    /// Default preset action (`C` / button): creates the standard 49×49×49 box anchored at `anchor`
+    /// matching initial world-open proportions (`[-24..+24, -8..+40, -24..+24]`).
+    pub fn create_default_preset_box(&mut self, anchor: [i32; 3]) {
+        let preset = SelectionBox::preset_default(self.dimension.clone(), anchor);
         self.set_selection(preset);
     }
 
@@ -334,37 +352,58 @@ impl SelectorState {
         targets: Vec<TargetContainer>,
         active_target_id: Option<String>,
     ) {
-        self.targets = targets;
+        self.targets = targets
+            .into_iter()
+            .map(|mut t| {
+                t.meshing_options = t.meshing_options.normalized();
+                t
+            })
+            .collect();
         if let Some(req_id) = active_target_id {
-            if self.targets.iter().any(|t| t.id == req_id) {
+            if let Some(target) = self.targets.iter().find(|t| t.id == req_id).cloned() {
                 self.bound_target_id = Some(req_id);
+                self.meshing_options = target.meshing_options;
                 return;
             }
         }
         if let Some(ref cur_id) = self.bound_target_id {
             if !self.targets.iter().any(|t| t.id == *cur_id) {
                 self.bound_target_id = None;
+                self.meshing_options = self.config.meshing_options.clone().normalized();
             }
         }
     }
 
     /// Switches target binding (`None` = create new container).
     ///
-    /// Preserves any existing selection so changing target after drawing a box never discards work;
-    /// only auto-loads the container's saved bounds when there is currently no active selection.
+    /// - Selecting an existing container immediately switches the active viewport selection,
+    ///   dimension, and per-container meshing options to that container (pushing onto Undo history
+    ///   so `Ctrl+Z` can always recover the prior box) and returns `Some(sel)` so the camera frames it.
+    /// - Switching to `+ New Container` (`None`) unbinds, restores host default meshing options, and
+    ///   clears the active box (undoable) so the old bound container immediately becomes a gray reference
+    ///   box without fighting the new selection.
     pub fn select_target(&mut self, target_id: Option<String>) -> Option<SelectionBox> {
         let valid_id = target_id.filter(|id| self.targets.iter().any(|t| t.id == *id));
-        self.bound_target_id = valid_id;
-        if self.selection.is_none() {
-            return self.load_bound_target_bounds();
+        if valid_id == self.bound_target_id {
+            return None;
         }
+        self.bound_target_id = valid_id;
+        if let Some(target) = self.bound_target().cloned() {
+            self.meshing_options = target.meshing_options;
+            let sel = SelectionBox::from_corners(target.dimension, target.min, target.max);
+            self.set_selection(sel.clone());
+            return Some(sel);
+        }
+        self.meshing_options = self.config.meshing_options.clone().normalized();
+        self.clear_selection();
         None
     }
 
-    /// Explicitly loads the currently bound container's `(dimension, min, max)` into the selection
-    /// (pushing onto Undo history so `Ctrl+Z` can restore the previous box).
+    /// Explicitly loads the currently bound container's `(dimension, min, max)` and meshing options
+    /// into the active selection (pushing onto Undo history so `Ctrl+Z` can restore the previous box).
     pub fn load_bound_target_bounds(&mut self) -> Option<SelectionBox> {
         let target = self.bound_target()?.clone();
+        self.meshing_options = target.meshing_options;
         let sel = SelectionBox::from_corners(target.dimension, target.min, target.max);
         self.set_selection(sel.clone());
         Some(sel)
@@ -409,12 +448,24 @@ mod tests {
 
     #[test]
     fn target_binding_state_machine_handles_create_rename_delete_and_bounds() {
+        let opts_1 = MeshingOptions {
+            region_chunks: 2,
+            enable_ctm: false,
+            ..Default::default()
+        };
+        let opts_2 = MeshingOptions {
+            weld_mode: "per_vertex".to_string(),
+            region_chunks: 8,
+            enable_ao: false,
+            ..Default::default()
+        };
         let t1 = TargetContainer {
             id: "uuid-1".to_string(),
             name: "Castle".to_string(),
             dimension: "overworld".to_string(),
             min: [0, 60, 0],
             max: [31, 90, 31],
+            meshing_options: opts_1.clone(),
         };
         let t2 = TargetContainer {
             id: "uuid-2".to_string(),
@@ -422,6 +473,7 @@ mod tests {
             dimension: "the_nether".to_string(),
             min: [-16, 40, -16],
             max: [16, 80, 16],
+            meshing_options: opts_2.clone(),
         };
         let level = mtk_save::LevelData {
             level_name: "Test".to_string(),
@@ -448,38 +500,42 @@ mod tests {
         );
         assert!(state.bound_target().is_none());
 
-        // Host reports newly created container and auto-binds it.
+        // Host reports newly created container and auto-binds it with its meshing options.
         state.update_targets(vec![t1.clone()], Some("uuid-1".to_string()));
         assert_eq!(
             state.bound_target().map(|t| t.name.as_str()),
             Some("Castle")
         );
+        assert_eq!(state.meshing_options, opts_1);
 
-        // Switching target while user has an active selection does NOT overwrite their box.
+        // Switching target immediately loads that container's bounds, dimension, and meshing options
+        // (and pushes onto Undo stack so Ctrl+Z can still recover the prior selection).
         state.update_targets(vec![t1.clone(), t2.clone()], None);
-        assert!(state.select_target(Some("uuid-2".to_string())).is_none());
+        let switched = state
+            .select_target(Some("uuid-2".to_string()))
+            .expect("auto-switch");
         assert_eq!(state.bound_target().map(|t| t.id.as_str()), Some("uuid-2"));
-        assert_eq!(
-            state.selection.as_ref().map(|s| s.min),
-            Some([100, 64, 100])
-        );
-
-        // Explicit load pulls the bound container's bounds and is undoable via Ctrl+Z.
-        let loaded = state.load_bound_target_bounds().expect("loaded");
-        assert_eq!(loaded.dimension, "the_nether");
-        assert_eq!(loaded.min, [-16, 40, -16]);
+        assert_eq!(switched.dimension, "the_nether");
+        assert_eq!(switched.min, [-16, 40, -16]);
+        assert_eq!(state.meshing_options, opts_2);
         assert!(state.undo());
         assert_eq!(
             state.selection.as_ref().map(|s| s.min),
             Some([100, 64, 100])
         );
 
-        // When selection is cleared, selecting an existing target auto-loads its bounds.
-        state.clear_selection();
-        let auto_loaded = state
+        // Unbinding back to "+ New Container" restores default meshing options and clears active box.
+        assert!(state.select_target(None).is_none());
+        assert!(state.bound_target().is_none());
+        assert!(state.selection.is_none());
+        assert_eq!(state.meshing_options, MeshingOptions::default());
+
+        // Selecting container 1 loads its bounds and options.
+        let loaded_1 = state
             .select_target(Some("uuid-1".to_string()))
-            .expect("auto");
-        assert_eq!(auto_loaded.min, [0, 60, 0]);
+            .expect("load t1");
+        assert_eq!(loaded_1.min, [0, 60, 0]);
+        assert_eq!(state.meshing_options, opts_1);
 
         // Rename in Blender updates display name without losing binding.
         let mut t1_renamed = t1.clone();
@@ -493,5 +549,6 @@ mod tests {
         // Deleting the bound container in Blender automatically unbinds back to New Container.
         state.update_targets(vec![t2], None);
         assert!(state.bound_target().is_none());
+        assert_eq!(state.meshing_options, MeshingOptions::default());
     }
 }

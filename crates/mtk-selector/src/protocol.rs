@@ -26,14 +26,16 @@ impl SelectionBox {
         }
     }
 
-    /// Yefira-aligned preset cube anchored at `base` and extending upward (`SelectionBox.presetAbove`).
-    pub fn preset_above(dimension: impl Into<String>, base: [i32; 3], size: i32) -> Self {
-        let sz = size.max(1);
-        let half = (sz - 1) / 2;
-        let min_y = base[1].clamp(-64, 320);
-        let max_y = (min_y + sz - 1).min(320);
-        let p1 = [base[0] - half, min_y, base[2] - half];
-        let p2 = [p1[0] + sz - 1, max_y, p1[2] + sz - 1];
+    /// Default 49×49×49 preset box matching initial world open (`[-24..+24, -8..+40, -24..+24]`),
+    /// clamped cleanly within Minecraft world height `[-64..=320]` so it is never flattened.
+    pub fn preset_default(dimension: impl Into<String>, anchor: [i32; 3]) -> Self {
+        const HALF_XZ: i32 = 24;
+        const BELOW_Y: i32 = 8;
+        const HEIGHT_SPAN: i32 = 48; // inclusive 49 blocks (-8..=+40)
+        let min_y = (anchor[1] - BELOW_Y).clamp(-64, 320 - HEIGHT_SPAN);
+        let max_y = min_y + HEIGHT_SPAN;
+        let p1 = [anchor[0] - HALF_XZ, min_y, anchor[2] - HALF_XZ];
+        let p2 = [anchor[0] + HALF_XZ, max_y, anchor[2] + HALF_XZ];
         Self::from_corners(dimension, p1, p2)
     }
 
@@ -184,6 +186,72 @@ impl ThemePalette {
     }
 }
 
+/// Canonical per-container meshing & shading options shared 1:1 with `MoziToolKit/bridge/meshing_options.py`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MeshingOptions {
+    /// Vertex welding strategy: `"manifold"` | `"per_vertex"` | `"none"`.
+    pub weld_mode: String,
+    /// Macro-chunk region partition size in chunks (`0` = Unified single mesh, `1`/`2`/`4`/`8`/`16`).
+    pub region_chunks: i32,
+    pub enable_ao: bool,
+    pub mesh_fluids: bool,
+    pub origin_centered: bool,
+    pub enable_ctm: bool,
+    pub enable_animated_textures: bool,
+    pub smooth_biome_blend: bool,
+    pub enable_greedy_meshing: bool,
+}
+
+impl Default for MeshingOptions {
+    fn default() -> Self {
+        Self {
+            weld_mode: "manifold".to_string(),
+            region_chunks: 4,
+            enable_ao: true,
+            mesh_fluids: true,
+            origin_centered: true,
+            enable_ctm: true,
+            enable_animated_textures: true,
+            smooth_biome_blend: true,
+            enable_greedy_meshing: true,
+        }
+    }
+}
+
+impl MeshingOptions {
+    pub const VALID_WELD_MODES: [&'static str; 3] = ["manifold", "per_vertex", "none"];
+    pub const VALID_REGION_CHUNKS: [i32; 6] = [0, 1, 2, 4, 8, 16];
+
+    /// Sanitizes enum-like fields to canonical values.
+    pub fn normalized(mut self) -> Self {
+        if !Self::VALID_WELD_MODES.contains(&self.weld_mode.as_str()) {
+            self.weld_mode = "manifold".to_string();
+        }
+        if !Self::VALID_REGION_CHUNKS.contains(&self.region_chunks) {
+            self.region_chunks = 4;
+        }
+        self
+    }
+
+    /// Computes `(regions_x, regions_z, total_regions)` for `selection` matching `mtk-save::region_range`.
+    /// Returns `None` when `region_chunks == 0` (Unified single mesh).
+    pub fn region_grid_counts(&self, selection: &SelectionBox) -> Option<(i32, i32, usize)> {
+        if self.region_chunks <= 0 {
+            return None;
+        }
+        let step = self.region_chunks * 16;
+        let min_rx = selection.min[0].div_euclid(step);
+        let max_rx = selection.max[0].div_euclid(step);
+        let min_rz = selection.min[2].div_euclid(step);
+        let max_rz = selection.max[2].div_euclid(step);
+        let rx_cnt = (max_rx - min_rx + 1).max(1);
+        let rz_cnt = (max_rz - min_rz + 1).max(1);
+        let total = (rx_cnt as usize).saturating_mul(rz_cnt as usize);
+        Some((rx_cnt, rz_cnt, total))
+    }
+}
+
 /// One Blender save-container target linked to the same Minecraft world.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TargetContainer {
@@ -197,6 +265,9 @@ pub struct TargetContainer {
     pub min: [i32; 3],
     /// Last synced inclusive max block coordinates.
     pub max: [i32; 3],
+    /// Per-container meshing & shading configuration stored on this Blender container.
+    #[serde(default)]
+    pub meshing_options: MeshingOptions,
 }
 
 /// Launch session payload passed via `--session-stdin`, `--session-file`, or CLI flags.
@@ -214,7 +285,8 @@ pub struct SessionConfig {
     pub translation_file: Option<PathBuf>,
     pub ui_scale: f32,
     pub theme: ThemePalette,
-    pub enable_animated_textures: bool,
+    /// Default meshing & shading options for newly created containers (seeded from host preferences).
+    pub meshing_options: MeshingOptions,
     /// Existing Blender containers bound to this world available for in-place updates.
     pub targets: Vec<TargetContainer>,
     /// Optional container ID initially bound when launching from an existing Blender container.
@@ -234,7 +306,7 @@ impl Default for SessionConfig {
             translation_file: None,
             ui_scale: 1.0,
             theme: ThemePalette::default(),
-            enable_animated_textures: false,
+            meshing_options: MeshingOptions::default(),
             targets: Vec::new(),
             active_target_id: None,
         }
@@ -251,6 +323,8 @@ pub enum SelectorMessage {
         dimension: String,
         min: [i32; 3],
         max: [i32; 3],
+        #[serde(default)]
+        meshing_options: MeshingOptions,
     },
     ApplyAndClose {
         #[serde(default)]
@@ -258,6 +332,8 @@ pub enum SelectorMessage {
         dimension: String,
         min: [i32; 3],
         max: [i32; 3],
+        #[serde(default)]
+        meshing_options: MeshingOptions,
     },
     Cancel,
 }
@@ -371,15 +447,47 @@ mod tests {
         assert_eq!(b.volume(), 2730);
         assert!(!b.is_oversized());
 
-        // Yefira `SelectionBox.presetAbove(base, 16)` parity: half = (16 - 1) / 2 = 7.
-        let p = SelectionBox::preset_above("overworld", [100, 64, -50], 16);
-        assert_eq!(p.min, [93, 64, -57]);
-        assert_eq!(p.max, [108, 79, -42]);
-        assert_eq!(p.size(), [16, 16, 16]);
+        // Default preset matches initial world open: 49x49x49 anchored [-24..+24, -8..+40, -24..+24].
+        let p = SelectionBox::preset_default("overworld", [100, 64, -50]);
+        assert_eq!(p.min, [76, 56, -74]);
+        assert_eq!(p.max, [124, 104, -26]);
+        assert_eq!(p.size(), [49, 49, 49]);
+
+        // Even near world ceiling (Y=318), preset keeps full 49-block height instead of flattening.
+        let top = SelectionBox::preset_default("overworld", [0, 318, 0]);
+        assert_eq!(top.min[1], 272);
+        assert_eq!(top.max[1], 320);
+        assert_eq!(top.size(), [49, 49, 49]);
+
+        // Region grid counting matches `mtk-save::region_range`.
+        let opts = MeshingOptions {
+            region_chunks: 4,
+            ..Default::default()
+        };
+        assert_eq!(opts.region_grid_counts(&p), Some((1, 2, 2)));
+        assert_eq!(
+            MeshingOptions {
+                region_chunks: 0,
+                ..Default::default()
+            }
+            .region_grid_counts(&p),
+            None
+        );
     }
 
     #[test]
     fn session_config_and_theme_roundtrip_json() {
+        let custom_opts = MeshingOptions {
+            weld_mode: "per_vertex".to_string(),
+            region_chunks: 2,
+            enable_ao: false,
+            mesh_fluids: true,
+            origin_centered: false,
+            enable_ctm: false,
+            enable_animated_textures: true,
+            smooth_biome_blend: false,
+            enable_greedy_meshing: true,
+        };
         let cfg = SessionConfig {
             world_dir: PathBuf::from("/tmp/world"),
             cache_path: Some(PathBuf::from("/tmp/cache.mtkcache")),
@@ -391,13 +499,14 @@ mod tests {
             translation_file: Some(PathBuf::from("/tmp/zh_HANS.json")),
             ui_scale: 1.25,
             theme: ThemePalette::default(),
-            enable_animated_textures: true,
+            meshing_options: custom_opts.clone(),
             targets: vec![TargetContainer {
                 id: "save-uuid-1".to_string(),
                 name: "Castle_Save".to_string(),
                 dimension: "overworld".to_string(),
                 min: [-16, 32, -16],
                 max: [16, 96, 16],
+                meshing_options: custom_opts.clone(),
             }],
             active_target_id: Some("save-uuid-1".to_string()),
         };
@@ -405,13 +514,14 @@ mod tests {
         let parsed: SessionConfig = serde_json::from_str(&raw).expect("deserialize");
         assert_eq!(parsed.dimension.as_deref(), Some("the_nether"));
         assert_eq!(parsed.skin_cache_dir, Some(PathBuf::from("/tmp/skins")));
-        assert!(parsed.enable_animated_textures);
+        assert_eq!(parsed.meshing_options, custom_opts);
         assert_eq!(parsed.initial_selection, Some([-16, 32, -16, 16, 96, 16]));
         assert_eq!(
             parsed.translation_file,
             Some(PathBuf::from("/tmp/zh_HANS.json"))
         );
         assert_eq!(parsed.targets.len(), 1);
+        assert_eq!(parsed.targets[0].meshing_options, custom_opts);
         assert_eq!(parsed.active_target_id.as_deref(), Some("save-uuid-1"));
         assert_eq!(parsed.theme, ThemePalette::default());
     }
@@ -421,6 +531,12 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let addr = listener.local_addr().expect("addr").to_string();
 
+        let expected_opts = MeshingOptions {
+            region_chunks: 8,
+            enable_ctm: false,
+            ..Default::default()
+        };
+        let server_opts = expected_opts.clone();
         let server = thread::spawn(move || {
             let (mut sock, _) = listener.accept().expect("accept");
             let mut reader = BufReader::new(sock.try_clone().expect("clone"));
@@ -434,6 +550,7 @@ mod tests {
                     dimension: "overworld".to_string(),
                     min: [0, 60, 0],
                     max: [15, 75, 15],
+                    meshing_options: server_opts,
                 }
             );
             let reply = serde_json::to_string(&HostMessage::SyncStatus {
@@ -451,6 +568,7 @@ mod tests {
             dimension: "overworld".to_string(),
             min: [0, 60, 0],
             max: [15, 75, 15],
+            meshing_options: expected_opts,
         });
 
         let mut received = Vec::new();

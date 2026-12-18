@@ -28,8 +28,8 @@ use winit::window::{Window, WindowAttributes, WindowId};
 
 use camera::{OrbitAnchor, SelectorCamera, WHEEL_ZOOM_FACTOR};
 use chunk_stream::{
-    ChunkStreamer, SelectorAssets, StreamViewParams, StreamedTilePayload, StreamerAssets,
-    DETAIL_RADIUS_CHUNKS,
+    ChunkStreamer, PreviewRemeshFlags, SelectorAssets, StreamViewParams, StreamedTilePayload,
+    StreamerAssets, DETAIL_RADIUS_CHUNKS, TILE_BLOCKS,
 };
 use protocol::{HostMessage, IpcBridge, SelectionBox, SelectorMessage, SessionConfig};
 use render::SelectorRenderer;
@@ -117,8 +117,9 @@ fn load_session_config(args: CliArgs) -> Result<SessionConfig, String> {
         cfg.translation_file = Some(tr_file);
     }
     if args.animated_textures {
-        cfg.enable_animated_textures = true;
+        cfg.meshing_options.enable_animated_textures = true;
     }
+    cfg.meshing_options = cfg.meshing_options.normalized();
 
     if cfg.world_dir.as_os_str().is_empty() {
         return Err("Missing world directory (--world or --session-stdin / --session-file)".into());
@@ -139,6 +140,8 @@ struct SelectorApp {
     renderer: Option<SelectorRenderer>,
     egui_ctx: egui::Context,
     egui_state: Option<egui_winit::State>,
+    /// Exact central 3D viewport rect in `egui` points (excluding top bar, status bar, and side panel).
+    viewport_rect: egui::Rect,
     modifiers: ModifiersState,
     pressed_keys: HashSet<KeyCode>,
     cursor_pos: (f32, f32),
@@ -154,7 +157,7 @@ struct SelectorApp {
     last_scroll_depth: Option<((f32, f32), Instant)>,
     start_time: Instant,
     last_frame_time: Instant,
-    last_animated_textures: bool,
+    last_preview_flags: PreviewRemeshFlags,
 }
 
 impl SelectorApp {
@@ -214,9 +217,17 @@ impl SelectorApp {
             .and_then(|addr| IpcBridge::connect(addr).ok());
 
         let mut assets = SelectorAssets::load_from_cache(config.cache_path.as_deref());
-        let initial_anim = config.enable_animated_textures;
+        let state = SelectorState::new(
+            config,
+            level_data,
+            dimensions,
+            players,
+            initial_dim,
+            initial_selection,
+        );
+        let initial_preview_flags = PreviewRemeshFlags::from_options(&state.meshing_options);
         let streamer = ChunkStreamer::spawn(
-            config.world_dir.clone(),
+            state.config.world_dir.clone(),
             StreamerAssets {
                 model_db: assets.model_db.clone(),
                 atlas_map: assets.atlas_map.clone(),
@@ -225,19 +236,10 @@ impl SelectorApp {
                 ctm_solver: assets.ctm_solver.clone(),
                 painting_variants: assets.painting_variants.clone(),
                 banner_baker: assets.banner_baker.take(),
-                skin_cache_dir: config.skin_cache_dir.clone(),
+                skin_cache_dir: state.config.skin_cache_dir.clone(),
                 target_data_version: assets.target_data_version,
-                enable_animated_textures: initial_anim,
+                preview_flags: initial_preview_flags,
             },
-        );
-
-        let state = SelectorState::new(
-            config,
-            level_data,
-            dimensions,
-            players,
-            initial_dim,
-            initial_selection,
         );
         camera.set_mode(state.view_mode);
 
@@ -255,6 +257,7 @@ impl SelectorApp {
             renderer: None,
             egui_ctx,
             egui_state: None,
+            viewport_rect: egui::Rect::NOTHING,
             modifiers: ModifiersState::default(),
             pressed_keys: HashSet::new(),
             cursor_pos: (0.0, 0.0),
@@ -266,7 +269,7 @@ impl SelectorApp {
             last_scroll_depth: None,
             start_time: Instant::now(),
             last_frame_time: Instant::now(),
-            last_animated_textures: initial_anim,
+            last_preview_flags: initial_preview_flags,
         })
     }
 
@@ -276,6 +279,17 @@ impl SelectorApp {
             .map(|w| w.scale_factor() as f32)
             .unwrap_or(1.0)
             .max(1.0)
+    }
+
+    /// Returns `true` when the mouse pointer is over any `egui` UI region (docked top/bottom/side
+    /// panels, scroll areas, popups, dropdown menus, or floating windows), guaranteeing that UI
+    /// scrolling and clicks never leak into the 3D viewport camera or gizmos.
+    fn is_cursor_over_ui(&self) -> bool {
+        if self.egui_ctx.is_pointer_over_area() || self.egui_ctx.wants_pointer_input() {
+            return true;
+        }
+        let ppp = self.egui_ctx.pixels_per_point().max(1.0);
+        !is_point_in_3d_viewport(self.cursor_pos, ppp, self.viewport_rect)
     }
 
     fn cursor_ndc(&self) -> Option<(f32, f32)> {
@@ -358,13 +372,106 @@ impl SelectorApp {
         )
     }
 
-    fn create_preset_at_cursor_or_pivot(&mut self) {
-        let base = self.state.hovered_block.unwrap_or([
-            self.camera.target.x.floor() as i32,
-            (self.camera.target.y.floor() as i32).clamp(-64, 304),
-            self.camera.target.z.floor() as i32,
-        ]);
-        self.state.create_preset_box(base, 16);
+    /// Samples a loaded tile heightmap at `(world_x, world_z)`, clamping to `y_clip_max` when active.
+    fn sample_loaded_surface_y(&self, world_x: i32, world_z: i32) -> Option<i32> {
+        let tx = world_x.div_euclid(TILE_BLOCKS);
+        let tz = world_z.div_euclid(TILE_BLOCKS);
+        let mut y = self
+            .streamer
+            .heightmaps
+            .get(&(tx, tz))?
+            .sample(world_x, world_z)?;
+        if self.state.y_clip_enabled {
+            y = y.min(self.state.y_clip_max);
+        }
+        Some(y)
+    }
+
+    /// Picks the terrain surface block at the center of the 3D viewport (excluding UI panels).
+    fn pick_viewport_center_block(&self) -> Option<[i32; 3]> {
+        let renderer = self.renderer.as_ref()?;
+        let (w, h) = renderer.size();
+        if w == 0 || h == 0 {
+            return None;
+        }
+        let scale = self.scale_factor();
+        let (center_x, center_y) = if self.viewport_rect.is_positive() {
+            let ppp = self.egui_ctx.pixels_per_point().max(1.0);
+            let c = self.viewport_rect.center();
+            (c.x * ppp, c.y * ppp)
+        } else {
+            let panel_w_px = 268.0 * scale;
+            (
+                ((w as f32 - panel_w_px).max(w as f32 * 0.5)) * 0.5,
+                (h as f32) * 0.5,
+            )
+        };
+        if let Some(pos) = renderer.pick_world_pos_from_depth(center_x, center_y, scale) {
+            return Some([
+                pos.x.floor() as i32,
+                (pos.y - 0.05).floor() as i32,
+                pos.z.floor() as i32,
+            ]);
+        }
+        let ndc_x = (center_x / w as f32) * 2.0 - 1.0;
+        let ndc_y = 1.0 - (center_y / h as f32) * 2.0;
+        let ray = self.camera.screen_to_ray(ndc_x, ndc_y, renderer.aspect());
+        let y_clip = self.state.y_clip_enabled.then_some(self.state.y_clip_max);
+        self.streamer.raycast_surface(ray, 512.0, y_clip)
+    }
+
+    /// Creates the default 49×49×49 preset box (matching initial world open) grounded on visible
+    /// terrain — never buried underground or flattened to a 1-block sheet.
+    fn create_default_preset(&mut self, prefer_cursor: bool) {
+        let mut anchor = if prefer_cursor {
+            self.state.hovered_block.or_else(|| {
+                (!self.egui_ctx.is_pointer_over_area())
+                    .then(|| self.pick_cursor_surface_world())
+                    .flatten()
+                    .map(|p| {
+                        [
+                            p.x.floor() as i32,
+                            (p.y - 0.05).floor() as i32,
+                            p.z.floor() as i32,
+                        ]
+                    })
+            })
+        } else {
+            None
+        };
+
+        if anchor.is_none() {
+            anchor = self.pick_viewport_center_block();
+        }
+        if anchor.is_none() {
+            let tx = self.camera.target.x.floor() as i32;
+            let tz = self.camera.target.z.floor() as i32;
+            if let Some(sy) = self.sample_loaded_surface_y(tx, tz) {
+                anchor = Some([tx, sy, tz]);
+            }
+        }
+        let mut base = anchor.unwrap_or_else(|| {
+            if let Some(player) = self
+                .state
+                .players
+                .iter()
+                .find(|p| p.dimension == self.state.dimension)
+                .or_else(|| self.state.players.first())
+            {
+                [
+                    player.position[0].floor() as i32,
+                    player.position[1].floor() as i32,
+                    player.position[2].floor() as i32,
+                ]
+            } else {
+                let sp = self.state.level_data.spawn;
+                [sp.x, sp.y, sp.z]
+            }
+        });
+        if self.state.y_clip_enabled {
+            base[1] = base[1].min(self.state.y_clip_max);
+        }
+        self.state.create_default_preset_box(base);
     }
 
     fn focus_active_selection(&mut self) {
@@ -388,6 +495,7 @@ impl SelectorApp {
                     sel.dimension = self.state.dimension.clone();
                     sel.normalize();
                     let target_id = self.state.bound_target_id.clone();
+                    let meshing_options = self.state.meshing_options.clone().normalized();
                     if let Some(ref ipc) = self.ipc {
                         self.state.host_busy = true;
                         ipc.send(SelectorMessage::Apply {
@@ -395,6 +503,7 @@ impl SelectorApp {
                             dimension: sel.dimension.clone(),
                             min: sel.min,
                             max: sel.max,
+                            meshing_options,
                         });
                     } else if let Ok(line) = serde_json::to_string(sel) {
                         println!("{line}");
@@ -406,12 +515,14 @@ impl SelectorApp {
                     sel.dimension = self.state.dimension.clone();
                     sel.normalize();
                     let target_id = self.state.bound_target_id.clone();
+                    let meshing_options = self.state.meshing_options.clone().normalized();
                     if let Some(ref ipc) = self.ipc {
                         ipc.send(SelectorMessage::ApplyAndClose {
                             target_id,
                             dimension: sel.dimension.clone(),
                             min: sel.min,
                             max: sel.max,
+                            meshing_options,
                         });
                     } else if let Ok(line) = serde_json::to_string(sel) {
                         println!("{line}");
@@ -429,7 +540,7 @@ impl SelectorApp {
                 self.state.clear_selection();
             }
             UiAction::CreatePresetBox => {
-                self.create_preset_at_cursor_or_pivot();
+                self.create_default_preset(false);
             }
             UiAction::FocusBox => {
                 self.focus_active_selection();
@@ -542,8 +653,9 @@ impl SelectorApp {
                 renderer.voxel_pass.clear_tiles();
             }
         }
-        if self.state.config.enable_animated_textures != self.last_animated_textures {
-            self.last_animated_textures = self.state.config.enable_animated_textures;
+        let current_preview_flags = PreviewRemeshFlags::from_options(&self.state.meshing_options);
+        if current_preview_flags != self.last_preview_flags {
+            self.last_preview_flags = current_preview_flags;
             if let Some(ref mut renderer) = self.renderer {
                 renderer.voxel_pass.clear_near_tiles();
             }
@@ -577,7 +689,7 @@ impl SelectorApp {
                 top_down_ortho,
                 ortho_half_height: ortho_hh,
                 y_clip,
-                enable_animated_textures: self.state.config.enable_animated_textures,
+                preview_flags: current_preview_flags,
             });
 
             // Upload up to 128 lightweight tiles/caps per frame so Y-Clip slider updates feel instant.
@@ -635,9 +747,12 @@ impl SelectorApp {
         };
         let raw_input = egui_state.take_egui_input(window);
         let mut pending_action = UiAction::None;
+        let mut next_viewport_rect = self.viewport_rect;
         let full_output = self.egui_ctx.run(raw_input, |ctx| {
             pending_action = ui::draw_ui(ctx, &mut self.state, &self.camera);
+            next_viewport_rect = ctx.available_rect();
         });
+        self.viewport_rect = next_viewport_rect;
         egui_state.handle_platform_output(window, full_output.platform_output.clone());
         let pixels_per_point = egui_winit::egui::Context::pixels_per_point(&self.egui_ctx);
 
@@ -739,6 +854,7 @@ impl ApplicationHandler for SelectorApp {
                 egui_consumed = resp.consumed;
             }
         }
+        let ui_blocked = egui_consumed || self.is_cursor_over_ui();
 
         match event {
             WindowEvent::CloseRequested => {
@@ -759,6 +875,7 @@ impl ApplicationHandler for SelectorApp {
                 self.last_scroll_depth = None;
                 self.last_cursor_pos = None;
                 self.pressed_keys.clear();
+                self.state.cancel_active_gesture();
             }
             WindowEvent::CursorLeft { .. } => {
                 if self.nav_drag == NavDragMode::None {
@@ -856,7 +973,7 @@ impl ApplicationHandler for SelectorApp {
                                 hit.z.floor() as i32,
                             ];
                         }
-                    } else if !egui_consumed {
+                    } else if !ui_blocked {
                         self.state.hovered_handle = self.pick_current_gizmo();
                         let should_hover_block = self.state.hovered_handle.is_none()
                             && self.state.selection.is_none()
@@ -878,7 +995,7 @@ impl ApplicationHandler for SelectorApp {
                 let pressed = state == ElementState::Pressed;
                 match button {
                     MouseButton::Middle => {
-                        if pressed && !egui_consumed {
+                        if pressed && !ui_blocked {
                             self.camera.cancel_transition();
                             self.last_scroll_depth = None;
                             self.orbit_anchor = None;
@@ -917,21 +1034,23 @@ impl ApplicationHandler for SelectorApp {
                         }
                     }
                     MouseButton::Right => {
-                        if pressed && !egui_consumed {
-                            // Yefira parity: RMB cancels active box-create or gizmo drag first!
+                        if pressed {
+                            // Yefira parity: RMB cancels any active box-create or gizmo drag anywhere.
                             if self.state.cancel_active_gesture() {
                                 return;
                             }
-                            self.camera.cancel_transition();
-                            self.last_scroll_depth = None;
-                            self.last_cursor_pos = Some(self.cursor_pos);
-                            self.nav_drag = NavDragMode::Fly;
+                            if !ui_blocked {
+                                self.camera.cancel_transition();
+                                self.last_scroll_depth = None;
+                                self.last_cursor_pos = Some(self.cursor_pos);
+                                self.nav_drag = NavDragMode::Fly;
+                            }
                         } else if !pressed && self.nav_drag == NavDragMode::Fly {
                             self.nav_drag = NavDragMode::None;
                         }
                     }
                     MouseButton::Left => {
-                        if pressed && !egui_consumed {
+                        if pressed && !ui_blocked {
                             // Guard against accidental LMB clicks during viewport navigation
                             // (e.g. Shift+MMB pan) or while holding the Shift pan modifier.
                             if !can_begin_lmb_viewport_action(
@@ -988,11 +1107,12 @@ impl ApplicationHandler for SelectorApp {
                                 }
                             } else if let Some(bc) = self.state.box_create.take() {
                                 let mut created = bc.preview_box(&self.state.dimension);
-                                // If dragging flat on the same Y level in top-down ortho, give a sensible 16-block height.
-                                if created.min[1] == created.max[1]
-                                    && self.state.view_mode == ViewMode::TopDownOrtho
-                                {
-                                    created.max[1] = (created.min[1] + 15).min(320);
+                                // Whenever dragging flat on the same Y level (3D Perspective or Top-Down Ortho),
+                                // expand vertically by 16 blocks so we never create a 1-block flat sheet.
+                                if created.min[1] == created.max[1] {
+                                    let min_y = created.min[1].clamp(-64, 320 - 15);
+                                    created.min[1] = min_y;
+                                    created.max[1] = min_y + 15;
                                 }
                                 self.state.set_selection(created);
                             }
@@ -1001,7 +1121,7 @@ impl ApplicationHandler for SelectorApp {
                     _ => {}
                 }
             }
-            WindowEvent::MouseWheel { delta, .. } if !egui_consumed => {
+            WindowEvent::MouseWheel { delta, .. } if !ui_blocked => {
                 if let Some(steps) =
                     normalize_wheel_steps(delta, self.scale_factor(), self.modifiers.shift_key())
                 {
@@ -1010,7 +1130,7 @@ impl ApplicationHandler for SelectorApp {
                     self.zoom_at_cursor(factor);
                 }
             }
-            WindowEvent::PinchGesture { delta, .. } if !egui_consumed => {
+            WindowEvent::PinchGesture { delta, .. } if !ui_blocked => {
                 if delta.is_finite() && delta.abs() > 1e-5 {
                     self.camera.cancel_transition();
                     let factor = (-(delta as f32)).exp().clamp(0.75, 1.33);
@@ -1042,12 +1162,12 @@ impl ApplicationHandler for SelectorApp {
                             KeyCode::KeyY if cmd_or_ctrl => {
                                 self.state.redo();
                             }
-                            // Yefira shortcuts: X = Clear, C = 16x16x16 Preset, V = Focus
+                            // Yefira shortcuts: X = Clear, C = Default Preset, V = Focus
                             KeyCode::KeyX if !cmd_or_ctrl => {
                                 self.state.clear_selection();
                             }
                             KeyCode::KeyC if !cmd_or_ctrl => {
-                                self.create_preset_at_cursor_or_pivot();
+                                self.create_default_preset(true);
                             }
                             KeyCode::KeyV | KeyCode::KeyF | KeyCode::Home if !cmd_or_ctrl => {
                                 self.focus_active_selection();
@@ -1112,6 +1232,22 @@ fn main() {
     }
 }
 
+/// Returns whether physical pixel coordinate `cursor_px` falls inside the central 3D viewport rect
+/// (expressed in `egui` logical points via `pixels_per_point`).
+#[inline]
+fn is_point_in_3d_viewport(
+    cursor_px: (f32, f32),
+    pixels_per_point: f32,
+    viewport_rect: egui::Rect,
+) -> bool {
+    if !viewport_rect.is_positive() {
+        return true;
+    }
+    let ppp = pixels_per_point.max(1.0);
+    let pt = egui::pos2(cursor_px.0 / ppp, cursor_px.1 / ppp);
+    viewport_rect.contains(pt)
+}
+
 /// Returns whether a viewport LMB press is allowed to start a Gizmo drag or box-create gesture.
 /// Blocked whenever a camera navigation drag is active or `Shift` (pan modifier) is held.
 #[inline]
@@ -1173,6 +1309,22 @@ mod tests {
         assert!(!can_begin_lmb_viewport_action(NavDragMode::Orbit, false));
         assert!(!can_begin_lmb_viewport_action(NavDragMode::Zoom, false));
         assert!(!can_begin_lmb_viewport_action(NavDragMode::Fly, false));
+    }
+
+    #[test]
+    fn viewport_hit_test_separates_3d_canvas_from_docked_ui_panels() {
+        // 1360x860 logical window with 34pt top bar, 26pt status bar, and 268pt right side panel.
+        let vp = egui::Rect::from_min_max(egui::pos2(0.0, 34.0), egui::pos2(1092.0, 834.0));
+        // Retina 2x with 1.25x Blender ui_scale => pixels_per_point = 2.5
+        let ppp = 2.5;
+        // Center of 3D canvas: (500, 400) pt -> (1250, 1000) px
+        assert!(is_point_in_3d_viewport((1250.0, 1000.0), ppp, vp));
+        // Inside right side panel: (1150, 400) pt -> (2875, 1000) px
+        assert!(!is_point_in_3d_viewport((2875.0, 1000.0), ppp, vp));
+        // Inside top bar: (500, 20) pt -> (1250, 50) px
+        assert!(!is_point_in_3d_viewport((1250.0, 50.0), ppp, vp));
+        // Inside bottom status bar: (500, 850) pt -> (1250, 2125) px
+        assert!(!is_point_in_3d_viewport((1250.0, 2125.0), ppp, vp));
     }
 
     #[test]

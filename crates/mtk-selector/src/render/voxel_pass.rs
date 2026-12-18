@@ -28,8 +28,14 @@ const MAX_NEAR_TILES: usize = 320;
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub struct CameraUniform {
     pub view_proj: [[f32; 4]; 4],
-    /// `[y_clip_enabled, y_clip_max + 1.0, top_down_only, 1.0]`
+    /// `[y_clip_enabled, y_clip_max + 1.0, top_down_only, anim_elapsed_secs]`
     pub flags: [f32; 4],
+    /// `[ao_enabled (0/1), region_step_blocks (0 or 16..=256), has_active_sel (0/1), 0.0]`
+    pub preview_flags: [f32; 4],
+    /// Continuous world-space AABB min of active selection `[x, y, z, 0.0]`
+    pub sel_min: [f32; 4],
+    /// Continuous world-space AABB max of active selection `[x+1, y+1, z+1, 0.0]`
+    pub sel_max: [f32; 4],
 }
 
 #[repr(C)]

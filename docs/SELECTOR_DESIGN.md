@@ -100,15 +100,15 @@ flowchart LR
 ### 3.5 主题透传与 IPC 通信协议
 - **启动输入（`SessionConfig` JSON）**：
   - 通过 `--session-file <path>` 或 `--session-stdin` 传入，也可通过独立 CLI 参数 `--world <dir> --cache <path>` 直接运行。
-  - 包含：`world_dir`, `cache_path`, `skin_cache_dir`, `dimension`, `initial_selection` (`Option<[i32; 6]>`), `ipc_addr` (`Option<String>`), `translation_file` (`Option<PathBuf>`), `ui_scale`, `theme` (`ThemePalette`), `enable_animated_textures`。
+  - 包含：`world_dir`, `cache_path`, `skin_cache_dir`, `dimension`, `initial_selection` (`Option<[i32; 6]>`), `ipc_addr` (`Option<String>`), `translation_file` (`Option<PathBuf>`), `ui_scale`, `theme` (`ThemePalette`), `meshing_options` (`MeshingOptions`), `targets` (`Vec<TargetContainer>`), `active_target_id`。
 - **IPC 消息（JSON Lines over Localhost TCP）**：
   - Selector → Host：
-    - `{"type":"apply","target_id":null|"<save_uuid>","dimension":"overworld","min":[...],"max":[...]}`（`target_id = null` 时新建容器并自动绑定；`Some(uuid)` 时原地更新对应容器，窗口保持开启）
-    - `{"type":"apply_and_close","target_id":null|"<save_uuid>","dimension":"overworld","min":[...],"max":[...]}`（新建或更新容器并关闭窗口）
+    - `{"type":"apply","target_id":null|"<save_uuid>","dimension":"overworld","min":[...],"max":[...],"meshing_options":{...}}`（`target_id = null` 时新建容器并自动绑定；`Some(uuid)` 时原地更新对应容器的选区边界与网格/着色参数，窗口保持开启）
+    - `{"type":"apply_and_close","target_id":null|"<save_uuid>","dimension":"overworld","min":[...],"max":[...],"meshing_options":{...}}`（新建或更新容器并关闭窗口）
     - `{"type":"cancel"}`（用户取消，无副作用关闭）
   - Host → Selector（双向状态同步）：
     - `{"type":"sync_status","busy":true|false,"message":"..."}`（用于同步期间在主按钮上显示状态反馈）
-    - `{"type":"targets_updated","targets":[...],"active_target_id":null|"<save_uuid>"}`（Blender 场景内同存档容器增/删/改名或异步新建容器落地后实时推送，驱动目标容器下拉列表与「导入 / 更新」按钮状态机）
+    - `{"type":"targets_updated","targets":[...],"active_target_id":null|"<save_uuid>"}`（Blender 场景内同存档容器增/删/改名或异步新建容器落地后实时推送，每个容器携带独立 `meshing_options`；下拉切换容器立即自动切至目标选区与参数，其他同维度容器在视口中显示为灰色参考框）
 
 ---
 
@@ -118,8 +118,8 @@ flowchart LR
    - 新增 `use_3d_selector_ui: BoolProperty(default=True)`（默认开启 3D 选区器）。
 2. **导入存档对话框（`operators/save/op_import_save.py`）**：
    - 新增 `use_selector_ui: BoolProperty`（`invoke()` 时默认继承全局偏好设置）。
-   - 勾选时隐藏手动坐标输入控件，点击确认后启动 `mtk-selector` 并在 Blender 注册非阻塞 `bpy.app.timers` 监听 IPC `Apply` / `ApplyAndClose`。
-   - 取消勾选时显示原有手动 `Dimension` / `Min Coordinate` / `Max Coordinate` 输入控件，走直接导入流程。
+   - 勾选时隐藏手动坐标输入与「网格生成与着色选项」，统一交由 3D 选区器按容器粒度实时预览与调整；点击确认后启动 `mtk-selector` 并在 Blender 注册非阻塞 `bpy.app.timers` 监听 IPC `Apply` / `ApplyAndClose`。
+   - 取消勾选时显示原有手动 `Dimension` / `Min Coordinate` / `Max Coordinate` 与「网格生成与着色选项」，走直接导入流程。
 3. **存档容器面板（`ui/panel_save.py`）**：
    - 在 `MOZI_PT_save_container_*` 及侧边栏 `MOZI_PT_view3d_save_container` 提供 **`Open 3D Selector`** 按钮，传入当前容器的 `world_dir`、`dimension`、`min_coord`、`max_coord` 与 `save_uuid`；收到 `Apply` 后原地刷新对应容器网格。
 

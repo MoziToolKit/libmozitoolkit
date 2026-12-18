@@ -133,200 +133,216 @@ pub fn draw_side_panel(ctx: &egui::Context, state: &mut SelectorState) -> UiActi
     egui::SidePanel::right("selector_side_panel")
         .frame(panel_frame)
         .resizable(false)
-        .exact_width(256.0)
+        .exact_width(268.0)
         .show(ctx, |ui| {
-            ui.add_space(4.0);
-            ui.heading(state.tr.get("panel.title", "3D Selection"));
-            ui.separator();
-
-            // Quick Yefira-aligned selection actions: Clear (X) & Preset 16³ (C)
-            ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(
-                        state.selection.is_some(),
-                        egui::Button::new(state.tr.get("panel.clear", "× Clear (X)")),
-                    )
-                    .on_hover_text(state.tr.get(
-                        "panel.clear_tip",
-                        "Clear active selection to freely LMB-drag a new box (undoable with Ctrl+Z)",
-                    ))
-                    .clicked()
-                {
-                    action = UiAction::ClearSelection;
-                }
-                if ui
-                    .button(state.tr.get("panel.preset", "+ 16³ Preset (C)"))
-                    .on_hover_text(state.tr.get(
-                        "panel.preset_tip",
-                        "Create a 16x16x16 preset selection box at hovered block or camera focus",
-                    ))
-                    .clicked()
-                {
-                    action = UiAction::CreatePresetBox;
-                }
-            });
-
-            ui.add_space(4.0);
-
-            if let Some(ref mut sel) = state.selection {
-                let mut edited_done = false;
-                ui.label(RichText::new(state.tr.get("panel.min_block", "Min Block")).strong());
-                edited_done |= draw_xyz_row(ui, &mut sel.min, &theme);
-
-                ui.add_space(4.0);
-                ui.label(RichText::new(state.tr.get("panel.max_block", "Max Block")).strong());
-                edited_done |= draw_xyz_row(ui, &mut sel.max, &theme);
-
-                if edited_done {
-                    state.commit_selection();
-                }
-
-                if let Some(ref sel) = state.selection {
-                    ui.add_space(6.0);
-                    let [dx, dy, dz] = sel.size();
-                    let vol = sel.volume();
-                    let oversized = sel.is_oversized();
-                    let vol_color = if oversized {
-                        Color32::from_rgb(255, 68, 68)
-                    } else {
-                        Color32::from_rgb(85, 255, 255)
-                    };
-                    ui.label(
-                        RichText::new(format!(
-                            "{}: {} × {} × {}",
-                            state.tr.get("panel.size", "Size"),
-                            dx,
-                            dy,
-                            dz
-                        ))
-                        .color(vol_color),
-                    );
-                    ui.label(
-                        RichText::new(format!(
-                            "{}: {} {}",
-                            state.tr.get("panel.volume", "Volume"),
-                            format_thousands(vol),
-                            state.tr.get("panel.blocks_unit", "blocks")
-                        ))
-                        .color(vol_color),
-                    );
-                    if oversized {
-                        ui.label(
-                            RichText::new(state.tr.get(
-                                "panel.oversized_warn",
-                                "⚠ Large selection; sync may take longer",
-                            ))
-                            .small()
-                            .color(Color32::from_rgb(255, 68, 68)),
-                        );
-                    }
-                }
-            } else {
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(state.tr.get("panel.no_selection", "No active selection"))
-                        .strong()
-                        .color(Color32::from_rgb(255, 255, 85)),
-                );
-                ui.small(state.tr.get(
-                    "panel.no_selection_hint",
-                    "• Hold LMB and drag on terrain to select\n• Press C for a 16x16x16 preset box\n• Press Ctrl+Z to restore previous box",
-                ));
-                if let Some([bx, by, bz]) = state.hovered_block {
-                    ui.add_space(2.0);
-                    ui.small(
-                        RichText::new(format!(
-                            "{}: ({bx}, {by}, {bz})",
-                            state.tr.get("panel.hovered_block", "Hovered")
-                        ))
-                        .color(Color32::from_rgb(0, 255, 238)),
-                    );
-                }
-            }
-
-            ui.separator();
-
-            // Undo / Redo / Reset history controls
-            ui.label(RichText::new(state.tr.get("panel.history", "History")).strong());
-            ui.horizontal(|ui| {
-                let can_undo = state.history.can_undo();
-                let can_redo = state.history.can_redo();
-                let can_reset = state.history.is_modified();
-                if ui
-                    .add_enabled(
-                        can_undo,
-                        egui::Button::new(state.tr.get("panel.undo", "↩ Undo")),
-                    )
-                    .on_hover_text("Ctrl+Z / Cmd+Z")
-                    .clicked()
-                {
-                    state.undo();
-                }
-                if ui
-                    .add_enabled(
-                        can_redo,
-                        egui::Button::new(state.tr.get("panel.redo", "↪ Redo")),
-                    )
-                    .on_hover_text("Ctrl+Shift+Z")
-                    .clicked()
-                {
-                    state.redo();
-                }
-                if ui
-                    .add_enabled(
-                        can_reset,
-                        egui::Button::new(state.tr.get("panel.reset", "Reset")),
-                    )
-                    .clicked()
-                {
-                    state.reset_selection();
-                }
-            });
-
-            // Optional Yefira selection helper if file exists
-            if state
-                .config
-                .world_dir
-                .join(mtk_save::YEFIRA_SELECTION_FILENAME)
-                .is_file()
-            {
-                ui.add_space(4.0);
-                if ui
-                    .button(state.tr.get("panel.load_yefira", "Load Yefira Selection"))
-                    .clicked()
-                {
-                    action = UiAction::LoadYefira;
-                }
-            }
-
-            ui.separator();
-
-            // Optional animated textures toggle (disabled by default for maximum viewport throughput)
-            ui.checkbox(
-                &mut state.config.enable_animated_textures,
-                state.tr.get("panel.animated_textures", "Animated Textures"),
-            )
-            .on_hover_text(state.tr.get(
-                "panel.animated_textures_tip",
-                "Optionally animate water/lava/fire strip textures (off by default for performance)",
-            ));
-
-            ui.separator();
-
-            // Yefira-aligned controls cheat sheet
-            ui.collapsing(
-                state.tr.get("panel.controls_header", "Controls (Yefira-Aligned)"),
-                |ui| {
-                    ui.small(state.tr.get(
-                        "panel.controls_body",
-                        "• MMB Drag: Auto-Depth Orbit at Cursor\n• Shift+MMB: Pan\n• Ctrl+MMB / Scroll: Zoom to Cursor\n• RMB+WASD/QE: Fly\n• LMB Drag (when cleared): Create Box\n• LMB RGB Arrows: Resize / Move\n• RMB / ESC: Cancel Active Drag\n• X: Clear | C: 16³ Preset\n• V / F: Focus Box | T / Num7: Top Ortho\n• Ctrl+Z / Ctrl+Shift+Z: Undo / Redo",
-                    ));
-                },
-            );
-
-            // Explicit target container selector + Import/Update / & Close / Cancel pinned near bottom
             let can_apply = state.selection.is_some() && !state.host_busy;
             let is_bound = state.bound_target().is_some();
+            let bottom_reserve = if is_bound { 194.0 } else { 166.0 }
+                + if !state.status_message.is_empty() {
+                    18.0
+                } else {
+                    0.0
+                };
+            let scroll_max_h = (ui.available_height() - bottom_reserve).max(120.0);
+
+            egui::ScrollArea::vertical()
+                .id_salt("selector_side_scroll")
+                .max_height(scroll_max_h)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.add_space(4.0);
+                    ui.heading(state.tr.get("panel.title", "3D Selection"));
+                    ui.separator();
+
+                    // Quick selection actions: Clear (X) & Default Preset (C)
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(
+                                state.selection.is_some(),
+                                egui::Button::new(state.tr.get("panel.clear", "× Clear (X)")),
+                            )
+                            .on_hover_text(state.tr.get(
+                                "panel.clear_tip",
+                                "Clear active selection to freely LMB-drag a new box (undoable with Ctrl+Z)",
+                            ))
+                            .clicked()
+                        {
+                            action = UiAction::ClearSelection;
+                        }
+                        if ui
+                            .button(state.tr.get("panel.preset", "+ Default Preset (C)"))
+                            .on_hover_text(state.tr.get(
+                                "panel.preset_tip",
+                                "Create a 49×49×49 default selection box grounded at cursor or viewport center",
+                            ))
+                            .clicked()
+                        {
+                            action = UiAction::CreatePresetBox;
+                        }
+                    });
+
+                    ui.add_space(4.0);
+
+                    if let Some(ref mut sel) = state.selection {
+                        let mut edited_done = false;
+                        ui.label(
+                            RichText::new(state.tr.get("panel.min_block", "Min Block")).strong(),
+                        );
+                        edited_done |= draw_xyz_row(ui, &mut sel.min, &theme);
+
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(state.tr.get("panel.max_block", "Max Block")).strong(),
+                        );
+                        edited_done |= draw_xyz_row(ui, &mut sel.max, &theme);
+
+                        if edited_done {
+                            state.commit_selection();
+                        }
+
+                        if let Some(ref sel) = state.selection {
+                            ui.add_space(6.0);
+                            let [dx, dy, dz] = sel.size();
+                            let vol = sel.volume();
+                            let oversized = sel.is_oversized();
+                            let vol_color = if oversized {
+                                Color32::from_rgb(255, 68, 68)
+                            } else {
+                                Color32::from_rgb(85, 255, 255)
+                            };
+                            ui.label(
+                                RichText::new(format!(
+                                    "{}: {} × {} × {}",
+                                    state.tr.get("panel.size", "Size"),
+                                    dx,
+                                    dy,
+                                    dz
+                                ))
+                                .color(vol_color),
+                            );
+                            ui.label(
+                                RichText::new(format!(
+                                    "{}: {} {}",
+                                    state.tr.get("panel.volume", "Volume"),
+                                    format_thousands(vol),
+                                    state.tr.get("panel.blocks_unit", "blocks")
+                                ))
+                                .color(vol_color),
+                            );
+                            if oversized {
+                                ui.label(
+                                    RichText::new(state.tr.get(
+                                        "panel.oversized_warn",
+                                        "⚠ Large selection; sync may take longer",
+                                    ))
+                                    .small()
+                                    .color(Color32::from_rgb(255, 68, 68)),
+                                );
+                            }
+                        }
+                    } else {
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(
+                                state.tr.get("panel.no_selection", "No active selection"),
+                            )
+                            .strong()
+                            .color(Color32::from_rgb(255, 255, 85)),
+                        );
+                        ui.small(state.tr.get(
+                            "panel.no_selection_hint",
+                            "• Hold LMB and drag on terrain to select\n• Press C for a default 49×49×49 preset box\n• Press Ctrl+Z to restore previous box",
+                        ));
+                        if let Some([bx, by, bz]) = state.hovered_block {
+                            ui.add_space(2.0);
+                            ui.small(
+                                RichText::new(format!(
+                                    "{}: ({bx}, {by}, {bz})",
+                                    state.tr.get("panel.hovered_block", "Hovered")
+                                ))
+                                .color(Color32::from_rgb(0, 255, 238)),
+                            );
+                        }
+                    }
+
+                    ui.separator();
+
+                    // Undo / Redo / Reset history controls
+                    ui.label(RichText::new(state.tr.get("panel.history", "History")).strong());
+                    ui.horizontal(|ui| {
+                        let can_undo = state.history.can_undo();
+                        let can_redo = state.history.can_redo();
+                        let can_reset = state.history.is_modified();
+                        if ui
+                            .add_enabled(
+                                can_undo,
+                                egui::Button::new(state.tr.get("panel.undo", "↩ Undo")),
+                            )
+                            .on_hover_text("Ctrl+Z / Cmd+Z")
+                            .clicked()
+                        {
+                            state.undo();
+                        }
+                        if ui
+                            .add_enabled(
+                                can_redo,
+                                egui::Button::new(state.tr.get("panel.redo", "↪ Redo")),
+                            )
+                            .on_hover_text("Ctrl+Shift+Z")
+                            .clicked()
+                        {
+                            state.redo();
+                        }
+                        if ui
+                            .add_enabled(
+                                can_reset,
+                                egui::Button::new(state.tr.get("panel.reset", "Reset")),
+                            )
+                            .clicked()
+                        {
+                            state.reset_selection();
+                        }
+                    });
+
+                    // Optional Yefira selection helper if file exists
+                    if state
+                        .config
+                        .world_dir
+                        .join(mtk_save::YEFIRA_SELECTION_FILENAME)
+                        .is_file()
+                    {
+                        ui.add_space(4.0);
+                        if ui
+                            .button(state.tr.get("panel.load_yefira", "Load Yefira Selection"))
+                            .clicked()
+                        {
+                            action = UiAction::LoadYefira;
+                        }
+                    }
+
+                    ui.separator();
+
+                    // Per-container Meshing & Shading options (with live viewport preview where visual)
+                    draw_meshing_options_section(ui, state);
+
+                    ui.separator();
+
+                    // Yefira-aligned controls cheat sheet
+                    ui.collapsing(
+                        state
+                            .tr
+                            .get("panel.controls_header", "Controls (Yefira-Aligned)"),
+                        |ui| {
+                            ui.small(state.tr.get(
+                                "panel.controls_body",
+                                "• MMB Drag: Auto-Depth Orbit at Cursor\n• Shift+MMB: Pan\n• Ctrl+MMB / Scroll: Zoom to Cursor\n• RMB+WASD/QE: Fly\n• LMB Drag (when cleared): Create Box\n• LMB RGB Arrows: Resize / Move\n• RMB / ESC: Cancel Active Drag\n• X: Clear | C: Default Preset\n• V / F: Focus Box | T / Num7: Top Ortho\n• Ctrl+Z / Ctrl+Shift+Z: Undo / Redo",
+                            ));
+                        },
+                    );
+                    ui.add_space(4.0);
+                });
+
+            // Explicit target container selector + Import/Update / & Close / Cancel pinned near bottom
             ui.with_layout(
                 egui::Layout::bottom_up(egui::Align::Center).with_cross_justify(true),
                 |ui| {
@@ -597,7 +613,7 @@ fn draw_yefira_viewport_pill(ctx: &egui::Context, state: &SelectorState) {
         } else {
             state.tr.format(
                 "pill.selection",
-                "Selection: {sx}×{sy}×{sz} ({vol} blocks) [Drag Gizmo | X Clear | C 16³ Preset]",
+                "Selection: {sx}×{sy}×{sz} ({vol} blocks) [Drag Gizmo | X Clear | C Default Preset]",
                 &args,
             )
         };
@@ -618,7 +634,7 @@ fn draw_yefira_viewport_pill(ctx: &egui::Context, state: &SelectorState) {
         let bz_s = bz.to_string();
         let text = state.tr.format(
             "pill.hovered",
-            "Target Block: ({bx}, {by}, {bz}) [Hold LMB & Drag to select | C 16³ Preset]",
+            "Target Block: ({bx}, {by}, {bz}) [Hold LMB & Drag to select | C Default Preset]",
             &[
                 ("bx", bx_s.as_str()),
                 ("by", by_s.as_str()),
@@ -650,6 +666,181 @@ fn draw_yefira_viewport_pill(ctx: &egui::Context, state: &SelectorState) {
                         );
                     });
             });
+    }
+}
+
+fn draw_meshing_options_section(ui: &mut Ui, state: &mut SelectorState) {
+    let header = state
+        .tr
+        .get("panel.meshing_header", "Meshing & Shading")
+        .to_string();
+    egui::CollapsingHeader::new(RichText::new(header).strong())
+        .default_open(true)
+        .show(ui, |ui| {
+            let combo_w = (ui.available_width() - 4.0).max(120.0);
+
+            // 1. Weld Mode (export-only topology strategy)
+            ui.small(state.tr.get("panel.weld_mode", "Weld Mode"));
+            let weld_label = weld_mode_label(state, &state.meshing_options.weld_mode);
+            egui::ComboBox::from_id_salt("meshing_weld_mode_combo")
+                .selected_text(weld_label)
+                .width(combo_w)
+                .show_ui(ui, |ui| {
+                    for mode in crate::protocol::MeshingOptions::VALID_WELD_MODES {
+                        let lbl = weld_mode_label(state, mode);
+                        ui.selectable_value(
+                            &mut state.meshing_options.weld_mode,
+                            mode.to_string(),
+                            lbl,
+                        );
+                    }
+                });
+
+            ui.add_space(4.0);
+
+            // 2. Mesh Partitioning (live blue block-seam guides in viewport)
+            ui.small(state.tr.get("panel.region_chunks", "Mesh Partitioning"));
+            let region_label = region_chunks_label(state, state.meshing_options.region_chunks);
+            egui::ComboBox::from_id_salt("meshing_region_chunks_combo")
+                .selected_text(region_label)
+                .width(combo_w)
+                .show_ui(ui, |ui| {
+                    for rc in crate::protocol::MeshingOptions::VALID_REGION_CHUNKS {
+                        let lbl = region_chunks_label(state, rc);
+                        ui.selectable_value(&mut state.meshing_options.region_chunks, rc, lbl);
+                    }
+                });
+            if let Some(ref sel) = state.selection {
+                if let Some((rx, rz, total)) = state.meshing_options.region_grid_counts(sel) {
+                    let rx_s = rx.to_string();
+                    let rz_s = rz.to_string();
+                    let total_s = total.to_string();
+                    let summary = state.tr.format(
+                        "panel.region_summary",
+                        "→ {rx}×{rz} grid ({total} regions)",
+                        &[
+                            ("rx", rx_s.as_str()),
+                            ("rz", rz_s.as_str()),
+                            ("total", total_s.as_str()),
+                        ],
+                    );
+                    ui.small(RichText::new(summary).color(Color32::from_rgb(90, 175, 255)));
+                }
+            }
+
+            ui.add_space(4.0);
+
+            // 3. Boolean toggles (visual options update the 3D viewport live)
+            ui.checkbox(
+                &mut state.meshing_options.enable_ao,
+                state.tr.get("panel.enable_ao", "Ambient Occlusion (AO)"),
+            )
+            .on_hover_text(state.tr.get(
+                "panel.enable_ao_tip",
+                "Calculate smooth 4-corner ambient occlusion lighting (live preview)",
+            ));
+
+            ui.checkbox(
+                &mut state.meshing_options.mesh_fluids,
+                state.tr.get("panel.mesh_fluids", "Mesh Fluids"),
+            )
+            .on_hover_text(state.tr.get(
+                "panel.mesh_fluids_tip",
+                "Mesh physically accurate water & lava fluid surfaces (live preview)",
+            ));
+
+            ui.checkbox(
+                &mut state.meshing_options.origin_centered,
+                state.tr.get("panel.origin_centered", "Origin Centered"),
+            )
+            .on_hover_text(state.tr.get(
+                "panel.origin_centered_tip",
+                "Center imported world geometry at Blender scene origin [0, 0, 0]",
+            ));
+
+            ui.checkbox(
+                &mut state.meshing_options.enable_ctm,
+                state.tr.get("panel.enable_ctm", "Connected Textures (CTM)"),
+            )
+            .on_hover_text(state.tr.get(
+                "panel.enable_ctm_tip",
+                "Enable OptiFine / Continuity connected textures (live preview)",
+            ));
+
+            ui.checkbox(
+                &mut state.meshing_options.enable_animated_textures,
+                state.tr.get("panel.animated_textures", "Animated Textures"),
+            )
+            .on_hover_text(state.tr.get(
+                "panel.animated_textures_tip",
+                "Enable animated texture playback for water, lava, fire, and animated blocks (live preview)",
+            ));
+
+            ui.checkbox(
+                &mut state.meshing_options.smooth_biome_blend,
+                state
+                    .tr
+                    .get("panel.smooth_biome_blend", "Smooth Biome Transition"),
+            )
+            .on_hover_text(state.tr.get(
+                "panel.smooth_biome_blend_tip",
+                "Bilinearly blend biome tints across corners for smooth gradients (live preview)",
+            ));
+
+            ui.checkbox(
+                &mut state.meshing_options.enable_greedy_meshing,
+                state
+                    .tr
+                    .get("panel.enable_greedy_meshing", "Greedy Meshing"),
+            )
+            .on_hover_text(state.tr.get(
+                "panel.enable_greedy_meshing_tip",
+                "Merge adjacent coplanar cubic faces with identical attributes to reduce polygon count",
+            ));
+        });
+}
+
+fn weld_mode_label(state: &SelectorState, mode: &str) -> String {
+    match mode {
+        "manifold" => state
+            .tr
+            .get("panel.weld_manifold", "Manifold (Blender)")
+            .to_string(),
+        "per_vertex" => state
+            .tr
+            .get("panel.weld_per_vertex", "Per-Vertex (Web / glTF)")
+            .to_string(),
+        _ => state.tr.get("panel.weld_none", "None").to_string(),
+    }
+}
+
+fn region_chunks_label(state: &SelectorState, rc: i32) -> String {
+    match rc {
+        0 => state
+            .tr
+            .get("panel.region_0", "Unified (Single Mesh)")
+            .to_string(),
+        1 => state
+            .tr
+            .get("panel.region_1", "1×1 Chunks (16×16)")
+            .to_string(),
+        2 => state
+            .tr
+            .get("panel.region_2", "2×2 Chunks (32×32)")
+            .to_string(),
+        4 => state
+            .tr
+            .get("panel.region_4", "4×4 Chunks (64×64)")
+            .to_string(),
+        8 => state
+            .tr
+            .get("panel.region_8", "8×8 Chunks (128×128)")
+            .to_string(),
+        16 => state
+            .tr
+            .get("panel.region_16", "16×16 Chunks (256×256)")
+            .to_string(),
+        other => format!("{other}×{other} Chunks"),
     }
 }
 

@@ -183,6 +183,27 @@ pub struct StreamedTile {
     pub dynamic_atlases: Vec<(String, RgbaBuffer)>,
 }
 
+/// Visualizable meshing flags that trigger an incremental in-memory Near-tile (LOD 0) rebuild.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PreviewRemeshFlags {
+    pub mesh_fluids: bool,
+    pub enable_ctm: bool,
+    pub enable_animated_textures: bool,
+    pub smooth_biome_blend: bool,
+}
+
+impl PreviewRemeshFlags {
+    #[inline]
+    pub fn from_options(opts: &crate::protocol::MeshingOptions) -> Self {
+        Self {
+            mesh_fluids: opts.mesh_fluids,
+            enable_ctm: opts.enable_ctm,
+            enable_animated_textures: opts.enable_animated_textures,
+            smooth_biome_blend: opts.smooth_biome_blend,
+        }
+    }
+}
+
 /// View snapshot driving strict viewport-footprint streaming & camera-eye LOD tier selection.
 #[derive(Debug, Clone)]
 pub struct StreamViewParams {
@@ -198,8 +219,8 @@ pub struct StreamViewParams {
     pub ortho_half_height: f32,
     /// Active Y-clip ceiling cut (`Some(y)` triggers solid cross-section cap streaming at `y`).
     pub y_clip: Option<i32>,
-    /// Optional animated texture routing for Near tiles (default `false` for maximum throughput).
-    pub enable_animated_textures: bool,
+    /// Visualizable Near-tile meshing toggles (CTM, fluids, animated textures, smooth biome blend).
+    pub preview_flags: PreviewRemeshFlags,
 }
 
 /// Commands sent from UI/main thread to the background chunk streamer.
@@ -279,7 +300,7 @@ pub struct ChunkStreamer {
     last_ortho_state: (bool, i32),
     last_viewport_xz: Option<(f32, f32, f32, f32)>,
     last_y_clip: Option<i32>,
-    last_animated_textures: bool,
+    last_preview_flags: PreviewRemeshFlags,
     /// Fast terrain heightmaps for instant raycast picking.
     pub heightmaps: HashMap<(i32, i32), TileHeightmap>,
 }
@@ -295,14 +316,14 @@ pub struct StreamerAssets {
     pub banner_baker: Option<BannerBaker>,
     pub skin_cache_dir: Option<PathBuf>,
     pub target_data_version: Option<i32>,
-    pub enable_animated_textures: bool,
+    pub preview_flags: PreviewRemeshFlags,
 }
 
 impl ChunkStreamer {
     pub fn spawn(world_dir: PathBuf, assets: StreamerAssets) -> Self {
         let (cmd_tx, cmd_rx) = unbounded::<StreamCommand>();
         let (tile_tx, tile_rx) = unbounded::<StreamedTile>();
-        let initial_anim = assets.enable_animated_textures;
+        let initial_flags = assets.preview_flags;
 
         let _ = thread::Builder::new()
             .name("mtk-selector-chunks".to_string())
@@ -321,7 +342,7 @@ impl ChunkStreamer {
             last_ortho_state: (false, 0),
             last_viewport_xz: None,
             last_y_clip: None,
-            last_animated_textures: initial_anim,
+            last_preview_flags: initial_flags,
             heightmaps: HashMap::new(),
         }
     }
@@ -349,7 +370,7 @@ impl ChunkStreamer {
         });
 
         let y_clip_changed = self.last_y_clip != params.y_clip;
-        let anim_changed = self.last_animated_textures != params.enable_animated_textures;
+        let preview_changed = self.last_preview_flags != params.preview_flags;
 
         if !dim_changed
             && !moved_enough
@@ -357,7 +378,7 @@ impl ChunkStreamer {
             && !ortho_changed
             && !viewport_changed
             && !y_clip_changed
-            && !anim_changed
+            && !preview_changed
         {
             return;
         }
@@ -372,7 +393,7 @@ impl ChunkStreamer {
         self.last_ortho_state = (params.top_down_ortho, ortho_bucket);
         self.last_viewport_xz = Some(vp);
         self.last_y_clip = params.y_clip;
-        self.last_animated_textures = params.enable_animated_textures;
+        self.last_preview_flags = params.preview_flags;
 
         let _ = self.cmd_tx.send(StreamCommand::UpdateView {
             generation: self.generation,
@@ -502,7 +523,7 @@ fn worker_loop(
         banner_baker,
         skin_cache_dir,
         target_data_version,
-        enable_animated_textures: initial_animated,
+        preview_flags: initial_flags,
     } = assets;
 
     let culler = FaceCuller::default();
@@ -527,16 +548,21 @@ fn worker_loop(
     let mut live_atlas_map: Option<AtlasAddressMap> = atlas_map.as_deref().cloned();
     let mut current_atlas_arc: Option<Arc<AtlasAddressMap>> = atlas_map;
     let mut uploaded_dynamic_hashes: FxHashMap<u16, u64> = FxHashMap::default();
+    let base_ctm_solver = ctm_solver;
 
     let mut mesher_config = MesherConfig {
         coordinate_system: CoordinateSystem::Minecraft,
         origin_centered: false,
         weld_mode: WeldMode::None,
         selection_bounds: None,
+        // Always bake vertex AO into Near tiles so the GPU shader toggles AO in 0ms without remeshing.
         enable_ao: true,
         deduplicate_coplanar_faces: false,
-        mesh_fluids: true,
-        ctm_solver,
+        mesh_fluids: initial_flags.mesh_fluids,
+        ctm_solver: initial_flags
+            .enable_ctm
+            .then(|| base_ctm_solver.clone())
+            .flatten(),
         atlas_address_map: current_atlas_arc.clone(),
         biome_resolver,
         colormaps,
@@ -544,15 +570,16 @@ fn worker_loop(
         painting_variants,
         enable_alternate_blocks: true,
         enable_random_offsets: true,
-        enable_animated_textures: initial_animated,
+        enable_animated_textures: initial_flags.enable_animated_textures,
         unknown_block_strategy: UnknownBlockStrategy::FallbackCube,
-        smooth_biome_blend: true,
+        smooth_biome_blend: initial_flags.smooth_biome_blend,
+        // Always keep greedy meshing enabled for viewport performance (visually identical).
         enable_greedy_meshing: true,
     };
 
     let mut active_gen: u64 = 0;
     let mut active_dim = String::new();
-    let mut active_animated = initial_animated;
+    let mut active_flags = initial_flags;
     let mut loader: Option<SaveBoxStreamLoader> = None;
     let mut existing_regions: Option<FxHashSet<(i32, i32)>> = None;
 
@@ -634,9 +661,15 @@ fn worker_loop(
                     .ok();
                 }
 
-                if params.enable_animated_textures != active_animated {
-                    active_animated = params.enable_animated_textures;
-                    mesher_config.enable_animated_textures = active_animated;
+                if params.preview_flags != active_flags {
+                    active_flags = params.preview_flags;
+                    mesher_config.mesh_fluids = active_flags.mesh_fluids;
+                    mesher_config.ctm_solver = active_flags
+                        .enable_ctm
+                        .then(|| base_ctm_solver.clone())
+                        .flatten();
+                    mesher_config.enable_animated_textures = active_flags.enable_animated_textures;
+                    mesher_config.smooth_biome_blend = active_flags.smooth_biome_blend;
                     for st in tile_states.values_mut() {
                         st.has_near = false;
                     }
@@ -1433,7 +1466,12 @@ mod tests {
             top_down_ortho: false,
             ortho_half_height: cam.ortho_half_height(),
             y_clip: None,
-            enable_animated_textures: false,
+            preview_flags: PreviewRemeshFlags {
+                mesh_fluids: true,
+                enable_ctm: true,
+                enable_animated_textures: false,
+                smooth_biome_blend: true,
+            },
         };
 
         let mut queue = VecDeque::new();

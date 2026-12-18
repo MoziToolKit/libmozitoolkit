@@ -8,6 +8,10 @@ struct CameraUniform {
     view_proj: mat4x4<f32>,
     // x: y_clip_enabled (0 or 1), y: y_clip_max + 1.0, z: top_down_only (0 or 1), w: elapsed_secs
     flags: vec4<f32>,
+    // x: ao_enabled (0 or 1), y: region_step_blocks (0 or 16..=256), z: has_active_sel (0 or 1), w: reserved
+    preview_flags: vec4<f32>,
+    sel_min: vec4<f32>,
+    sel_max: vec4<f32>,
 };
 
 @group(0) @binding(0)
@@ -122,13 +126,64 @@ fn shade_voxel(in: VertexOut) -> vec4<f32> {
         dir_shade = 0.84;
     }
 
-    let ao = mix(0.45, 1.0, clamp(in.color_ao.a, 0.0, 1.0));
+    let raw_ao = mix(0.45, 1.0, clamp(in.color_ao.a, 0.0, 1.0));
+    let ao = mix(1.0, raw_ao, u_cam.preview_flags.x);
     return vec4<f32>(albedo * dir_shade * ao, alpha);
+}
+
+// Draws a crisp screen-adaptive blue hairline seam directly onto block surfaces along
+// world-aligned region partition boundaries (`x % step == 0`, `z % step == 0`).
+// Faces parallel to a boundary (`abs(n.x) > 0.5` or `abs(n.z) > 0.5`) are masked out so
+// cliff walls never turn into glowing vertical barriers.
+fn apply_region_seam_overlay(
+    rgb: vec3<f32>,
+    world_pos: vec3<f32>,
+    normal: vec3<f32>,
+    fw_xz: vec2<f32>,
+) -> vec3<f32> {
+    let step_blocks = u_cam.preview_flags.y;
+    if (step_blocks < 0.5) {
+        return rgb;
+    }
+
+    let n = abs(normalize(normal));
+    let gx = abs(fract(world_pos.x / step_blocks + 0.5) - 0.5) * step_blocks;
+    let gz = abs(fract(world_pos.z / step_blocks + 0.5) - 0.5) * step_blocks;
+
+    let fw_x = max(fw_xz.x, 0.012);
+    let fw_z = max(fw_xz.y, 0.012);
+    let half_w_x = clamp(fw_x * 0.90, 0.022, 0.28);
+    let half_w_z = clamp(fw_z * 0.90, 0.022, 0.28);
+    let aa_x = max(fw_x * 0.65, 0.008);
+    let aa_z = max(fw_z * 0.65, 0.008);
+
+    let line_x = (1.0 - smoothstep(half_w_x - aa_x, half_w_x + aa_x, gx)) * (1.0 - step(0.5, n.x));
+    let line_z = (1.0 - smoothstep(half_w_z - aa_z, half_w_z + aa_z, gz)) * (1.0 - step(0.5, n.z));
+    let seam = max(line_x, line_z);
+    if (seam <= 0.001) {
+        return rgb;
+    }
+
+    var intensity = 0.55;
+    if (u_cam.preview_flags.z > 0.5) {
+        let inside = world_pos.x >= u_cam.sel_min.x - 0.01
+            && world_pos.x <= u_cam.sel_max.x + 0.01
+            && world_pos.y >= u_cam.sel_min.y - 0.01
+            && world_pos.y <= u_cam.sel_max.y + 0.01
+            && world_pos.z >= u_cam.sel_min.z - 0.01
+            && world_pos.z <= u_cam.sel_max.z + 0.01;
+        intensity = select(0.32, 0.88, inside);
+    }
+
+    // Crisp CAD/Blender guide blue (linear space, clearly distinct from cyan selection box)
+    let guide_blue = vec3<f32>(0.05, 0.36, 1.0);
+    return mix(rgb, guide_blue, seam * intensity);
 }
 
 // Pass 1A-Opaque: Fully opaque terrain & blocks (no alpha discard).
 @fragment
 fn fs_opaque(in: VertexOut) -> @location(0) vec4<f32> {
+    let fw_xz = vec2<f32>(fwidth(in.world_pos.x), fwidth(in.world_pos.z));
     if (u_cam.flags.x > 0.5 && in.world_pos.y > u_cam.flags.y) {
         discard;
     }
@@ -136,12 +191,14 @@ fn fs_opaque(in: VertexOut) -> @location(0) vec4<f32> {
         discard;
     }
     let col = shade_voxel(in);
-    return vec4<f32>(col.rgb, 1.0);
+    let rgb = apply_region_seam_overlay(col.rgb, in.world_pos, in.normal, fw_xz);
+    return vec4<f32>(rgb, 1.0);
 }
 
 // Pass 1A-Cutout: Binary alpha-tested blocks (leaves, grass, flowers, clear glass, doors).
 @fragment
 fn fs_cutout(in: VertexOut) -> @location(0) vec4<f32> {
+    let fw_xz = vec2<f32>(fwidth(in.world_pos.x), fwidth(in.world_pos.z));
     if (u_cam.flags.x > 0.5 && in.world_pos.y > u_cam.flags.y) {
         discard;
     }
@@ -152,13 +209,15 @@ fn fs_cutout(in: VertexOut) -> @location(0) vec4<f32> {
     if (col.a < 0.5) {
         discard;
     }
-    return vec4<f32>(col.rgb, 1.0);
+    let rgb = apply_region_seam_overlay(col.rgb, in.world_pos, in.normal, fw_xz);
+    return vec4<f32>(rgb, 1.0);
 }
 
 // Pass 1B-Peel: Exact Front-to-Back Depth Peeling for translucent surfaces (water, ice, stained glass, portals).
 // Outputs premultiplied linear RGBA into `peel_layer` with hardware Z-buffer selecting the exact nearest layer.
 @fragment
 fn fs_translucent_peel(in: VertexOut) -> @location(0) vec4<f32> {
+    let fw_xz = vec2<f32>(fwidth(in.world_pos.x), fwidth(in.world_pos.z));
     if (u_cam.flags.x > 0.5 && in.world_pos.y > u_cam.flags.y) {
         discard;
     }
@@ -180,5 +239,6 @@ fn fs_translucent_peel(in: VertexOut) -> @location(0) vec4<f32> {
     if (col.a < 0.01) {
         discard;
     }
-    return vec4<f32>(col.rgb * col.a, col.a);
+    let rgb = apply_region_seam_overlay(col.rgb, in.world_pos, in.normal, fw_xz);
+    return vec4<f32>(rgb * col.a, col.a);
 }

@@ -134,6 +134,57 @@ def _normalize_initial_selection(
     )
 
 
+_DEFAULT_MESHING_OPTIONS: dict[str, Any] = {
+    "weld_mode": "manifold",
+    "region_chunks": 4,
+    "enable_ao": True,
+    "mesh_fluids": True,
+    "origin_centered": True,
+    "enable_ctm": True,
+    "enable_animated_textures": True,
+    "smooth_biome_blend": True,
+    "enable_greedy_meshing": True,
+}
+_VALID_WELD_MODES = frozenset(("manifold", "per_vertex", "none"))
+_VALID_REGION_CHUNKS = frozenset((0, 1, 2, 4, 8, 16))
+
+
+def _normalize_meshing_options(raw: Optional[dict[str, Any]]) -> dict[str, Any]:
+    out = dict(_DEFAULT_MESHING_OPTIONS)
+    if not isinstance(raw, dict):
+        return out
+    if "weld_mode" in raw:
+        wm = str(raw["weld_mode"]).strip()
+        if wm in _VALID_WELD_MODES:
+            out["weld_mode"] = wm
+    if "region_chunks" in raw:
+        try:
+            rc = int(str(raw["region_chunks"]).strip())
+            if rc in _VALID_REGION_CHUNKS:
+                out["region_chunks"] = rc
+        except (TypeError, ValueError):
+            pass
+    for key in (
+        "enable_ao",
+        "mesh_fluids",
+        "origin_centered",
+        "enable_ctm",
+        "enable_animated_textures",
+        "smooth_biome_blend",
+        "enable_greedy_meshing",
+    ):
+        if key in raw and raw[key] is not None:
+            out[key] = bool(raw[key])
+    return out
+
+
+def _normalize_target(raw: dict[str, Any]) -> dict[str, Any]:
+    item = dict(raw)
+    if "meshing_options" in item:
+        item["meshing_options"] = _normalize_meshing_options(item["meshing_options"])
+    return item
+
+
 def _normalize_event(raw: dict[str, Any]) -> Optional[dict[str, Any]]:
     mtype = raw.get("type")
     if mtype in ("apply", "apply_and_close"):
@@ -151,6 +202,7 @@ def _normalize_event(raw: dict[str, Any]) -> Optional[dict[str, Any]]:
             "dimension": dim,
             "min": (int(mn[0]), int(mn[1]), int(mn[2])),
             "max": (int(mx[0]), int(mx[1]), int(mx[2])),
+            "meshing_options": _normalize_meshing_options(raw.get("meshing_options")),
         }
     if mtype == "cancel":
         return {"type": "cancel", "close_after": True}
@@ -190,7 +242,7 @@ class SelectorSession:
         translation_file: Optional[_PathLike] = None,
         ui_scale: float = 1.0,
         theme: Optional[dict[str, Any]] = None,
-        enable_animated_textures: bool = False,
+        meshing_options: Optional[dict[str, Any]] = None,
         targets: Optional[Sequence[dict[str, Any]]] = None,
         active_target_id: Optional[str] = None,
         binary: Optional[_PathLike] = None,
@@ -204,8 +256,8 @@ class SelectorSession:
         self.translation_file = Path(translation_file).resolve() if translation_file else None
         self.ui_scale = float(ui_scale) if ui_scale and float(ui_scale) > 0.25 else 1.0
         self.theme = dict(theme) if theme is not None else None
-        self.enable_animated_textures = bool(enable_animated_textures)
-        self.targets = [dict(t) for t in targets] if targets else []
+        self.meshing_options = _normalize_meshing_options(meshing_options)
+        self.targets = [_normalize_target(t) for t in targets] if targets else []
         self.active_target_id = str(active_target_id) if active_target_id else None
         self._binary_override = binary
 
@@ -252,7 +304,7 @@ class SelectorSession:
             "translation_file": str(self.translation_file) if self.translation_file else None,
             "ui_scale": self.ui_scale,
             "theme": self.theme,
-            "enable_animated_textures": self.enable_animated_textures,
+            "meshing_options": self.meshing_options,
             "targets": self.targets,
             "active_target_id": self.active_target_id,
         }
@@ -384,7 +436,7 @@ class SelectorSession:
         return self._send_host_message(
             {
                 "type": "targets_updated",
-                "targets": [dict(t) for t in targets],
+                "targets": [_normalize_target(t) for t in targets],
                 "active_target_id": str(active_target_id) if active_target_id else None,
             }
         )
@@ -474,7 +526,7 @@ def open_session(
     translation_file: Optional[_PathLike] = None,
     ui_scale: float = 1.0,
     theme: Optional[dict[str, Any]] = None,
-    enable_animated_textures: bool = False,
+    meshing_options: Optional[dict[str, Any]] = None,
     targets: Optional[Sequence[dict[str, Any]]] = None,
     active_target_id: Optional[str] = None,
     binary: Optional[_PathLike] = None,
@@ -490,7 +542,7 @@ def open_session(
         translation_file=translation_file,
         ui_scale=ui_scale,
         theme=theme,
-        enable_animated_textures=enable_animated_textures,
+        meshing_options=meshing_options,
         targets=targets,
         active_target_id=active_target_id,
         binary=binary,

@@ -10,7 +10,7 @@ use glam::Vec3;
 use wgpu::util::DeviceExt;
 
 use crate::camera::SelectorCamera;
-use crate::protocol::{SelectionBox, ThemePalette};
+use crate::protocol::{SelectionBox, TargetContainer, ThemePalette};
 use crate::state::gizmo::{
     GizmoAnchor, GizmoAxis, GizmoHandle, HANDLE_AXIS_RATIO, HANDLE_CENTER_RATIO,
 };
@@ -49,6 +49,11 @@ const ARGB_HANDLE_Y: u32 = 0xFF33_FF33;
 const ARGB_HANDLE_Z: u32 = 0xFF33_88FF;
 const ARGB_HANDLE_CENTER: u32 = 0xFFFF_CC00;
 const ARGB_HANDLE_HIGHLIGHT: u32 = 0xFFFF_FF55;
+
+// Inactive same-dimension Blender container reference boxes (neutral gray, unobtrusive)
+const ARGB_INACTIVE_TARGET_STROKE: u32 = 0xA69A_A2AC;
+const ARGB_INACTIVE_TARGET_FILL: u32 = 0x1A8A_929C;
+const WIDTH_INACTIVE_TARGET_STROKE: f32 = 1.4;
 
 #[inline]
 fn srgb_to_lin(c: f32) -> f32 {
@@ -167,6 +172,8 @@ impl GizmoPass {
         committed_selection: Option<&SelectionBox>,
         drag_preview: Option<&SelectionBox>,
         box_create: Option<BoxCreateDrag>,
+        targets: &[TargetContainer],
+        bound_target_id: Option<&str>,
         theme: &ThemePalette,
         hovered_handle: Option<GizmoHandle>,
         active_handle: Option<GizmoHandle>,
@@ -198,6 +205,27 @@ impl GizmoPass {
             (camera.target, camera.target.y.floor())
         };
         push_chunk_grid(&mut lines, grid_center, grid_y, theme.grid);
+
+        // 1B. Inactive same-dimension Blender save containers rendered as neutral gray reference boxes
+        //     so users can see every existing container's footprint without visual fighting.
+        let inactive_stroke = argb_to_linear(ARGB_INACTIVE_TARGET_STROKE);
+        let inactive_fill = argb_to_linear(ARGB_INACTIVE_TARGET_FILL);
+        for target in targets {
+            if target.dimension != dimension {
+                continue;
+            }
+            if bound_target_id.is_some_and(|id| id == target.id) {
+                continue;
+            }
+            let t_box =
+                SelectionBox::from_corners(target.dimension.clone(), target.min, target.max);
+            let mn = t_box.aabb_min();
+            let mx = t_box.aabb_max();
+            let beam_r =
+                (world_per_px(t_box.center()) * WIDTH_INACTIVE_TARGET_STROKE * 0.65).max(0.022);
+            push_aabb_faces(&mut fills, mn, mx, inactive_fill);
+            push_aabb_thick_edges(&mut fills, mn, mx, beam_r, inactive_stroke);
+        }
 
         // 2. Committed selection box (exact Yefira cyan / oversized alert red).
         if let Some(sel) = committed_selection {

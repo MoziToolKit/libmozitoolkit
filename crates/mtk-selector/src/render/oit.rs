@@ -563,6 +563,9 @@ mod tests {
         let cam_uniform = CameraUniform {
             view_proj: vp.to_cols_array_2d(),
             flags: [0.0, 321.0, 0.0, 0.0],
+            preview_flags: [1.0, 0.0, 0.0, 0.0],
+            sel_min: [0.0; 4],
+            sel_max: [0.0; 4],
         };
         let cam_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("test_cam_buf"),

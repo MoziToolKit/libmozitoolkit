@@ -84,7 +84,8 @@ def test_real_process_ipc_roundtrip_and_stderr_drain(tmp_path):
         assert abs(cfg["ui_scale"] - 1.25) < 1e-6
         assert cfg["theme"]["is_dark"] is True
         assert cfg["skin_cache_dir"] is not None
-        assert cfg["enable_animated_textures"] is True
+        assert cfg["meshing_options"]["region_chunks"] == 2
+        assert cfg["meshing_options"]["enable_ctm"] is False
         assert cfg["targets"] == [
             {
                 "id": "uuid-1",
@@ -92,6 +93,17 @@ def test_real_process_ipc_roundtrip_and_stderr_drain(tmp_path):
                 "dimension": "nether",
                 "min": [1, 2, 3],
                 "max": [10, 20, 30],
+                "meshing_options": {
+                    "weld_mode": "per_vertex",
+                    "region_chunks": 8,
+                    "enable_ao": False,
+                    "mesh_fluids": True,
+                    "origin_centered": True,
+                    "enable_ctm": True,
+                    "enable_animated_textures": True,
+                    "smooth_biome_blend": True,
+                    "enable_greedy_meshing": True,
+                },
             }
         ]
         assert cfg["active_target_id"] == "uuid-1"
@@ -109,6 +121,17 @@ def test_real_process_ipc_roundtrip_and_stderr_drain(tmp_path):
                 "dimension": "nether",
                 "min": [1, 2, 3],
                 "max": [11, 22, 33],
+                "meshing_options": {
+                    "weld_mode": "per_vertex",
+                    "region_chunks": 8,
+                    "enable_ao": False,
+                    "mesh_fluids": False,
+                    "origin_centered": False,
+                    "enable_ctm": False,
+                    "enable_animated_textures": False,
+                    "smooth_biome_blend": False,
+                    "enable_greedy_meshing": False,
+                },
             }) + "\\n").encode("utf-8"))
 
             with sock.makefile("r", encoding="utf-8") as reader:
@@ -130,6 +153,10 @@ def test_real_process_ipc_roundtrip_and_stderr_drain(tmp_path):
                 "dimension": "the_end",
                 "min": [-5, 0, -5],
                 "max": [5, 64, 5],
+                "meshing_options": {
+                    "weld_mode": "manifold",
+                    "region_chunks": 0,
+                },
             }) + "\\n").encode("utf-8"))
         """,
         executable=False,  # Also exercises POSIX +x self-healing!
@@ -151,7 +178,7 @@ def test_real_process_ipc_roundtrip_and_stderr_drain(tmp_path):
         translation_file=tr_file,
         ui_scale=1.25,
         theme={"is_dark": True},
-        enable_animated_textures=True,
+        meshing_options={"region_chunks": "2", "enable_ctm": False},
         targets=[
             {
                 "id": "uuid-1",
@@ -159,6 +186,11 @@ def test_real_process_ipc_roundtrip_and_stderr_drain(tmp_path):
                 "dimension": "nether",
                 "min": [1, 2, 3],
                 "max": [10, 20, 30],
+                "meshing_options": {
+                    "weld_mode": "per_vertex",
+                    "region_chunks": "8",
+                    "enable_ao": False,
+                },
             }
         ],
         active_target_id="uuid-1",
@@ -181,6 +213,17 @@ def test_real_process_ipc_roundtrip_and_stderr_drain(tmp_path):
             "dimension": "nether",
             "min": (1, 2, 3),
             "max": (11, 22, 33),
+            "meshing_options": {
+                "weld_mode": "per_vertex",
+                "region_chunks": 8,
+                "enable_ao": False,
+                "mesh_fluids": False,
+                "origin_centered": False,
+                "enable_ctm": False,
+                "enable_animated_textures": False,
+                "smooth_biome_blend": False,
+                "enable_greedy_meshing": False,
+            },
         }
 
         assert session.send_status(busy=False, message="Synced OK") is True
@@ -216,6 +259,17 @@ def test_real_process_ipc_roundtrip_and_stderr_drain(tmp_path):
             "dimension": "the_end",
             "min": (-5, 0, -5),
             "max": (5, 64, 5),
+            "meshing_options": {
+                "weld_mode": "manifold",
+                "region_chunks": 0,
+                "enable_ao": True,
+                "mesh_fluids": True,
+                "origin_centered": True,
+                "enable_ctm": True,
+                "enable_animated_textures": True,
+                "smooth_biome_blend": True,
+                "enable_greedy_meshing": True,
+            },
         }
 
         # Wait for clean process exit

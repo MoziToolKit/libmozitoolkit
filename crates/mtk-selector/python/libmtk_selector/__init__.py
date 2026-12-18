@@ -14,7 +14,9 @@ from ._version import __version__
 # v3: replaced hardcoded `language` with host-supplied external JSON `translation_file`.
 # v4: added bidirectional Blender target-container binding (`targets`, `active_target_id`,
 #     `send_targets`, and `target_id` on `apply` / `apply_and_close` events).
-_API_VERSION = 4
+# v5: replaced `enable_animated_textures` with full per-container `meshing_options` across
+#     `open_session`, `targets`, and `apply` / `apply_and_close` events.
+_API_VERSION = 5
 
 
 def api_version() -> int:
