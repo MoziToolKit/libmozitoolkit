@@ -54,18 +54,19 @@ fn compact_animation_unique_frames(sprites: Vec<DecodedSprite>) -> Vec<DecodedSp
 /// Computes `(unique_source_indices, remapped_schedule)` matching `SpriteContents.uniqueFrames`.
 ///
 /// Returns `None` when the sprite has no `frames` override or no valid frame entries.
-fn compute_unique_frame_plan(
-    sprite: &DecodedSprite,
+pub(crate) fn compute_unique_frame_plan_from_meta(
+    metadata: Option<&mtk_resource::AnimationMetadata>,
+    frame_count: u32,
 ) -> Option<(Vec<u32>, Option<Vec<AnimationFrame>>)> {
-    let frames = sprite.metadata.as_ref()?.frames.as_ref()?;
-    if frames.is_empty() || sprite.frame_count == 0 {
+    let frames = metadata?.frames.as_ref()?;
+    if frames.is_empty() || frame_count == 0 {
         return None;
     }
 
     let valid: Vec<AnimationFrame> = frames
         .iter()
         .filter(|frame| {
-            let valid_idx = frame.index() < sprite.frame_count;
+            let valid_idx = frame.index() < frame_count;
             let valid_time = match frame {
                 AnimationFrame::Index(_) => true,
                 AnimationFrame::Detailed { time, .. } => *time > 0,
@@ -110,6 +111,12 @@ fn compute_unique_frame_plan(
 
     let final_frames = if is_sequential { None } else { Some(remapped) };
     Some((unique_indices, final_frames))
+}
+
+fn compute_unique_frame_plan(
+    sprite: &DecodedSprite,
+) -> Option<(Vec<u32>, Option<Vec<AnimationFrame>>)> {
+    compute_unique_frame_plan_from_meta(sprite.metadata.as_ref(), sprite.frame_count)
 }
 
 fn reorder_strip(source: &RgbaBuffer, order: &[u32], frame_height: u32) -> RgbaBuffer {

@@ -402,3 +402,80 @@ fn test_export_with_overlay_and_animated_strips() {
         .anim_sprites
         .contains_key(&ResourceLocation::new("minecraft", "block/water_still")));
 }
+
+#[test]
+fn test_export_oversized_sprite_uses_standalone_chunk() {
+    let mut source_map = AtlasAddressMap::new();
+    let chunk_meta = AtlasChunkMeta {
+        chunk_id: 0,
+        category: "blocks".to_string(),
+        is_animated: false,
+        category_chunk_index: 1,
+        width: 2560,
+        height: 512,
+        has_normal: false,
+        has_specular: false,
+        has_overlay: false,
+        has_orm: false,
+        has_aux: false,
+        has_tint: true,
+        pbr: None,
+        textures: Vec::new(),
+    };
+    source_map.chunks.push(chunk_meta);
+    source_map.sprites.insert(
+        ResourceLocation::new("modx", "block/hd_sign"),
+        AtlasSpriteLocation {
+            chunk_id: 0,
+            pixel_rect: [0, 0, 2560, 512],
+            uv_bounds: [0.0, 0.0, 1.0, 1.0],
+            frame_0_uv_bounds: [0.0, 0.0, 1.0, 1.0],
+            ..Default::default()
+        },
+    );
+
+    let mut source_images = HashMap::new();
+    source_images.insert(
+        "blocks_chunk_001.png".to_string(),
+        RgbaBuffer::solid(2560, 512, 30, 140, 220, 255),
+    );
+
+    let mut source_models = BakedModelDatabase::new();
+    source_models.insert(
+        "modx:hd_sign".to_string(),
+        create_sample_cube("modx:hd_sign", "modx:block/hd_sign"),
+    );
+
+    let mut voxels = SparseVoxelPayload::new();
+    voxels.push(0, 0, 0, "modx:hd_sign", "minecraft:plains", None, None);
+
+    let temp_scene = tempfile::NamedTempFile::new().expect("temp scene");
+    // Default max_atlas_size = 2048 < 2560: previously failed with Stitcher error.
+    let config = SceneExporterConfig::default();
+    let result = export_scene_package(
+        temp_scene.path(),
+        SceneExportRequest {
+            voxels: &voxels,
+            source_models: &source_models,
+            source_atlas_map: &source_map,
+            atlas_source: &mut source_images,
+            config: &config,
+            dynamic_entity_atlases: None,
+            dynamic_entity_slots: None,
+            ctm_mode: CtmMode::Disabled,
+        },
+    )
+    .expect("Exporting scene with oversized HD sprite must succeed via standalone chunk");
+
+    let loc = result
+        .mini_atlas_map
+        .lookup_str("modx:block/hd_sign")
+        .expect("hd_sign in mini atlas");
+    assert_eq!(loc.pixel_rect, [0, 0, 2560, 512]);
+    assert_eq!(loc.uv_bounds, [0.0, 0.0, 1.0, 1.0]);
+    let chunk = result
+        .mini_atlas_map
+        .get_chunk_meta(loc.chunk_id)
+        .expect("standalone chunk meta");
+    assert_eq!((chunk.width, chunk.height), (2560, 512));
+}

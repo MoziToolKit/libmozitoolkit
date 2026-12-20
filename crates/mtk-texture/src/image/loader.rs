@@ -1,3 +1,7 @@
+use crate::atlas::builder::{
+    check_anim_strip_fits, compute_unique_frame_plan_from_meta, AtlasBuildWarning,
+    AtlasBuilderConfig,
+};
 use crate::error::TextureError;
 use crate::image::buffer::RgbaBuffer;
 use crate::image::palette::bake_paletted_permutation;
@@ -66,9 +70,33 @@ fn calculate_frame_size(meta: &AnimationMetadata, img_w: u32, img_h: u32) -> (u3
     meta.calculate_frame_size(img_w, img_h)
 }
 
+/// Extracts a single frame from a companion buffer if it was authored as a matching vertical strip.
+fn extract_companion_frame(buf: RgbaBuffer, frame_idx: u32, orig_frame_count: u32) -> RgbaBuffer {
+    if orig_frame_count > 1 && buf.height > buf.width && buf.height.is_multiple_of(orig_frame_count)
+    {
+        let comp_fh = buf.height / orig_frame_count;
+        let y = frame_idx.saturating_mul(comp_fh);
+        if y + comp_fh <= buf.height {
+            return buf.crop(0, y, buf.width, comp_fh);
+        }
+    }
+    buf
+}
+
 impl DecodedSprite {
     /// Decode a discovered sprite entry from its raw PNG byte buffers.
     pub fn from_discovered(discovered: DiscoveredSprite) -> Result<Self, TextureError> {
+        let (sprite, _) = Self::from_discovered_with_atlas_limits(discovered, None)?;
+        Ok(sprite)
+    }
+
+    /// Decode a discovered sprite entry, optionally truncating oversized animated strips to their
+    /// first played frame before companion alignment so huge strips (e.g. 512×122880) do not stay
+    /// resident in memory or trigger massive companion tiling.
+    pub(crate) fn from_discovered_with_atlas_limits(
+        discovered: DiscoveredSprite,
+        atlas_limits: Option<(&AtlasBuilderConfig, &str)>,
+    ) -> Result<(Self, Option<AtlasBuildWarning>), TextureError> {
         let raw_albedo = discovered.raw_albedo.ok_or_else(|| {
             TextureError::Baking(format!(
                 "Missing albedo bytes for sprite '{}'",
@@ -130,6 +158,49 @@ impl DecodedSprite {
                 (albedo.width, albedo.height, 1)
             };
 
+        // Early strip-limit check BEFORE emissive expansion & companion tiling:
+        // prevents holding 200+ MiB animated strips in memory or tiling companions to match them.
+        let mut warning: Option<AtlasBuildWarning> = None;
+        if let Some((config, category)) = atlas_limits {
+            if frame_count > 1 {
+                let (unique_count, first_frame_idx) =
+                    match compute_unique_frame_plan_from_meta(final_metadata.as_ref(), frame_count)
+                    {
+                        Some((unique_order, _)) if !unique_order.is_empty() => {
+                            (unique_order.len() as u32, unique_order[0])
+                        }
+                        _ => (frame_count, 0),
+                    };
+                let compacted_strip_h = frame_height.saturating_mul(unique_count);
+                if let Err((aligned_w, aligned_h)) =
+                    check_anim_strip_fits(frame_width, compacted_strip_h, config)
+                {
+                    let orig_fc = frame_count;
+                    let src_y = first_frame_idx.saturating_mul(frame_height);
+                    albedo = albedo.crop(0, src_y, frame_width, frame_height);
+                    normal = normal.map(|n| extract_companion_frame(n, first_frame_idx, orig_fc));
+                    specular =
+                        specular.map(|s| extract_companion_frame(s, first_frame_idx, orig_fc));
+                    overlay = overlay.map(|o| extract_companion_frame(o, first_frame_idx, orig_fc));
+                    emissive_raw =
+                        emissive_raw.map(|e| extract_companion_frame(e, first_frame_idx, orig_fc));
+                    frame_count = 1;
+                    final_metadata = None;
+                    warning = Some(AtlasBuildWarning::SkippedAnimation {
+                        sprite_id: discovered.sprite_id.clone(),
+                        category: category.to_string(),
+                        strip_width: aligned_w,
+                        strip_height: aligned_h,
+                        frame_width,
+                        frame_height,
+                        frame_count: unique_count,
+                        max_width: config.max_width,
+                        max_height: config.max_height,
+                    });
+                }
+            }
+        }
+
         // If this sprite has an emissive companion (e.g. firefly_bush_emissive on firefly_bush)
         // and the emissive layer is animated while albedo is static, expand the static albedo
         // into a multi-frame animation matching the emissive layer before blending.
@@ -186,21 +257,24 @@ impl DecodedSprite {
         let overlay =
             overlay.map(|o| o.align_companion_to_albedo(frame_width, frame_height, frame_count));
 
-        Ok(Self {
-            sprite_id: discovered.sprite_id,
-            albedo,
-            normal,
-            specular,
-            overlay,
-            emissive,
-            normal_gl: None,
-            orm: None,
-            aux: None,
-            frame_width,
-            frame_height,
-            frame_count,
-            metadata: final_metadata,
-        })
+        Ok((
+            Self {
+                sprite_id: discovered.sprite_id,
+                albedo,
+                normal,
+                specular,
+                overlay,
+                emissive,
+                normal_gl: None,
+                orm: None,
+                aux: None,
+                frame_width,
+                frame_height,
+                frame_count,
+                metadata: final_metadata,
+            },
+            warning,
+        ))
     }
 
     /// Convenience constructor for a basic single-frame sprite without PBR companions.
@@ -243,5 +317,56 @@ impl DecodedSprite {
         {
             sprites.into_iter().map(Self::from_discovered).collect()
         }
+    }
+
+    /// Fault-tolerant, limit-aware batch decode for atlas baking.
+    ///
+    /// - Oversized animated strips are truncated to their first played frame inside the worker
+    ///   before companion alignment and reported via [`AtlasBuildWarning::SkippedAnimation`].
+    /// - Individual corrupt PNG payloads are skipped and reported via
+    ///   [`AtlasBuildWarning::CorruptSprite`] instead of aborting the entire pack build.
+    pub(crate) fn decode_batch_for_atlas(
+        sprites: Vec<DiscoveredSprite>,
+        category: &str,
+        config: &AtlasBuilderConfig,
+    ) -> (Vec<DecodedSprite>, Vec<AtlasBuildWarning>) {
+        let decode_one =
+            |discovered: DiscoveredSprite| -> (Option<DecodedSprite>, Option<AtlasBuildWarning>) {
+                let sprite_id = discovered.sprite_id.clone();
+                match Self::from_discovered_with_atlas_limits(discovered, Some((config, category)))
+                {
+                    Ok((sprite, warn)) => (Some(sprite), warn),
+                    Err(err) => (
+                        None,
+                        Some(AtlasBuildWarning::CorruptSprite {
+                            sprite_id,
+                            category: category.to_string(),
+                            reason: err.to_string(),
+                        }),
+                    ),
+                }
+            };
+
+        #[cfg(feature = "parallel")]
+        let results: Vec<(Option<DecodedSprite>, Option<AtlasBuildWarning>)> = {
+            use rayon::prelude::*;
+            mtk_core::threading::install(|| sprites.into_par_iter().map(decode_one).collect())
+        };
+
+        #[cfg(not(feature = "parallel"))]
+        let results: Vec<(Option<DecodedSprite>, Option<AtlasBuildWarning>)> =
+            sprites.into_iter().map(decode_one).collect();
+
+        let mut decoded = Vec::with_capacity(results.len());
+        let mut warnings = Vec::new();
+        for (sp_opt, warn_opt) in results {
+            if let Some(sp) = sp_opt {
+                decoded.push(sp);
+            }
+            if let Some(w) = warn_opt {
+                warnings.push(w);
+            }
+        }
+        (decoded, warnings)
     }
 }

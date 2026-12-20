@@ -179,18 +179,8 @@ pub fn build_scene_atlas_and_models(
     }
 
     let mut warnings = Vec::new();
-    for skipped in &baked_atlas.skipped_animations {
-        warnings.push(format!(
-            "Skipped animated texture '{}' (strip {}x{}, {} frames of {}x{}): exceeds max scene atlas size ({}x{}), using static Frame 0.",
-            skipped.sprite_id,
-            skipped.strip_width,
-            skipped.strip_height,
-            skipped.frame_count,
-            skipped.frame_width,
-            skipped.frame_height,
-            skipped.max_width,
-            skipped.max_height,
-        ));
+    for warn in &baked_atlas.warnings {
+        warnings.push(warn.format_message(None));
     }
     let mini_atlas_map = baked_atlas.address_map;
 

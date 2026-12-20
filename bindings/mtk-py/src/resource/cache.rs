@@ -104,7 +104,7 @@ impl PyAssetCache {
             inner: mtk_texture::BakedAtlas {
                 chunks: Vec::new(),
                 address_map: map,
-                skipped_animations: Vec::new(),
+                warnings: Vec::new(),
             },
             banner_baker,
             painting_variants,

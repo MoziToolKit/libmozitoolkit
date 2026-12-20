@@ -66,12 +66,28 @@ pub struct RgbaBuffer {
 impl RgbaBuffer {
     /// Create a new blank buffer initialized to transparent black (0, 0, 0, 0).
     pub fn new(width: u32, height: u32) -> Self {
-        let size = (width * height * 4) as usize;
+        let size = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|n| n.checked_mul(4))
+            .expect("RgbaBuffer dimensions overflow usize");
         Self {
             width,
             height,
             pixels: vec![0; size],
         }
+    }
+
+    /// Reads PNG width and height from the 24-byte IHDR header without decoding pixel data.
+    pub fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+        if bytes.len() < 24 || &bytes[0..8] != b"\x89PNG\r\n\x1a\n" || &bytes[12..16] != b"IHDR" {
+            return None;
+        }
+        let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+        let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+        if width == 0 || height == 0 {
+            return None;
+        }
+        Some((width, height))
     }
 
     /// Create a new buffer filled with a solid RGBA color.
@@ -139,7 +155,7 @@ impl RgbaBuffer {
 
     #[inline]
     pub fn pixel_index(&self, x: u32, y: u32) -> usize {
-        ((y * self.width + x) * 4) as usize
+        ((y as usize) * (self.width as usize) + (x as usize)) * 4
     }
 
     #[inline]
@@ -190,11 +206,12 @@ impl RgbaBuffer {
             return;
         }
 
+        let row_bytes = (copy_w as usize) * 4;
         for row in 0..copy_h {
             let src_start = src.pixel_index(src_x, src_y + row);
-            let src_end = src_start + (copy_w * 4) as usize;
+            let src_end = src_start + row_bytes;
             let dst_start = self.pixel_index(dst_x, dst_y + row);
-            let dst_end = dst_start + (copy_w * 4) as usize;
+            let dst_end = dst_start + row_bytes;
 
             self.pixels[dst_start..dst_end].copy_from_slice(&src.pixels[src_start..src_end]);
         }
@@ -245,6 +262,31 @@ impl RgbaBuffer {
             }
         }
         output
+    }
+
+    /// Resize buffer to exact `(new_width, new_height)` using triangle area filtering.
+    /// Suitable for color/albedo/overlay channels when downscaling oversized HD textures;
+    /// LabPBR/packed material masks should continue using [`Self::resize_nearest`].
+    pub fn resize_smooth(&self, new_width: u32, new_height: u32) -> Self {
+        if self.width == new_width && self.height == new_height {
+            return self.clone();
+        }
+        if new_width == 0 || new_height == 0 || self.width == 0 || self.height == 0 {
+            return Self::new(new_width, new_height);
+        }
+        if let Some(src) =
+            ImageBuffer::<Rgba<u8>, _>::from_raw(self.width, self.height, self.pixels.clone())
+        {
+            let resized = image::imageops::resize(
+                &src,
+                new_width,
+                new_height,
+                image::imageops::FilterType::Triangle,
+            );
+            Self::from_image_buffer(resized)
+        } else {
+            self.resize_nearest(new_width, new_height)
+        }
     }
 
     /// Align a PBR companion buffer (`_n` or `_s`) with its corresponding Albedo texture metrics.

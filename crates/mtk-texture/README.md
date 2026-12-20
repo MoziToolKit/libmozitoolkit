@@ -205,22 +205,38 @@ pub struct BakedAtlasChunk {
     pub aux: Option<RgbaBuffer>,
 }
 
-pub struct SkippedAnimatedSprite {
-    pub sprite_id: ResourceLocation,
-    pub category: String,
-    pub strip_width: u32,
-    pub strip_height: u32,
-    pub frame_width: u32,
-    pub frame_height: u32,
-    pub frame_count: u32,
-    pub max_width: u32,
-    pub max_height: u32,
+pub enum AtlasBuildWarning {
+    SkippedAnimation {
+        sprite_id: ResourceLocation,
+        category: String,
+        strip_width: u32,
+        strip_height: u32,
+        frame_width: u32,
+        frame_height: u32,
+        frame_count: u32,
+        max_width: u32,
+        max_height: u32,
+    },
+    DownscaledSprite {
+        sprite_id: ResourceLocation,
+        category: String,
+        original_width: u32,
+        original_height: u32,
+        scaled_width: u32,
+        scaled_height: u32,
+        max_dim: u32,
+    },
+    CorruptSprite {
+        sprite_id: ResourceLocation,
+        category: String,
+        reason: String,
+    },
 }
 
 pub struct BakedAtlas {
     pub chunks: Vec<BakedAtlasChunk>,
     pub address_map: AtlasAddressMap,
-    pub skipped_animations: Vec<SkippedAnimatedSprite>,
+    pub warnings: Vec<AtlasBuildWarning>,
 }
 ```
 

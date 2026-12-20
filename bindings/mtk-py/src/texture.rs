@@ -71,7 +71,7 @@ impl PyBakedAtlas {
             inner: BakedAtlas {
                 chunks: Vec::new(),
                 address_map,
-                skipped_animations: Vec::new(),
+                warnings: Vec::new(),
             },
             banner_baker: None,
             painting_variants: None,

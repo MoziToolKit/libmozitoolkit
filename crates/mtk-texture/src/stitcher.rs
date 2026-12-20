@@ -288,12 +288,12 @@ fn pack_maxrects<T: Clone>(
         let w = holder.width;
         let h = holder.height;
 
-        let mut best: Option<((u32, u32, u32, u32), u32, u32)> = None;
+        let mut best: Option<((u32, u32, u32, u32, u32, u32), u32, u32)> = None;
         for rect in &free_rects {
             if w <= rect.w && h <= rect.h {
                 let short_side = (rect.w - w).min(rect.h - h);
                 let long_side = (rect.w - w).max(rect.h - h);
-                let score = (short_side, long_side, rect.y, rect.x);
+                let score = (short_side, long_side, rect.y, rect.x, rect.w, rect.h);
                 if best.as_ref().is_none_or(|(b_score, _, _)| score < *b_score) {
                     best = Some((score, rect.x, rect.y));
                 }
@@ -324,10 +324,10 @@ fn pack_maxrects<T: Clone>(
 fn place_rect_and_split(free_rects: &mut Vec<FreeRect>, bx: u32, by: u32, bw: u32, bh: u32) {
     let bx2 = bx + bw;
     let by2 = by + bh;
-    let orig_len = free_rects.len();
+    let mut new_rects: Vec<FreeRect> = Vec::new();
     let mut i = 0;
 
-    while i < orig_len {
+    while i < free_rects.len() {
         let f = free_rects[i];
         let fx2 = f.x + f.w;
         let fy2 = f.y + f.h;
@@ -335,9 +335,8 @@ fn place_rect_and_split(free_rects: &mut Vec<FreeRect>, bx: u32, by: u32, bw: u3
             i += 1;
             continue;
         }
-        // Remove intersecting rect by swapping with the tail of the original slice or push replacements
         if bx > f.x {
-            free_rects.push(FreeRect {
+            new_rects.push(FreeRect {
                 x: f.x,
                 y: f.y,
                 w: bx - f.x,
@@ -345,7 +344,7 @@ fn place_rect_and_split(free_rects: &mut Vec<FreeRect>, bx: u32, by: u32, bw: u3
             });
         }
         if bx2 < fx2 {
-            free_rects.push(FreeRect {
+            new_rects.push(FreeRect {
                 x: bx2,
                 y: f.y,
                 w: fx2 - bx2,
@@ -353,7 +352,7 @@ fn place_rect_and_split(free_rects: &mut Vec<FreeRect>, bx: u32, by: u32, bw: u3
             });
         }
         if by > f.y {
-            free_rects.push(FreeRect {
+            new_rects.push(FreeRect {
                 x: f.x,
                 y: f.y,
                 w: f.w,
@@ -361,42 +360,48 @@ fn place_rect_and_split(free_rects: &mut Vec<FreeRect>, bx: u32, by: u32, bw: u3
             });
         }
         if by2 < fy2 {
-            free_rects.push(FreeRect {
+            new_rects.push(FreeRect {
                 x: f.x,
                 y: by2,
                 w: f.w,
                 h: fy2 - by2,
             });
         }
-        free_rects[i].w = 0;
-        i += 1;
+        free_rects.swap_remove(i);
     }
 
-    // Drop zero-sized rects and any rect fully contained within another
-    free_rects.retain(|r| r.w > 0 && r.h > 0);
-    prune_contained(free_rects);
+    // Surviving old rects can never be contained inside newly split children (every child is a
+    // strict subset of a removed maximal rect). Pruning only `new_rects` drops complexity from
+    // O(F^2) to O(k * F) where k is the small number of newly generated sub-rects.
+    prune_new_rects(free_rects, &mut new_rects);
+    free_rects.extend(new_rects);
 }
 
-fn prune_contained(free_rects: &mut Vec<FreeRect>) {
+#[inline]
+fn rect_contains(outer: FreeRect, inner: FreeRect) -> bool {
+    inner.x >= outer.x
+        && inner.y >= outer.y
+        && inner.x + inner.w <= outer.x + outer.w
+        && inner.y + inner.h <= outer.y + outer.h
+}
+
+fn prune_new_rects(existing: &[FreeRect], new_rects: &mut Vec<FreeRect>) {
+    // Drop any new rect already contained in a surviving existing rect.
+    new_rects.retain(|&n| !existing.iter().any(|&e| rect_contains(e, n)));
+
+    // Deduplicate / prune containment among the newly split rects themselves.
     let mut i = 0;
-    while i < free_rects.len() {
-        let a = free_rects[i];
-        let ax2 = a.x + a.w;
-        let ay2 = a.y + a.h;
+    while i < new_rects.len() {
+        let a = new_rects[i];
         let mut contained = false;
-        let mut j = 0;
-        while j < free_rects.len() {
-            if i != j {
-                let b = free_rects[j];
-                if a.x >= b.x && a.y >= b.y && ax2 <= b.x + b.w && ay2 <= b.y + b.h {
-                    contained = true;
-                    break;
-                }
+        for (j, &b) in new_rects.iter().enumerate() {
+            if i != j && rect_contains(b, a) {
+                contained = true;
+                break;
             }
-            j += 1;
         }
         if contained {
-            free_rects.swap_remove(i);
+            new_rects.swap_remove(i);
         } else {
             i += 1;
         }

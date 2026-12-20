@@ -10,13 +10,18 @@ mod static_atlas;
 mod types;
 
 pub(crate) use anim_atlas::build_anim_atlas_chunks;
+pub(crate) use anim_compaction::compute_unique_frame_plan_from_meta;
 use anim_compaction::separate_static_and_anim_sprites;
 use ctm_spritesheet::apply_ctm_spritesheet_default_frames;
 pub(crate) use ctm_spritesheet::{
     collect_ctm_spritesheet_active_rects, sprite_alpha_mode, sprite_is_opaque,
 };
 pub(crate) use static_atlas::build_static_atlas_chunks;
-pub use types::*;
+pub(crate) use types::check_anim_strip_fits;
+pub use types::{
+    AtlasBuildWarning, AtlasBuilder, AtlasBuilderConfig, BakedAtlas, BakedAtlasChunk,
+    PbrLayerBuffers, DEFAULT_MAX_STANDALONE_DIM,
+};
 
 use crate::error::TextureError;
 use crate::{AtlasAddressMap, DecodedSprite};
@@ -53,7 +58,7 @@ impl AtlasBuilder {
         definitions: &[(String, AtlasDefinition)],
     ) -> Result<BakedAtlas, TextureError> {
         let mut baked_chunks = Vec::new();
-        let (address_map, skipped_animations) = self.build_categories_streaming(
+        let (address_map, warnings) = self.build_categories_streaming(
             stack,
             definitions,
             None,
@@ -66,7 +71,7 @@ impl AtlasBuilder {
         Ok(BakedAtlas {
             chunks: baked_chunks,
             address_map,
-            skipped_animations,
+            warnings,
         })
     }
 
@@ -81,13 +86,13 @@ impl AtlasBuilder {
         definitions: &[(String, AtlasDefinition)],
         preloaded_ctm_rules: Option<&[mtk_ctm::CtmRule]>,
         mut on_category_chunks: F,
-    ) -> Result<(AtlasAddressMap, Vec<SkippedAnimatedSprite>), E>
+    ) -> Result<(AtlasAddressMap, Vec<AtlasBuildWarning>), E>
     where
         E: From<TextureError>,
         F: FnMut(&str, usize, usize, Vec<BakedAtlasChunk>, &mut AtlasAddressMap) -> Result<(), E>,
     {
         let mut address_map = AtlasAddressMap::new();
-        let mut skipped_animations = Vec::new();
+        let mut warnings = Vec::new();
         let mut global_chunk_counter = 0u16;
         let mut texture_id_counter = 0u32;
         let total_categories = definitions.len();
@@ -128,8 +133,10 @@ impl AtlasBuilder {
                 continue;
             }
 
-            // 2. Decode discovered sprites in parallel
-            let mut decoded = DecodedSprite::decode_batch(discovered)?;
+            // 2. Decode discovered sprites in parallel with fault tolerance and early oversized-strip truncation
+            let (mut decoded, decode_warnings) =
+                DecodedSprite::decode_batch_for_atlas(discovered, category_name, &self.config);
+            warnings.extend(decode_warnings);
 
             if decoded.is_empty() {
                 on_category_chunks(
@@ -182,6 +189,7 @@ impl AtlasBuilder {
                 &mut texture_id_counter,
                 &mut category_chunks,
                 &mut address_map,
+                &mut warnings,
             )?;
 
             if category_name == "blocks" && !address_map.ctm_rules.is_empty() {
@@ -196,7 +204,7 @@ impl AtlasBuilder {
                 &mut texture_id_counter,
                 &mut category_chunks,
                 &mut address_map,
-                &mut skipped_animations,
+                &mut warnings,
             )?;
 
             on_category_chunks(
@@ -208,13 +216,9 @@ impl AtlasBuilder {
             )?;
         }
 
-        skipped_animations.sort_by(|a, b| {
-            a.category
-                .cmp(&b.category)
-                .then_with(|| a.sprite_id.cmp(&b.sprite_id))
-        });
+        warnings.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
 
-        Ok((address_map, skipped_animations))
+        Ok((address_map, warnings))
     }
 
     /// Bake an atlas with an explicit category name string.
@@ -246,7 +250,7 @@ impl AtlasBuilder {
 
         let mut baked_chunks = Vec::new();
         let mut address_map = AtlasAddressMap::new();
-        let mut skipped_animations = Vec::new();
+        let mut warnings = Vec::new();
         let mut global_chunk_counter = 0u16;
         let mut texture_id_counter = 0u32;
 
@@ -258,6 +262,7 @@ impl AtlasBuilder {
             &mut texture_id_counter,
             &mut baked_chunks,
             &mut address_map,
+            &mut warnings,
         )?;
 
         build_anim_atlas_chunks(
@@ -268,19 +273,15 @@ impl AtlasBuilder {
             &mut texture_id_counter,
             &mut baked_chunks,
             &mut address_map,
-            &mut skipped_animations,
+            &mut warnings,
         )?;
 
-        skipped_animations.sort_by(|a, b| {
-            a.category
-                .cmp(&b.category)
-                .then_with(|| a.sprite_id.cmp(&b.sprite_id))
-        });
+        warnings.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
 
         Ok(BakedAtlas {
             chunks: baked_chunks,
             address_map,
-            skipped_animations,
+            warnings,
         })
     }
 }

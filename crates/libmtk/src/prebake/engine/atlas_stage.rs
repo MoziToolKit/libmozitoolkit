@@ -31,7 +31,7 @@ pub(super) fn compile_and_write_atlases(
         ));
     }
 
-    let (atlas_address_map, baked_chunk_count, skipped_animations) =
+    let (atlas_address_map, baked_chunk_count, atlas_warnings) =
         profiler.measure("atlas", "bake", |p| -> Result<_, MtkError> {
             let def_list = build_atlas_definition_list(stack, config, preloaded_opt)?;
             let atlas_cfg =
@@ -39,7 +39,7 @@ pub(super) fn compile_and_write_atlases(
             let atlas_builder = AtlasBuilder::new(atlas_cfg);
             let mut total_chunks = 0usize;
 
-            let (address_map, skipped_animations) =
+            let (address_map, atlas_warnings) =
                 p.measure("atlas_stream", "bake", |_| -> Result<_, MtkError> {
                     atlas_builder.build_categories_streaming(
                         stack,
@@ -84,10 +84,10 @@ pub(super) fn compile_and_write_atlases(
                 &ChunkWriteOptions::zstd_fast(),
             )?;
 
-            Ok((address_map, total_chunks, skipped_animations))
+            Ok((address_map, total_chunks, atlas_warnings))
         })?;
 
-    append_skipped_animation_warnings(stack, &skipped_animations, warnings);
+    append_atlas_warnings(stack, &atlas_warnings, warnings);
     Ok((atlas_address_map, baked_chunk_count))
 }
 
@@ -276,35 +276,31 @@ fn write_atlas_chunks(
     Ok(written)
 }
 
-fn append_skipped_animation_warnings(
+fn append_atlas_warnings(
     stack: &ResourcePackStack,
-    skipped_animations: &[mtk_texture::SkippedAnimatedSprite],
+    atlas_warnings: &[mtk_texture::AtlasBuildWarning],
     warnings: &mut Vec<String>,
 ) {
-    for skipped in skipped_animations {
-        let png_path = skipped.sprite_id.to_asset_path("textures", "png");
-        let mcmeta_path = skipped.sprite_id.to_mcmeta_asset_path("textures", "png");
+    for warn in atlas_warnings {
+        let sprite_id = warn.sprite_id();
+        let png_path = sprite_id.to_asset_path("textures", "png");
         let png_pack = stack.find_asset_pack_name(&png_path);
-        let mcmeta_pack = stack.find_asset_pack_name(&mcmeta_path);
-        let pack_desc = match (png_pack, mcmeta_pack) {
-            (Some(p), Some(m)) if p != m => format!("{p} (mcmeta: {m})"),
-            (Some(p), _) => p,
-            (None, Some(m)) => m,
-            (None, None) => "unknown pack".to_string(),
+        let pack_desc = if matches!(
+            warn,
+            mtk_texture::AtlasBuildWarning::SkippedAnimation { .. }
+        ) {
+            let mcmeta_path = sprite_id.to_mcmeta_asset_path("textures", "png");
+            let mcmeta_pack = stack.find_asset_pack_name(&mcmeta_path);
+            match (png_pack, mcmeta_pack) {
+                (Some(p), Some(m)) if p != m => format!("{p} (mcmeta: {m})"),
+                (Some(p), _) => p,
+                (None, Some(m)) => m,
+                (None, None) => "unknown pack".to_string(),
+            }
+        } else {
+            png_pack.unwrap_or_else(|| "unknown pack".to_string())
         };
-        warnings.push(format!(
-            "Skipped animated texture '{}' (category '{}', strip {}x{}, {} frames of {}x{}) from pack '{}': exceeds max atlas size ({}x{}), using static Frame 0.",
-            skipped.sprite_id,
-            skipped.category,
-            skipped.strip_width,
-            skipped.strip_height,
-            skipped.frame_count,
-            skipped.frame_width,
-            skipped.frame_height,
-            pack_desc,
-            skipped.max_width,
-            skipped.max_height,
-        ));
+        warnings.push(warn.format_message(Some(&pack_desc)));
     }
 }
 

@@ -87,7 +87,7 @@ impl PyScenePackageReader {
             inner: mtk_texture::BakedAtlas {
                 chunks: Vec::new(),
                 address_map: m,
-                skipped_animations: Vec::new(),
+                warnings: Vec::new(),
             },
             banner_baker: None,
             painting_variants: bundle.painting_variants.map(std::sync::Arc::new),
@@ -248,7 +248,7 @@ pub fn load_and_mesh_scene_package<'py>(
         inner: mtk_texture::BakedAtlas {
             chunks: Vec::new(),
             address_map: m,
-            skipped_animations: Vec::new(),
+            warnings: Vec::new(),
         },
         banner_baker: None,
         painting_variants: loaded.painting_variants,

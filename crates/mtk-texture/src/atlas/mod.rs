@@ -1,5 +1,5 @@
 mod address_map;
-mod builder;
+pub(crate) mod builder;
 mod dynamic;
 mod fallback;
 mod pbr;
@@ -10,7 +10,8 @@ pub use address_map::{
     AtlasTextureSlot, SpriteAlphaMode, SpriteKind,
 };
 pub use builder::{
-    AtlasBuilder, AtlasBuilderConfig, BakedAtlas, BakedAtlasChunk, SkippedAnimatedSprite,
+    AtlasBuildWarning, AtlasBuilder, AtlasBuilderConfig, BakedAtlas, BakedAtlasChunk,
+    DEFAULT_MAX_STANDALONE_DIM,
 };
 pub use dynamic::{
     dynamic_chunk_texture_id, dynamic_slot_pixel_rect, parse_dynamic_chunk_texture_id,

@@ -1,4 +1,52 @@
+use crate::stitcher::smallest_encompassing_power_of_two;
 use crate::{AtlasAddressMap, RgbaBuffer};
+
+/// Default hardware-safe ceiling for single-sprite standalone atlas chunks.
+///
+/// Matches WebGPU/wgpu `Limits::default().max_texture_dimension_2d` (8192) so standalone HD
+/// textures (e.g. 4287×1651 or 4096×4096) render losslessly without power-of-two bloat while
+/// ultra-extreme textures (e.g. 16384²) are proportionally downscaled instead of aborting builds
+/// or failing GPU texture creation.
+pub const DEFAULT_MAX_STANDALONE_DIM: u32 = 8192;
+
+/// Aligns a dimension up to a multiple of `1 << mip_level`.
+#[inline]
+pub(crate) fn align_to_mip(dim: u32, mip_level: u32) -> u32 {
+    let align = 1u32.checked_shl(mip_level).unwrap_or(u32::MAX);
+    if align > 1 && !dim.is_multiple_of(align) {
+        dim.saturating_div(align)
+            .saturating_add(1)
+            .saturating_mul(align)
+    } else {
+        dim
+    }
+}
+
+/// Checks whether an animated strip `(frame_width x frame_height * frame_count)` fits in a packed
+/// animated atlas chunk under `config`.
+///
+/// Returns `Ok(())` when it fits, or `Err((aligned_w, aligned_h))` when it exceeds `config` limits.
+pub(crate) fn check_anim_strip_fits(
+    frame_width: u32,
+    strip_height: u32,
+    config: &AtlasBuilderConfig,
+) -> Result<(), (u32, u32)> {
+    let strip_w = frame_width.saturating_add(config.padding * 2);
+    let strip_h = strip_height.saturating_add(config.padding * 2);
+    let aligned_w = align_to_mip(strip_w, config.mip_level);
+    let aligned_h = align_to_mip(strip_h, config.mip_level);
+    let pow2_w = smallest_encompassing_power_of_two(aligned_w);
+    let pow2_h = smallest_encompassing_power_of_two(aligned_h);
+    if aligned_w > config.max_width
+        || aligned_h > config.max_height
+        || pow2_w > config.max_width
+        || pow2_h > config.max_height
+    {
+        Err((aligned_w, aligned_h))
+    } else {
+        Ok(())
+    }
+}
 
 /// Configuration parameters for atlas generation.
 #[derive(Debug, Clone)]
@@ -33,6 +81,14 @@ impl AtlasBuilderConfig {
             mip_level,
             padding: Self::padding_for_mip(mip_level),
         }
+    }
+
+    /// Maximum dimension permitted for a dedicated single-sprite standalone chunk.
+    #[inline]
+    pub fn max_standalone_dim(&self) -> u32 {
+        self.max_width
+            .max(self.max_height)
+            .max(DEFAULT_MAX_STANDALONE_DIM)
     }
 }
 
@@ -81,19 +137,108 @@ impl BakedAtlasChunk {
     }
 }
 
-/// Metadata for an animated sprite whose full strip exceeded the atlas size limit
-/// and therefore fell back to its static Frame 0 slot.
+/// Non-fatal diagnostic warning emitted during atlas decoding or baking.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SkippedAnimatedSprite {
-    pub sprite_id: mtk_resource::ResourceLocation,
-    pub category: String,
-    pub strip_width: u32,
-    pub strip_height: u32,
-    pub frame_width: u32,
-    pub frame_height: u32,
-    pub frame_count: u32,
-    pub max_width: u32,
-    pub max_height: u32,
+pub enum AtlasBuildWarning {
+    /// An animated sprite's full strip exceeded the atlas size limit and fell back to static Frame 0.
+    SkippedAnimation {
+        sprite_id: mtk_resource::ResourceLocation,
+        category: String,
+        strip_width: u32,
+        strip_height: u32,
+        frame_width: u32,
+        frame_height: u32,
+        frame_count: u32,
+        max_width: u32,
+        max_height: u32,
+    },
+    /// A static sprite exceeded the standalone texture dimension ceiling and was proportionally
+    /// downscaled to preserve GPU and DCC compatibility.
+    DownscaledSprite {
+        sprite_id: mtk_resource::ResourceLocation,
+        category: String,
+        original_width: u32,
+        original_height: u32,
+        scaled_width: u32,
+        scaled_height: u32,
+        max_dim: u32,
+    },
+    /// A sprite's PNG payload failed to decode and was skipped so the remaining pack could still bake.
+    CorruptSprite {
+        sprite_id: mtk_resource::ResourceLocation,
+        category: String,
+        reason: String,
+    },
+}
+
+impl AtlasBuildWarning {
+    /// Canonical sprite identifier associated with this warning.
+    pub fn sprite_id(&self) -> &mtk_resource::ResourceLocation {
+        match self {
+            Self::SkippedAnimation { sprite_id, .. }
+            | Self::DownscaledSprite { sprite_id, .. }
+            | Self::CorruptSprite { sprite_id, .. } => sprite_id,
+        }
+    }
+
+    /// Atlas category associated with this warning.
+    pub fn category(&self) -> &str {
+        match self {
+            Self::SkippedAnimation { category, .. }
+            | Self::DownscaledSprite { category, .. }
+            | Self::CorruptSprite { category, .. } => category,
+        }
+    }
+
+    /// Deterministic sort key so parallel decoding/baking yields identical warning ordering.
+    pub(crate) fn sort_key(&self) -> (&str, &mtk_resource::ResourceLocation, u8) {
+        let kind = match self {
+            Self::SkippedAnimation { .. } => 0,
+            Self::DownscaledSprite { .. } => 1,
+            Self::CorruptSprite { .. } => 2,
+        };
+        (self.category(), self.sprite_id(), kind)
+    }
+
+    /// Formats a human-readable warning string with an optional resolved resource-pack attribution.
+    pub fn format_message(&self, pack_desc: Option<&str>) -> String {
+        let pack_suffix = pack_desc
+            .map(|p| format!(" from pack '{p}'"))
+            .unwrap_or_default();
+        match self {
+            Self::SkippedAnimation {
+                sprite_id,
+                category,
+                strip_width,
+                strip_height,
+                frame_width,
+                frame_height,
+                frame_count,
+                max_width,
+                max_height,
+            } => format!(
+                "Skipped animated texture '{sprite_id}' (category '{category}', strip {strip_width}x{strip_height}, {frame_count} frames of {frame_width}x{frame_height}){pack_suffix}: exceeds max atlas size ({max_width}x{max_height}), using static Frame 0."
+            ),
+            Self::DownscaledSprite {
+                sprite_id,
+                category,
+                original_width,
+                original_height,
+                scaled_width,
+                scaled_height,
+                max_dim,
+            } => format!(
+                "Downscaled oversized texture '{sprite_id}' (category '{category}', {original_width}x{original_height} -> {scaled_width}x{scaled_height}){pack_suffix}: exceeds standalone texture ceiling ({max_dim}px)."
+            ),
+            Self::CorruptSprite {
+                sprite_id,
+                category,
+                reason,
+            } => format!(
+                "Skipped corrupt texture '{sprite_id}' (category '{category}'){pack_suffix}: {reason}."
+            ),
+        }
+    }
 }
 
 /// Complete output containing all baked atlas sheets and authoritative address table.
@@ -101,7 +246,7 @@ pub struct SkippedAnimatedSprite {
 pub struct BakedAtlas {
     pub chunks: Vec<BakedAtlasChunk>,
     pub address_map: AtlasAddressMap,
-    pub skipped_animations: Vec<SkippedAnimatedSprite>,
+    pub warnings: Vec<AtlasBuildWarning>,
 }
 
 impl BakedAtlas {

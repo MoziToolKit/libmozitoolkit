@@ -256,15 +256,19 @@ fn oversized_animated_sprite_falls_back_to_static_and_records_skip() {
     assert!(baked.address_map.lookup_animated(&big_id).is_none());
     assert!(baked.address_map.lookup_animated(&small_id).is_some());
 
-    assert_eq!(baked.skipped_animations.len(), 1);
-    let skipped = &baked.skipped_animations[0];
-    assert_eq!(skipped.sprite_id, big_id);
-    assert_eq!(skipped.category, "items");
-    assert_eq!(skipped.strip_width, 68);
-    assert_eq!(skipped.strip_height, 260);
-    assert_eq!(skipped.frame_width, 64);
-    assert_eq!(skipped.frame_height, 64);
-    assert_eq!(skipped.frame_count, 4);
-    assert_eq!(skipped.max_width, 128);
-    assert_eq!(skipped.max_height, 128);
+    assert_eq!(baked.warnings.len(), 1);
+    assert_eq!(
+        baked.warnings[0],
+        mtk_texture::AtlasBuildWarning::SkippedAnimation {
+            sprite_id: big_id,
+            category: "items".to_string(),
+            strip_width: 68,
+            strip_height: 260,
+            frame_width: 64,
+            frame_height: 64,
+            frame_count: 4,
+            max_width: 128,
+            max_height: 128,
+        }
+    );
 }
