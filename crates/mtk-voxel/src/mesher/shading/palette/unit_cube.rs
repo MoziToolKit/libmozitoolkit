@@ -40,11 +40,11 @@ pub(crate) fn resolve_unit_cube_palette_data(
         return PaletteMeshingData::Empty;
     }
 
-    let mut faces: [Option<PreResolvedFace>; 6] = Default::default();
     // Classify the block once for all six directions instead of
     // re-running the (allocation-heavy) tint classifier per face.
     let tint_indices = mtk_material::get_unit_cube_tint_indices(path);
-    for dir in Direction::ALL {
+    let faces = std::array::from_fn(|dir_idx| {
+        let dir = Direction::ALL[dir_idx];
         let (
             final_tex_key,
             override_uvs,
@@ -175,7 +175,7 @@ pub(crate) fn resolve_unit_cube_palette_data(
             config.colormaps.as_deref(),
         );
 
-        faces[dir.to_index()] = Some(PreResolvedFace {
+        PreResolvedFace {
             source_texture_key: final_tex_key,
             override_uvs,
             mat_slot,
@@ -185,17 +185,8 @@ pub(crate) fn resolve_unit_cube_palette_data(
             anim_timing,
             anim_frame_size,
             average_color,
-        });
-    }
+        }
+    });
 
-    PaletteMeshingData::UnitCube {
-        faces: [
-            faces[0].take().unwrap(),
-            faces[1].take().unwrap(),
-            faces[2].take().unwrap(),
-            faces[3].take().unwrap(),
-            faces[4].take().unwrap(),
-            faces[5].take().unwrap(),
-        ],
-    }
+    PaletteMeshingData::UnitCube { faces }
 }

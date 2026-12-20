@@ -32,13 +32,19 @@ macro_rules! impl_copy_fn {
             }
 
             // Direct Fast Path: raw bytes buffer view (PyBufferOwner, memoryview, bytes)
+            let expected = count
+                .checked_mul(size_of::<$ty>())
+                .ok_or_else(|| PyValueError::new_err("count * sizeof(T) overflows usize"))?;
             if let Ok(buf) = PyBuffer::<u8>::get(src) {
-                let expected = count * size_of::<$ty>();
                 if buf.is_c_contiguous() && buf.len_bytes() == expected {
                     let raw_ptr = buf.buf_ptr() as usize;
-                    if raw_ptr % align_of::<$ty>() == 0 {
+                    if raw_ptr != 0 && raw_ptr.is_multiple_of(align_of::<$ty>()) {
+                        // SAFETY: `buf` is C-contiguous, locked, non-null, aligned for `$ty`,
+                        // and has exactly `count * size_of::<$ty>()` initialized bytes.
                         let slice =
                             unsafe { std::slice::from_raw_parts(raw_ptr as *const $ty, count) };
+                        // SAFETY: Caller supplies a valid Blender DNA destination pointer;
+                        // `$copy_fn` additionally validates non-null, alignment, and `max_bytes`.
                         return unsafe { $copy_fn(slice, dst_ptr, max_bytes) }
                             .map_err(map_memory_err);
                     }
@@ -47,9 +53,17 @@ macro_rules! impl_copy_fn {
 
             // Fast Path for typed buffers (NumPy arrays or typed memoryviews)
             if let Ok(buf) = PyBuffer::<$ty>::get(src) {
-                if buf.is_c_contiguous() && buf.item_count() == count {
-                    let slice =
-                        unsafe { std::slice::from_raw_parts(buf.buf_ptr() as *const $ty, count) };
+                let raw_ptr = buf.buf_ptr() as usize;
+                if buf.is_c_contiguous()
+                    && buf.item_count() == count
+                    && raw_ptr != 0
+                    && raw_ptr.is_multiple_of(align_of::<$ty>())
+                {
+                    // SAFETY: `buf` is C-contiguous, locked, non-null, aligned for `$ty`, and
+                    // holds `count` elements of `$ty`.
+                    let slice = unsafe { std::slice::from_raw_parts(raw_ptr as *const $ty, count) };
+                    // SAFETY: Caller supplies a valid Blender DNA destination pointer;
+                    // `$copy_fn` additionally validates non-null, alignment, and `max_bytes`.
                     return unsafe { $copy_fn(slice, dst_ptr, max_bytes) }.map_err(map_memory_err);
                 }
             }
@@ -89,10 +103,14 @@ fn make_zerocopy_memoryview<'py>(
         return Ok(empty_mv);
     }
 
-    let total_bytes = count * type_size;
+    let total_bytes = count
+        .checked_mul(type_size)
+        .ok_or_else(|| PyValueError::new_err("count * type_size overflows usize"))?;
     mtk_blender_dna::validate_source(src_ptr, total_bytes, type_align, None)
         .map_err(map_memory_err)?;
 
+    // SAFETY: `validate_source` verified `src_ptr` alignment/bounds and `total_bytes > 0`;
+    // the caller guarantees host memory remains alive for the read-only memoryview's lifetime.
     unsafe {
         let raw_mv_ptr = pyo3::ffi::PyMemoryView_FromMemory(
             src_ptr as *mut std::ffi::c_char,

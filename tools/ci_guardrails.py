@@ -219,30 +219,105 @@ def check_unwrap_expect_in_bindings_and_adapters() -> list[str]:
     targets = [
         LIB_ROOT / "bindings/mtk-py/src",
         LIB_ROOT / "bindings/mtk-wasm/src",
+        LIB_ROOT / "bindings/mtk-jni/src",
         LIB_ROOT / "adapters/mtk-host-memory/src",
         LIB_ROOT / "adapters/blender/mtk-blender-dna/src",
         LIB_ROOT / "adapters/blender/mtk-blender-dna-py/src",
+        # Core crates audited to zero non-test `.unwrap()` (`.expect()` on compile-time
+        # embedded assets / process-global singletons is tracked separately below):
+        LIB_ROOT / "crates/libmtk/src",
+        LIB_ROOT / "crates/mtk-core/src",
+        LIB_ROOT / "crates/mtk-cull/src",
+        LIB_ROOT / "crates/mtk-ctm/src",
+        LIB_ROOT / "crates/mtk-material/src",
+        LIB_ROOT / "crates/mtk-model/src",
+        LIB_ROOT / "crates/mtk-package/src",
+        LIB_ROOT / "crates/mtk-resource/src",
+        LIB_ROOT / "crates/mtk-save/src",
+        LIB_ROOT / "crates/mtk-selector/src",
+        LIB_ROOT / "crates/mtk-sync/src",
+        LIB_ROOT / "crates/mtk-texture/src",
+        LIB_ROOT / "crates/mtk-voxel/src",
+        LIB_ROOT / "crates/mtk-voxel-storage/src",
     ]
+    # Embedded compile-time assets (`include_bytes!` / `include_str!`) and overflow checks
+    # where `.expect(...)` documents an unreachable compile-time invariant:
+    allowed_core_expect_files = {
+        "crates/mtk-core/src/profile.rs",
+        "crates/mtk-core/src/threading.rs",
+        "crates/mtk-material/src/biome/colormap.rs",
+        "crates/mtk-model/src/builtin/generators/decorated_pot.rs",
+        "crates/mtk-texture/src/image/buffer.rs",
+    }
     unwrap_re = re.compile(r"\.(unwrap|expect)\s*\(")
+    cfg_test_re = re.compile(r"^\s*#\[cfg\((?:test|all\(test\b)")
+
     for base in targets:
         if not base.exists():
             continue
+        is_binding_or_adapter = base.parts[-3] in ("bindings", "adapters") if len(base.parts) >= 3 else False
         for rs_path in sorted(base.rglob("*.rs")):
-            if rs_path.name == "tests.rs" or "/tests/" in rs_path.as_posix():
+            if (
+                rs_path.name == "tests.rs"
+                or rs_path.name.endswith("_tests.rs")
+                or rs_path.name.startswith("test_")
+                or "/tests/" in rs_path.as_posix()
+            ):
                 continue
             rel = rs_path.relative_to(LIB_ROOT).as_posix()
-            content = rs_path.read_text(encoding="utf-8")
-            cfg_test_pos = content.find("#[cfg(test)]")
-            if cfg_test_pos != -1:
-                content = content[:cfg_test_pos]
-            for lineno, line in enumerate(content.splitlines(), 1):
+            lines = rs_path.read_text(encoding="utf-8").splitlines()
+            for lineno, line in enumerate(lines, 1):
+                if cfg_test_re.match(line):
+                    # Trailing test module starts here.
+                    break
                 stripped = line.strip()
                 if stripped.startswith("//"):
                     continue
-                if unwrap_re.search(line):
+                m = unwrap_re.search(line)
+                if m:
+                    kind = m.group(1)
+                    if not is_binding_or_adapter and kind == "expect" and rel in allowed_core_expect_files:
+                        continue
                     errors.append(
-                        f"{rel}:{lineno}: forbidden `.unwrap()`/`.expect()` in non-test binding/adapter code (Rule 8)"
+                        f"{rel}:{lineno}: forbidden `.{kind}()` in non-test production code (Rule 8)"
                     )
+    return errors
+
+
+def check_unsafe_safety_comments() -> list[str]:
+    """Every non-test `unsafe {` block must carry a `// SAFETY:` justification nearby."""
+    errors: list[str] = []
+    unsafe_block_re = re.compile(r"\bunsafe\s*\{")
+    cfg_test_re = re.compile(r"^\s*#\[cfg\((?:test|all\(test\b)")
+
+    for root_dir in ("crates", "bindings", "adapters"):
+        base = LIB_ROOT / root_dir
+        if not base.exists():
+            continue
+        for rs_path in sorted(base.rglob("*.rs")):
+            rel = rs_path.relative_to(LIB_ROOT).as_posix()
+            if (
+                rs_path.name == "tests.rs"
+                or rs_path.name.endswith("_tests.rs")
+                or rs_path.name.startswith("test_")
+                or "/tests/" in f"/{rel}"
+                or "/benches/" in f"/{rel}"
+                or "/examples/" in f"/{rel}"
+            ):
+                continue
+            lines = rs_path.read_text(encoding="utf-8").splitlines()
+            for idx, line in enumerate(lines):
+                if cfg_test_re.match(line):
+                    break
+                stripped = line.strip()
+                if stripped.startswith("//"):
+                    continue
+                if unsafe_block_re.search(line):
+                    window = "\n".join(lines[max(0, idx - 5) : idx + 2])
+                    if "SAFETY:" not in window:
+                        errors.append(
+                            f"{rel}:{idx + 1}: `unsafe {{ ... }}` block missing `// SAFETY:` justification"
+                        )
     return errors
 
 
@@ -882,6 +957,7 @@ def main() -> int:
     errors.extend(check_pub_mod_and_mtk_py_pub_use())
     errors.extend(check_dead_rust_exports())
     errors.extend(check_unwrap_expect_in_bindings_and_adapters())
+    errors.extend(check_unsafe_safety_comments())
     errors.extend(check_threaded_bindings_detach())
     errors.extend(check_internal_dependency_layering())
     errors.extend(check_core_crates_do_not_read_host_env())

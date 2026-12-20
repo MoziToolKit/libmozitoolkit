@@ -4,6 +4,35 @@ use super::category::AtlasCategory;
 use super::definition::{AtlasDefinition, AtlasSource};
 use crate::identifier::ResourceLocation;
 
+fn default_trim_permutations() -> HashMap<String, ResourceLocation> {
+    [
+        "amethyst",
+        "copper",
+        "copper_darker",
+        "diamond",
+        "diamond_darker",
+        "emerald",
+        "gold",
+        "gold_darker",
+        "iron",
+        "iron_darker",
+        "lapis",
+        "netherite",
+        "netherite_darker",
+        "quartz",
+        "redstone",
+        "resin",
+    ]
+    .into_iter()
+    .map(|name| {
+        (
+            name.to_string(),
+            ResourceLocation::vanilla(format!("trims/color_palettes/{name}")),
+        )
+    })
+    .collect()
+}
+
 impl AtlasCategory {
     /// Generates the standard default AtlasDefinition for this category if no atlases/*.json exists.
     pub fn default_definition(&self) -> AtlasDefinition {
@@ -35,36 +64,7 @@ impl AtlasCategory {
                 ],
             },
             AtlasCategory::Items => {
-                let mut perms = HashMap::new();
-                for (name, path) in [
-                    ("amethyst", "minecraft:trims/color_palettes/amethyst"),
-                    ("copper", "minecraft:trims/color_palettes/copper"),
-                    (
-                        "copper_darker",
-                        "minecraft:trims/color_palettes/copper_darker",
-                    ),
-                    ("diamond", "minecraft:trims/color_palettes/diamond"),
-                    (
-                        "diamond_darker",
-                        "minecraft:trims/color_palettes/diamond_darker",
-                    ),
-                    ("emerald", "minecraft:trims/color_palettes/emerald"),
-                    ("gold", "minecraft:trims/color_palettes/gold"),
-                    ("gold_darker", "minecraft:trims/color_palettes/gold_darker"),
-                    ("iron", "minecraft:trims/color_palettes/iron"),
-                    ("iron_darker", "minecraft:trims/color_palettes/iron_darker"),
-                    ("lapis", "minecraft:trims/color_palettes/lapis"),
-                    ("netherite", "minecraft:trims/color_palettes/netherite"),
-                    (
-                        "netherite_darker",
-                        "minecraft:trims/color_palettes/netherite_darker",
-                    ),
-                    ("quartz", "minecraft:trims/color_palettes/quartz"),
-                    ("redstone", "minecraft:trims/color_palettes/redstone"),
-                    ("resin", "minecraft:trims/color_palettes/resin"),
-                ] {
-                    perms.insert(name.to_string(), ResourceLocation::parse(path).unwrap());
-                }
+                let perms = default_trim_permutations();
                 AtlasDefinition {
                     sources: vec![
                         AtlasSource::Directory {
@@ -124,36 +124,7 @@ impl AtlasCategory {
                 }],
             },
             AtlasCategory::ArmorTrims => {
-                let mut perms = HashMap::new();
-                for (name, path) in [
-                    ("amethyst", "minecraft:trims/color_palettes/amethyst"),
-                    ("copper", "minecraft:trims/color_palettes/copper"),
-                    (
-                        "copper_darker",
-                        "minecraft:trims/color_palettes/copper_darker",
-                    ),
-                    ("diamond", "minecraft:trims/color_palettes/diamond"),
-                    (
-                        "diamond_darker",
-                        "minecraft:trims/color_palettes/diamond_darker",
-                    ),
-                    ("emerald", "minecraft:trims/color_palettes/emerald"),
-                    ("gold", "minecraft:trims/color_palettes/gold"),
-                    ("gold_darker", "minecraft:trims/color_palettes/gold_darker"),
-                    ("iron", "minecraft:trims/color_palettes/iron"),
-                    ("iron_darker", "minecraft:trims/color_palettes/iron_darker"),
-                    ("lapis", "minecraft:trims/color_palettes/lapis"),
-                    ("netherite", "minecraft:trims/color_palettes/netherite"),
-                    (
-                        "netherite_darker",
-                        "minecraft:trims/color_palettes/netherite_darker",
-                    ),
-                    ("quartz", "minecraft:trims/color_palettes/quartz"),
-                    ("redstone", "minecraft:trims/color_palettes/redstone"),
-                    ("resin", "minecraft:trims/color_palettes/resin"),
-                ] {
-                    perms.insert(name.to_string(), ResourceLocation::parse(path).unwrap());
-                }
+                let perms = default_trim_permutations();
                 AtlasDefinition {
                     sources: vec![
                         AtlasSource::Directory {

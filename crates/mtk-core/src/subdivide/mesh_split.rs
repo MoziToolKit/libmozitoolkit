@@ -283,18 +283,15 @@ pub fn adaptive_pixel_split_mesh(
                     out.positions.push(pos);
                     out.normals.push(norm);
 
-                    if let Some((s0, s1, s2, s3)) = sec_quad {
-                        out.secondary_uvs
-                            .as_mut()
-                            .unwrap()
-                            .push(interpolate_bilinear_2d(s0, s1, s2, s3, u_factor, v_factor));
+                    if let (Some((s0, s1, s2, s3)), Some(sec_uvs)) =
+                        (sec_quad, out.secondary_uvs.as_mut())
+                    {
+                        sec_uvs.push(interpolate_bilinear_2d(s0, s1, s2, s3, u_factor, v_factor));
                     }
 
-                    if let Some((c0, c1, c2, c3)) = col_quad {
-                        out.colors
-                            .as_mut()
-                            .unwrap()
-                            .push(interpolate_bilinear_4d(c0, c1, c2, c3, u_factor, v_factor));
+                    if let (Some((c0, c1, c2, c3)), Some(colors)) = (col_quad, out.colors.as_mut())
+                    {
+                        colors.push(interpolate_bilinear_4d(c0, c1, c2, c3, u_factor, v_factor));
                     }
                 }
             }
@@ -362,18 +359,14 @@ pub fn adaptive_pixel_split_mesh(
                 out.positions.push(pos);
                 out.normals.push(norm);
 
-                if let Some((s0, s1, s2, s3)) = sec_quad {
-                    out.secondary_uvs
-                        .as_mut()
-                        .unwrap()
-                        .push(interpolate_bilinear_2d(s0, s1, s2, s3, st[0], st[1]));
+                if let (Some((s0, s1, s2, s3)), Some(sec_uvs)) =
+                    (sec_quad, out.secondary_uvs.as_mut())
+                {
+                    sec_uvs.push(interpolate_bilinear_2d(s0, s1, s2, s3, st[0], st[1]));
                 }
 
-                if let Some((c0, c1, c2, c3)) = col_quad {
-                    out.colors
-                        .as_mut()
-                        .unwrap()
-                        .push(interpolate_bilinear_4d(c0, c1, c2, c3, st[0], st[1]));
+                if let (Some((c0, c1, c2, c3)), Some(colors)) = (col_quad, out.colors.as_mut()) {
+                    colors.push(interpolate_bilinear_4d(c0, c1, c2, c3, st[0], st[1]));
                 }
             }
 

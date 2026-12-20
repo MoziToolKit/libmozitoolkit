@@ -101,10 +101,12 @@ pub(crate) fn decode_labpbr13(
     let mut orm_pixels = vec![0u8; total_bytes];
     let mut aux_pixels = specular.map(|_| vec![0u8; total_bytes]);
 
-    if let (Some(n_src), Some(s_src)) = (normal, specular) {
-        let n_dst = normal_gl_pixels.as_mut().unwrap();
-        let a_dst = aux_pixels.as_mut().unwrap();
-
+    if let (Some(n_src), Some(s_src), Some(n_dst), Some(a_dst)) = (
+        normal,
+        specular,
+        normal_gl_pixels.as_mut(),
+        aux_pixels.as_mut(),
+    ) {
         let process_row =
             |n_in: &[u8], s_in: &[u8], n_out: &mut [u8], o_out: &mut [u8], a_out: &mut [u8]| {
                 for ((((n_px, s_px), n_o), o_o), a_o) in n_in
@@ -174,9 +176,7 @@ pub(crate) fn decode_labpbr13(
             .for_each(|((((n_in, s_in), n_out), o_out), a_out)| {
                 process_row(n_in, s_in, n_out, o_out, a_out);
             });
-    } else if let Some(n_src) = normal {
-        let n_dst = normal_gl_pixels.as_mut().unwrap();
-
+    } else if let (Some(n_src), Some(n_dst)) = (normal, normal_gl_pixels.as_mut()) {
         let process_row = |n_in: &[u8], n_out: &mut [u8], o_out: &mut [u8]| {
             for ((n_px, n_o), o_o) in n_in
                 .as_chunks::<4>()
@@ -229,9 +229,7 @@ pub(crate) fn decode_labpbr13(
             .for_each(|((n_in, n_out), o_out)| {
                 process_row(n_in, n_out, o_out);
             });
-    } else if let Some(s_src) = specular {
-        let a_dst = aux_pixels.as_mut().unwrap();
-
+    } else if let (Some(s_src), Some(a_dst)) = (specular, aux_pixels.as_mut()) {
         let process_row = |s_in: &[u8], o_out: &mut [u8], a_out: &mut [u8]| {
             for ((s_px, o_o), a_o) in s_in
                 .as_chunks::<4>()

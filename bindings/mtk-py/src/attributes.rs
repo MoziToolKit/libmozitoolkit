@@ -20,28 +20,37 @@ pub fn parse_domain_str(domain: &str) -> PyResult<AttributeDomain> {
     }
 }
 
-/// Generic helper to decode a contiguous raw byte slice into a typed `Vec<T>`.
-fn copy_pod_vec<T: Copy>(raw_bytes: &[u8], type_name: &str) -> PyResult<Vec<T>> {
-    let elem_size = std::mem::size_of::<T>();
-    if raw_bytes.len() % elem_size != 0 {
+fn decode_chunks<T, const N: usize>(
+    raw_bytes: &[u8],
+    type_name: &str,
+    decode: impl Fn([u8; N]) -> T,
+) -> PyResult<Vec<T>> {
+    if !raw_bytes.len().is_multiple_of(N) {
         return Err(pyo3::exceptions::PyValueError::new_err(format!(
-            "Buffer byte length not divisible by sizeof({})",
-            type_name
+            "Buffer byte length not divisible by sizeof({type_name})"
         )));
     }
-    let count = raw_bytes.len() / elem_size;
-    let mut vec = Vec::with_capacity(count);
-    if count > 0 {
-        unsafe {
-            std::ptr::copy_nonoverlapping(
-                raw_bytes.as_ptr(),
-                vec.as_mut_ptr() as *mut u8,
-                raw_bytes.len(),
-            );
-            vec.set_len(count);
-        }
+    let (chunks, _) = raw_bytes.as_chunks::<N>();
+    Ok(chunks.iter().copied().map(decode).collect())
+}
+
+fn decode_f32_vec<const K: usize>(raw_bytes: &[u8], type_name: &str) -> PyResult<Vec<[f32; K]>> {
+    let elem_bytes = K * 4;
+    if !raw_bytes.len().is_multiple_of(elem_bytes) {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "Buffer byte length not divisible by sizeof({type_name})"
+        )));
     }
-    Ok(vec)
+    let mut out = Vec::with_capacity(raw_bytes.len() / elem_bytes);
+    for group in raw_bytes.chunks_exact(elem_bytes) {
+        let (lanes, _) = group.as_chunks::<4>();
+        let mut arr = [0.0f32; K];
+        for (dst, &src) in arr.iter_mut().zip(lanes.iter()) {
+            *dst = f32::from_ne_bytes(src);
+        }
+        out.push(arr);
+    }
+    Ok(out)
 }
 
 /// Component layout a dtype string expects from a buffer.
@@ -61,9 +70,9 @@ pub fn dtype_spec(dtype: &str) -> Option<DtypeSpec> {
     let (component_size, is_float) = match dtype.trim().to_lowercase().as_str() {
         "float" | "float32" | "f32" => (4, true),
         "float2" | "float3" | "float4" | "vec2" | "vec3" | "vec4" | "color" => (4, true),
-        "int8" | "i8" | "uint8" | "u8" | "byte" => (1, false),
+        "int8" | "i8" | "uint8" | "u8" | "byte" | "bool" | "boolean" => (1, false),
         "int16" | "i16" | "uint16" | "u16" => (2, false),
-        "int32" | "int" | "i32" | "uint32" | "u32" | "bool" | "boolean" => (4, false),
+        "int32" | "int" | "i32" | "uint32" | "u32" => (4, false),
         _ => return None,
     };
     Some(DtypeSpec {
@@ -75,33 +84,45 @@ pub fn dtype_spec(dtype: &str) -> Option<DtypeSpec> {
 /// Parses raw bytes into typed `AttributeData` based on the given dtype specifier.
 pub fn parse_attribute_buffer(dtype: &str, raw_bytes: &[u8]) -> PyResult<AttributeData> {
     match dtype.trim().to_lowercase().as_str() {
-        "float" | "float32" | "f32" => Ok(AttributeData::Float(copy_pod_vec::<f32>(
-            raw_bytes, "float",
+        "float" | "float32" | "f32" => Ok(AttributeData::Float(decode_chunks(
+            raw_bytes,
+            "float",
+            f32::from_ne_bytes,
         )?)),
-        "float2" | "vec2" => Ok(AttributeData::Float2(copy_pod_vec::<[f32; 2]>(
+        "float2" | "vec2" => Ok(AttributeData::Float2(decode_f32_vec::<2>(
             raw_bytes, "float2",
         )?)),
-        "float3" | "vec3" => Ok(AttributeData::Float3(copy_pod_vec::<[f32; 3]>(
+        "float3" | "vec3" => Ok(AttributeData::Float3(decode_f32_vec::<3>(
             raw_bytes, "float3",
         )?)),
-        "float4" | "vec4" | "color" => Ok(AttributeData::Float4(copy_pod_vec::<[f32; 4]>(
+        "float4" | "vec4" | "color" => Ok(AttributeData::Float4(decode_f32_vec::<4>(
             raw_bytes, "float4",
         )?)),
-        "int8" | "i8" => Ok(AttributeData::Int8(copy_pod_vec::<i8>(raw_bytes, "int8")?)),
-        "int16" | "i16" => Ok(AttributeData::Int16(copy_pod_vec::<i16>(
-            raw_bytes, "int16",
+        "int8" | "i8" => Ok(AttributeData::Int8(decode_chunks(
+            raw_bytes,
+            "int8",
+            i8::from_ne_bytes,
         )?)),
-        "int32" | "int" | "i32" => Ok(AttributeData::Int32(copy_pod_vec::<i32>(
-            raw_bytes, "int32",
+        "int16" | "i16" => Ok(AttributeData::Int16(decode_chunks(
+            raw_bytes,
+            "int16",
+            i16::from_ne_bytes,
         )?)),
-        "uint8" | "u8" | "byte" => Ok(AttributeData::UInt8(copy_pod_vec::<u8>(
-            raw_bytes, "uint8",
+        "int32" | "int" | "i32" => Ok(AttributeData::Int32(decode_chunks(
+            raw_bytes,
+            "int32",
+            i32::from_ne_bytes,
         )?)),
-        "uint16" | "u16" => Ok(AttributeData::UInt16(copy_pod_vec::<u16>(
-            raw_bytes, "uint16",
+        "uint8" | "u8" | "byte" => Ok(AttributeData::UInt8(raw_bytes.to_vec())),
+        "uint16" | "u16" => Ok(AttributeData::UInt16(decode_chunks(
+            raw_bytes,
+            "uint16",
+            u16::from_ne_bytes,
         )?)),
-        "uint32" | "u32" => Ok(AttributeData::UInt32(copy_pod_vec::<u32>(
-            raw_bytes, "uint32",
+        "uint32" | "u32" => Ok(AttributeData::UInt32(decode_chunks(
+            raw_bytes,
+            "uint32",
+            u32::from_ne_bytes,
         )?)),
         "bool" | "boolean" => {
             let mut vec = Vec::with_capacity(raw_bytes.len());

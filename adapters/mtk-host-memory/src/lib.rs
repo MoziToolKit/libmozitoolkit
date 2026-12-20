@@ -84,6 +84,8 @@ pub unsafe fn copy_slice_to_ptr<T: Copy>(
     }
     let byte_size = std::mem::size_of_val(src);
     validate_destination(dst_ptr, byte_size, align_of::<T>(), max_bytes)?;
+    // SAFETY: Caller upholds the `# Safety` contract that `dst_ptr` points to `byte_size`
+    // writable non-overlapping bytes, and `validate_destination` verified alignment/bounds.
     unsafe {
         std::ptr::copy_nonoverlapping(src.as_ptr() as *const u8, dst_ptr as *mut u8, byte_size);
     }

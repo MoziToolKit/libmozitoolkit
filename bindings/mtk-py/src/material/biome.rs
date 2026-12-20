@@ -265,13 +265,10 @@ pub fn reapply_uniform_biome_tint<'py>(
         ));
     }
 
-    let packed_pairs: &[[f32; 4]] =
-        unsafe { std::slice::from_raw_parts(packed_slice.as_ptr() as *const [f32; 4], face_count) };
+    let packed_pairs: &[[f32; 4]] = packed_slice[..face_count * 4].as_chunks::<4>().0;
     let existing_slice = existing.as_slice();
     let existing_pairs: &[[f32; 4]] = if existing_slice.len() >= face_count * 4 {
-        unsafe {
-            std::slice::from_raw_parts(existing_slice.as_ptr() as *const [f32; 4], face_count)
-        }
+        existing_slice[..face_count * 4].as_chunks::<4>().0
     } else {
         &[]
     };

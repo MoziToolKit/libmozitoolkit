@@ -178,18 +178,22 @@ impl ZipPack {
                 continue;
             }
             let raw_name = entry.name()?.replace('\\', "/");
-            if !is_indexable_zip_entry(&raw_name) || normalize_relative_path(&raw_name).is_none() {
+            if !is_indexable_zip_entry(&raw_name) {
                 continue;
             }
+            let Some(norm_path) = normalize_relative_path(&raw_name) else {
+                continue;
+            };
+            let norm_name = norm_path.to_string_lossy().replace('\\', "/");
             let declared_size = entry.size();
             if declared_size > Self::MAX_ENTRY_SIZE {
                 return Err(ResourceError::ZipEntryTooLarge {
-                    name: raw_name,
+                    name: norm_name,
                     size: declared_size,
                     max: Self::MAX_ENTRY_SIZE,
                 });
             }
-            entry_index.insert(raw_name, i);
+            entry_index.insert(norm_name, i);
         }
         Ok(entry_index)
     }
@@ -230,34 +234,36 @@ impl ZipPack {
             let mut file_entry = archive.by_index(i)?;
             if file_entry.is_file() {
                 let raw_name = file_entry.name()?.replace('\\', "/");
-                if !is_indexable_zip_entry(&raw_name)
-                    || normalize_relative_path(&raw_name).is_none()
-                {
+                if !is_indexable_zip_entry(&raw_name) {
                     continue;
                 }
+                let Some(norm_path) = normalize_relative_path(&raw_name) else {
+                    continue;
+                };
+                let norm_name = norm_path.to_string_lossy().replace('\\', "/");
 
                 let declared_size = file_entry.size();
                 if declared_size > Self::MAX_ENTRY_SIZE {
                     return Err(ResourceError::ZipEntryTooLarge {
-                        name: raw_name,
+                        name: norm_name,
                         size: declared_size,
                         max: Self::MAX_ENTRY_SIZE,
                     });
                 }
 
-                let mut buf = Vec::with_capacity(declared_size as usize);
+                let mut buf = Vec::with_capacity(declared_size.min(16 * 1024 * 1024) as usize);
                 let mut take = (&mut file_entry).take(Self::MAX_ENTRY_SIZE + 1);
                 take.read_to_end(&mut buf)?;
 
                 if buf.len() as u64 > Self::MAX_ENTRY_SIZE {
                     return Err(ResourceError::ZipEntryTooLarge {
-                        name: raw_name,
+                        name: norm_name,
                         size: buf.len() as u64,
                         max: Self::MAX_ENTRY_SIZE,
                     });
                 }
 
-                file_map.insert(raw_name, buf);
+                file_map.insert(norm_name, buf);
             }
         }
 
@@ -390,5 +396,65 @@ impl ResourcePack for ZipPack {
             }
         }
         results
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn zip_entries_with_dot_prefix_and_double_slashes_normalize_consistently() {
+        let mut raw = Vec::new();
+        {
+            let mut zw = zip::ZipWriter::new(std::io::Cursor::new(&mut raw));
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("./assets/modx/textures/block/foo.png", opts)
+                .unwrap();
+            zw.write_all(b"png-bytes").unwrap();
+            zw.start_file("assets//modx/models/block/bar.json", opts)
+                .unwrap();
+            zw.write_all(b"{}").unwrap();
+            zw.finish().unwrap();
+        }
+
+        // 1. In-memory ZipPack::from_bytes
+        let mem_pack = ZipPack::from_bytes("mem", &raw).unwrap();
+        assert_eq!(
+            mem_pack
+                .open("assets/modx/textures/block/foo.png")
+                .unwrap()
+                .as_deref(),
+            Some(b"png-bytes".as_slice())
+        );
+        assert_eq!(
+            mem_pack
+                .open("assets/modx/models/block/bar.json")
+                .unwrap()
+                .as_deref(),
+            Some(b"{}".as_slice())
+        );
+
+        // 2. File-backed ZipPack::from_file
+        let tmp =
+            std::env::temp_dir().join(format!("mtk_zip_norm_test_{}.zip", std::process::id()));
+        fs::write(&tmp, &raw).unwrap();
+        let file_pack = ZipPack::from_file("file", &tmp).unwrap();
+        let _ = fs::remove_file(&tmp);
+        assert_eq!(
+            file_pack
+                .open("assets/modx/textures/block/foo.png")
+                .unwrap()
+                .as_deref(),
+            Some(b"png-bytes".as_slice())
+        );
+        assert_eq!(
+            file_pack
+                .open("assets/modx/models/block/bar.json")
+                .unwrap()
+                .as_deref(),
+            Some(b"{}".as_slice())
+        );
     }
 }

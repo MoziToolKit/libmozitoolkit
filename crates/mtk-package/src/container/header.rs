@@ -230,14 +230,20 @@ impl PackageHeader {
         let mut reserved = [0u8; 2];
         reserved.copy_from_slice(&slice[14..16]);
 
-        let created_at = u64::from_le_bytes(slice[16..24].try_into().unwrap());
+        let created_at = u64::from_le_bytes([
+            slice[16], slice[17], slice[18], slice[19], slice[20], slice[21], slice[22], slice[23],
+        ]);
 
         let mut fingerprint = [0u8; 16];
         fingerprint.copy_from_slice(&slice[24..40]);
 
-        let toc_offset = u64::from_le_bytes(slice[40..48].try_into().unwrap());
-        let toc_length = u64::from_le_bytes(slice[48..56].try_into().unwrap());
-        let chunk_count = u32::from_le_bytes(slice[56..60].try_into().unwrap());
+        let toc_offset = u64::from_le_bytes([
+            slice[40], slice[41], slice[42], slice[43], slice[44], slice[45], slice[46], slice[47],
+        ]);
+        let toc_length = u64::from_le_bytes([
+            slice[48], slice[49], slice[50], slice[51], slice[52], slice[53], slice[54], slice[55],
+        ]);
+        let chunk_count = u32::from_le_bytes([slice[56], slice[57], slice[58], slice[59]]);
 
         Ok(Self {
             magic,

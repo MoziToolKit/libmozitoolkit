@@ -394,6 +394,48 @@ class TestLibMtkPy(unittest.TestCase):
         self.assertEqual(len(bundle["point_cloud"]), 2)
         self.assertIsNotNone(bundle["models"].get_mesh("minecraft:stone"))
 
+    def test_buffer_soundness_bool_endianness_empty_and_alignment(self):
+        import array
+        import sys
+        import numpy as np
+
+        mesh = quad_mesh()
+
+        # 1. 1-byte bool buffer (np.bool_ / format '?') must succeed without itemsize mismatch.
+        bool_arr = np.array([True, False, True, False], dtype=np.bool_)
+        mesh.add_attribute_from_buffer("mtk_flag", "point", "bool", bool_arr)
+        flag_mv = mesh.attribute_memoryview("mtk_flag")
+        self.assertIsNotNone(flag_mv)
+        self.assertEqual(list(flag_mv), [1, 0, 1, 0])
+        flag_mv.release()
+
+        # 2. Native endianness prefix (`<f` on little-endian) must be accepted; foreign (`>f`) rejected.
+        native_f32 = np.array([2.5], dtype="<f4" if sys.byteorder == "little" else ">f4")
+        mesh.add_attribute_from_buffer("mtk_native_f", "face", "float", native_f32)
+        native_mv = mesh.attribute_memoryview("mtk_native_f")
+        self.assertAlmostEqual(np.frombuffer(native_mv, dtype=np.float32)[0], 2.5)
+        native_mv.release()
+
+        foreign_f32 = np.array([2.5], dtype=">f4" if sys.byteorder == "little" else "<f4")
+        with self.assertRaises(ValueError):
+            mesh.add_attribute_from_buffer("mtk_foreign_f", "face", "float", foreign_f32)
+
+        # 3. Empty writable UV buffer must return 0 cleanly (no null-pointer UB).
+        empty_uvs = np.array([], dtype=np.float32)
+        self.assertEqual(
+            libmtk_py.scale_mesh_uvs_inplace(
+                empty_uvs, np.array([], dtype=np.uint32), np.array([], dtype=np.uint32), 0.5
+            ),
+            0,
+        )
+
+        # 4. Misaligned writable float32 view must raise BufferError/ValueError instead of UB.
+        unaligned_uvs = memoryview(bytearray(20))[1:17].cast("f")
+        with self.assertRaises((ValueError, BufferError)):
+            libmtk_py.scale_mesh_uvs_inplace(
+                unaligned_uvs, np.array([0], dtype=np.uint32), np.array([2], dtype=np.uint32), 0.5
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

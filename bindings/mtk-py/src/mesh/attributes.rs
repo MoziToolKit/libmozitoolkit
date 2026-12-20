@@ -102,6 +102,8 @@ struct RawPyBuffer(pyo3::ffi::Py_buffer);
 
 impl Drop for RawPyBuffer {
     fn drop(&mut self) {
+        // SAFETY: `RawPyBuffer` is only constructed after a successful `PyObject_GetBuffer`
+        // call while the GIL is held; releasing once on drop balances the acquisition.
         unsafe { pyo3::ffi::PyBuffer_Release(&mut self.0) };
     }
 }
@@ -124,6 +126,7 @@ pub fn add_attribute_from_buffer(
     let mut raw_buf = std::mem::MaybeUninit::<pyo3::ffi::Py_buffer>::uninit();
     // C-contiguous + FORMAT so a strided view or a different element size is visible instead of
     // being reinterpreted as tightly packed bytes of the requested dtype.
+    // SAFETY: `buffer` is a valid GIL-bound Python object and `raw_buf` is valid writable storage.
     let ret = unsafe {
         pyo3::ffi::PyObject_GetBuffer(
             buffer.as_ptr(),
@@ -134,12 +137,15 @@ pub fn add_attribute_from_buffer(
     if ret != 0 {
         return Err(PyErr::fetch(buffer.py()));
     }
+    // SAFETY: `PyObject_GetBuffer` returned 0, so `raw_buf` is fully initialized.
     let managed = RawPyBuffer(unsafe { raw_buf.assume_init() });
 
     let actual_itemsize = managed.0.itemsize.max(0) as usize;
     let format = if managed.0.format.is_null() {
         String::new()
     } else {
+        // SAFETY: CPython guarantees a non-null `Py_buffer.format` is NUL-terminated for the
+        // lifetime of the acquired buffer.
         unsafe { std::ffi::CStr::from_ptr(managed.0.format) }
             .to_string_lossy()
             .into_owned()
@@ -150,13 +156,31 @@ pub fn add_attribute_from_buffer(
              bytes per component, buffer reports {actual_itemsize} (format '{format}')"
         )));
     }
+    // Strip optional struct endianness prefix (`@`, `=`, `<`, `>`, `!`), rejecting foreign-endian
+    // multi-byte buffers instead of reinterpreting byte-swapped values.
+    let (endian_prefix, type_code) = match format.chars().next() {
+        Some(c @ ('@' | '=' | '<' | '>' | '!')) => (Some(c), &format[1..]),
+        _ => (None, format.as_str()),
+    };
+    if actual_itemsize > 1 {
+        let is_foreign_endian = if cfg!(target_endian = "little") {
+            matches!(endian_prefix, Some('>' | '!'))
+        } else {
+            matches!(endian_prefix, Some('<'))
+        };
+        if is_foreign_endian {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "Attribute buffer format '{format}' uses non-native byte order for dtype '{dtype}'"
+            )));
+        }
+    }
     // Category check: an integer buffer must not be decoded as float and vice versa.
-    let buffer_is_float = format.starts_with('f') || format.starts_with('d');
-    let buffer_is_int = format
+    let buffer_is_float = type_code.starts_with('f') || type_code.starts_with('d');
+    let buffer_is_int = type_code
         .chars()
         .next()
         .is_some_and(|c| "iIhHbBlLqQ?".contains(c));
-    if !format.is_empty()
+    if !type_code.is_empty()
         && ((expects_float && !buffer_is_float) || (!expects_float && !buffer_is_int))
     {
         return Err(pyo3::exceptions::PyValueError::new_err(format!(
@@ -171,6 +195,8 @@ pub fn add_attribute_from_buffer(
             "Attribute buffer reported a null pointer with a non-zero length",
         ));
     } else {
+        // SAFETY: `managed` holds the active CPython buffer lock, `buf` is non-null, and `len > 0`
+        // bytes are C-contiguous per `PyBUF_C_CONTIGUOUS`.
         unsafe { std::slice::from_raw_parts(managed.0.buf as *const u8, managed.0.len as usize) }
     };
 

@@ -714,7 +714,9 @@ fn worker_loop(
             if batch_tag(next.kind) != first_tag {
                 break;
             }
-            let job = queue.pop_front().unwrap();
+            let Some(job) = queue.pop_front() else {
+                break;
+            };
             if job_still_needed(&job, &tile_states) {
                 batch.push(job);
             }

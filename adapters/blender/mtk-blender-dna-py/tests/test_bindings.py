@@ -87,6 +87,15 @@ class TestBlenderDna(unittest.TestCase):
         self.assertEqual(mv_u8.format, "B")
         self.assertEqual(list(mv_u8), [10, 20, 30, 40])
 
+    def test_rejects_misaligned_source_and_overflow_count(self):
+        dst = (ctypes.c_float * 4)()
+        unaligned = memoryview(bytearray(20))[1:17].cast("f")
+        with self.assertRaises(ValueError):
+            dna.copy_f32(unaligned, ctypes.addressof(dst), 4)
+
+        with self.assertRaises(ValueError):
+            dna.as_memoryview_f32(ctypes.addressof(dst), (1 << 62))
+
 
 if __name__ == "__main__":
     unittest.main()

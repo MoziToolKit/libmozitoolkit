@@ -8,7 +8,7 @@ fn resolve_obj_index(raw: isize, len: usize) -> Option<usize> {
         let idx = (raw - 1) as usize;
         (idx < len).then_some(idx)
     } else if raw < 0 {
-        let offset = (-raw) as usize;
+        let offset = raw.unsigned_abs();
         (offset <= len && offset > 0).then(|| len - offset)
     } else {
         None
@@ -62,9 +62,18 @@ impl ParsedObjModel {
             match cmd {
                 "v" => {
                     let (Some(x), Some(y), Some(z)) = (
-                        parts.next().and_then(|s| s.parse::<f32>().ok()),
-                        parts.next().and_then(|s| s.parse::<f32>().ok()),
-                        parts.next().and_then(|s| s.parse::<f32>().ok()),
+                        parts
+                            .next()
+                            .and_then(|s| s.parse::<f32>().ok())
+                            .filter(|v| v.is_finite()),
+                        parts
+                            .next()
+                            .and_then(|s| s.parse::<f32>().ok())
+                            .filter(|v| v.is_finite()),
+                        parts
+                            .next()
+                            .and_then(|s| s.parse::<f32>().ok())
+                            .filter(|v| v.is_finite()),
                     ) else {
                         continue;
                     };
@@ -72,8 +81,14 @@ impl ParsedObjModel {
                 }
                 "vt" => {
                     let (Some(u), Some(v)) = (
-                        parts.next().and_then(|s| s.parse::<f32>().ok()),
-                        parts.next().and_then(|s| s.parse::<f32>().ok()),
+                        parts
+                            .next()
+                            .and_then(|s| s.parse::<f32>().ok())
+                            .filter(|v| v.is_finite()),
+                        parts
+                            .next()
+                            .and_then(|s| s.parse::<f32>().ok())
+                            .filter(|v| v.is_finite()),
                     ) else {
                         continue;
                     };
@@ -81,9 +96,18 @@ impl ParsedObjModel {
                 }
                 "vn" => {
                     let (Some(nx), Some(ny), Some(nz)) = (
-                        parts.next().and_then(|s| s.parse::<f32>().ok()),
-                        parts.next().and_then(|s| s.parse::<f32>().ok()),
-                        parts.next().and_then(|s| s.parse::<f32>().ok()),
+                        parts
+                            .next()
+                            .and_then(|s| s.parse::<f32>().ok())
+                            .filter(|v| v.is_finite()),
+                        parts
+                            .next()
+                            .and_then(|s| s.parse::<f32>().ok())
+                            .filter(|v| v.is_finite()),
+                        parts
+                            .next()
+                            .and_then(|s| s.parse::<f32>().ok())
+                            .filter(|v| v.is_finite()),
                     ) else {
                         continue;
                     };
@@ -159,5 +183,39 @@ impl ParsedObjModel {
         }
 
         Self { mtllibs, faces }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_coords_and_isize_min_without_panicking() {
+        let obj = "\
+v NaN 0 0
+v inf 1 2
+v -inf 1 2
+v 0 0 0
+v 1 0 0
+v 0 1 0
+vt NaN 0
+vt 0.5 0.5
+vn inf 0 0
+vn 0 0 1
+f -9223372036854775808/1/1 1 2
+f 1/1/1 2/1/1 3/1/1
+";
+        let parsed = ParsedObjModel::parse_str(obj);
+        assert_eq!(parsed.faces.len(), 1);
+        for v in &parsed.faces[0].vertices {
+            assert!(v.is_finite());
+        }
+        for uv in &parsed.faces[0].uvs {
+            assert!(uv.is_finite());
+        }
+        for n in parsed.faces[0].normals.iter().flatten() {
+            assert!(n.is_finite());
+        }
     }
 }

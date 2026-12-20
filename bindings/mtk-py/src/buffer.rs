@@ -39,6 +39,9 @@ pub struct PyBufferOwner {
 
 #[pymethods]
 impl PyBufferOwner {
+    /// # Safety
+    /// Called by CPython's Buffer Protocol with a valid writable `view` pointer (checked non-null
+    /// below) while the GIL is held; `self` stays pinned via `Py_NewRef` until `__releasebuffer__`.
     unsafe fn __getbuffer__(
         slf: &Bound<'_, Self>,
         view: *mut ffi::Py_buffer,
@@ -98,6 +101,8 @@ impl PyBufferOwner {
         Ok(())
     }
 
+    /// # Safety
+    /// Called by CPython's Buffer Protocol when releasing a previously acquired `Py_buffer`.
     unsafe fn __releasebuffer__(&self, _view: *mut ffi::Py_buffer) {
         self.live_views
             .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
@@ -141,6 +146,8 @@ pub fn create_zerocopy_typed_memoryview<'py>(
             },
         },
     )?;
+    // SAFETY: `owner` is a live `PyBufferOwner` implementing `__getbuffer__`; null return is
+    // checked and turned into `PyErr` before taking ownership via `from_owned_ptr`.
     unsafe {
         let py_mv_ptr = ffi::PyMemoryView_FromObject(owner.as_ptr());
         if py_mv_ptr.is_null() {
@@ -368,6 +375,8 @@ fn create_owned_typed_memoryview<'py>(
             _storage: storage,
         },
     )?;
+    // SAFETY: `owner` is a live `PyBufferOwner` implementing `__getbuffer__`; null return is
+    // checked and turned into `PyErr` before taking ownership via `from_owned_ptr`.
     unsafe {
         let py_mv_ptr = ffi::PyMemoryView_FromObject(owner.as_ptr());
         if py_mv_ptr.is_null() {
@@ -377,12 +386,12 @@ fn create_owned_typed_memoryview<'py>(
     }
 }
 
-/// Borrowed C-contiguous slice backed either by a Python buffer or an extracted `Vec<T>`.
-///
-/// ## Safety invariant
-/// Borrowed `PyBuffer` variants point directly into Python-owned C-contiguous memory and must not
-/// outlive the GIL-bound `Bound<'_, PyAny>` from which they were extracted.
-pub enum BorrowedSlice<T> {
+#[inline]
+fn is_valid_aligned_buf<T>(ptr: *const c_void, count: usize) -> bool {
+    count == 0 || (!ptr.is_null() && (ptr as usize).is_multiple_of(std::mem::align_of::<T>()))
+}
+
+enum BorrowedInner<T> {
     PyF32(pyo3::buffer::PyBuffer<f32>),
     PyU32(pyo3::buffer::PyBuffer<u32>),
     PyI32(pyo3::buffer::PyBuffer<i32>),
@@ -391,26 +400,52 @@ pub enum BorrowedSlice<T> {
     Owned(Vec<T>),
 }
 
+/// Borrowed C-contiguous slice backed either by a validated aligned Python buffer or an owned `Vec<T>`.
+///
+/// ## Safety invariant
+/// Constructors guarantee every borrowed `PyBuffer` variant is C-contiguous, non-null when
+/// non-empty, aligned for `T`, and sized as an exact multiple of `size_of::<T>()`.
+pub struct BorrowedSlice<T>(BorrowedInner<T>);
+
 impl<T> BorrowedSlice<T> {
+    #[inline]
+    unsafe fn slice_from_checked_ptr<'a>(ptr: *const c_void, len: usize) -> &'a [T] {
+        if len == 0 {
+            &[]
+        } else {
+            // SAFETY: Caller (`BorrowedSlice` constructors) verified `ptr` is non-null, aligned
+            // for `T`, and valid for `len` contiguous initialized `T` elements while the `PyBuffer`
+            // holds its CPython buffer lock.
+            unsafe { std::slice::from_raw_parts(ptr as *const T, len) }
+        }
+    }
+
     pub fn as_slice(&self) -> &[T] {
-        match self {
-            Self::PyF32(b) => unsafe {
-                std::slice::from_raw_parts(b.buf_ptr() as *const T, b.item_count())
-            },
-            Self::PyU32(b) => unsafe {
-                std::slice::from_raw_parts(b.buf_ptr() as *const T, b.item_count())
-            },
-            Self::PyI32(b) => unsafe {
-                std::slice::from_raw_parts(b.buf_ptr() as *const T, b.item_count())
-            },
-            Self::PyU8(b) => {
-                let len = b.len_bytes() / std::mem::size_of::<T>();
-                unsafe { std::slice::from_raw_parts(b.buf_ptr() as *const T, len) }
+        match &self.0 {
+            BorrowedInner::PyF32(b) => {
+                // SAFETY: Constructed only via `borrow_f32*` after verifying `T = f32` alignment.
+                unsafe { Self::slice_from_checked_ptr(b.buf_ptr(), b.item_count()) }
             }
-            Self::PyI8(b) => unsafe {
-                std::slice::from_raw_parts(b.buf_ptr() as *const T, b.item_count())
-            },
-            Self::Owned(v) => v.as_slice(),
+            BorrowedInner::PyU32(b) => {
+                // SAFETY: Constructed only via `borrow_u32`/`borrow_i32` after verifying alignment.
+                unsafe { Self::slice_from_checked_ptr(b.buf_ptr(), b.item_count()) }
+            }
+            BorrowedInner::PyI32(b) => {
+                // SAFETY: Constructed only via `borrow_u32`/`borrow_i32` after verifying alignment.
+                unsafe { Self::slice_from_checked_ptr(b.buf_ptr(), b.item_count()) }
+            }
+            BorrowedInner::PyU8(b) => {
+                let elem_size = std::mem::size_of::<T>().max(1);
+                let len = b.len_bytes() / elem_size;
+                // SAFETY: Constructed only via `borrow_u8`/`borrow_f32_or_aligned_bytes` after
+                // verifying `T` alignment and byte-length divisibility.
+                unsafe { Self::slice_from_checked_ptr(b.buf_ptr(), len) }
+            }
+            BorrowedInner::PyI8(b) => {
+                // SAFETY: Constructed only via `borrow_u8` for 1-byte elements.
+                unsafe { Self::slice_from_checked_ptr(b.buf_ptr(), b.item_count()) }
+            }
+            BorrowedInner::Owned(v) => v.as_slice(),
         }
     }
 }
@@ -424,11 +459,11 @@ impl<T> std::ops::Deref for BorrowedSlice<T> {
 
 fn try_aligned_u8_f32_buf(obj: &Bound<'_, PyAny>) -> Option<pyo3::buffer::PyBuffer<u8>> {
     let buf = pyo3::buffer::PyBuffer::<u8>::get(obj).ok()?;
-    let ptr = buf.buf_ptr() as usize;
     let len_bytes = buf.len_bytes();
+    let count = len_bytes / std::mem::size_of::<f32>();
     if buf.is_c_contiguous()
-        && ptr % std::mem::align_of::<f32>() == 0
-        && len_bytes % std::mem::size_of::<f32>() == 0
+        && len_bytes.is_multiple_of(std::mem::size_of::<f32>())
+        && is_valid_aligned_buf::<f32>(buf.buf_ptr(), count)
     {
         Some(buf)
     } else {
@@ -438,69 +473,79 @@ fn try_aligned_u8_f32_buf(obj: &Bound<'_, PyAny>) -> Option<pyo3::buffer::PyBuff
 
 pub fn borrow_f32(obj: &Bound<'_, PyAny>) -> PyResult<BorrowedSlice<f32>> {
     if let Ok(buf) = pyo3::buffer::PyBuffer::<f32>::get(obj) {
-        if buf.is_c_contiguous() {
-            return Ok(BorrowedSlice::PyF32(buf));
+        if buf.is_c_contiguous() && is_valid_aligned_buf::<f32>(buf.buf_ptr(), buf.item_count()) {
+            return Ok(BorrowedSlice(BorrowedInner::PyF32(buf)));
         }
     }
-    Ok(BorrowedSlice::Owned(obj.extract::<Vec<f32>>()?))
+    Ok(BorrowedSlice(BorrowedInner::Owned(
+        obj.extract::<Vec<f32>>()?,
+    )))
 }
 
 pub fn borrow_f32_or_aligned_bytes(obj: &Bound<'_, PyAny>) -> PyResult<BorrowedSlice<f32>> {
     if let Ok(buf) = pyo3::buffer::PyBuffer::<f32>::get(obj) {
-        if buf.is_c_contiguous() {
-            return Ok(BorrowedSlice::PyF32(buf));
+        if buf.is_c_contiguous() && is_valid_aligned_buf::<f32>(buf.buf_ptr(), buf.item_count()) {
+            return Ok(BorrowedSlice(BorrowedInner::PyF32(buf)));
         }
     }
     if let Some(buf) = try_aligned_u8_f32_buf(obj) {
-        return Ok(BorrowedSlice::PyU8(buf));
+        return Ok(BorrowedSlice(BorrowedInner::PyU8(buf)));
     }
-    Ok(BorrowedSlice::Owned(obj.extract::<Vec<f32>>()?))
+    Ok(BorrowedSlice(BorrowedInner::Owned(
+        obj.extract::<Vec<f32>>()?,
+    )))
 }
 
 pub fn borrow_u32(obj: &Bound<'_, PyAny>) -> PyResult<BorrowedSlice<u32>> {
     if let Ok(buf) = pyo3::buffer::PyBuffer::<u32>::get(obj) {
-        if buf.is_c_contiguous() {
-            return Ok(BorrowedSlice::PyU32(buf));
+        if buf.is_c_contiguous() && is_valid_aligned_buf::<u32>(buf.buf_ptr(), buf.item_count()) {
+            return Ok(BorrowedSlice(BorrowedInner::PyU32(buf)));
         }
     }
     if let Ok(buf) = pyo3::buffer::PyBuffer::<i32>::get(obj) {
-        if buf.is_c_contiguous() {
-            return Ok(BorrowedSlice::PyI32(buf));
+        if buf.is_c_contiguous() && is_valid_aligned_buf::<u32>(buf.buf_ptr(), buf.item_count()) {
+            return Ok(BorrowedSlice(BorrowedInner::PyI32(buf)));
         }
     }
-    Ok(BorrowedSlice::Owned(obj.extract::<Vec<u32>>()?))
+    Ok(BorrowedSlice(BorrowedInner::Owned(
+        obj.extract::<Vec<u32>>()?,
+    )))
 }
 
 pub fn borrow_i32(obj: &Bound<'_, PyAny>) -> PyResult<BorrowedSlice<i32>> {
     if let Ok(buf) = pyo3::buffer::PyBuffer::<i32>::get(obj) {
-        if buf.is_c_contiguous() {
-            return Ok(BorrowedSlice::PyI32(buf));
+        if buf.is_c_contiguous() && is_valid_aligned_buf::<i32>(buf.buf_ptr(), buf.item_count()) {
+            return Ok(BorrowedSlice(BorrowedInner::PyI32(buf)));
         }
     }
     if let Ok(buf) = pyo3::buffer::PyBuffer::<u32>::get(obj) {
-        if buf.is_c_contiguous() {
-            return Ok(BorrowedSlice::PyU32(buf));
+        if buf.is_c_contiguous() && is_valid_aligned_buf::<i32>(buf.buf_ptr(), buf.item_count()) {
+            return Ok(BorrowedSlice(BorrowedInner::PyU32(buf)));
         }
     }
-    Ok(BorrowedSlice::Owned(obj.extract::<Vec<i32>>()?))
+    Ok(BorrowedSlice(BorrowedInner::Owned(
+        obj.extract::<Vec<i32>>()?,
+    )))
 }
 
 pub fn borrow_u8(obj: &Bound<'_, PyAny>) -> PyResult<BorrowedSlice<u8>> {
     if let Ok(buf) = pyo3::buffer::PyBuffer::<u8>::get(obj) {
-        if buf.is_c_contiguous() {
-            return Ok(BorrowedSlice::PyU8(buf));
+        if buf.is_c_contiguous() && is_valid_aligned_buf::<u8>(buf.buf_ptr(), buf.item_count()) {
+            return Ok(BorrowedSlice(BorrowedInner::PyU8(buf)));
         }
     }
     if let Ok(buf) = pyo3::buffer::PyBuffer::<i8>::get(obj) {
-        if buf.is_c_contiguous() {
-            return Ok(BorrowedSlice::PyI8(buf));
+        if buf.is_c_contiguous() && is_valid_aligned_buf::<u8>(buf.buf_ptr(), buf.item_count()) {
+            return Ok(BorrowedSlice(BorrowedInner::PyI8(buf)));
         }
     }
-    Ok(BorrowedSlice::Owned(obj.extract::<Vec<u8>>()?))
+    Ok(BorrowedSlice(BorrowedInner::Owned(
+        obj.extract::<Vec<u8>>()?,
+    )))
 }
 
 /// Calls `f` with a mutable `&mut [f32]` view over a writable `f32` or aligned `u8` Python buffer.
-/// Returns `Ok(None)` if `obj` is not a writable C-contiguous buffer.
+/// Returns `Ok(None)` if `obj` is not a writable aligned C-contiguous buffer.
 pub fn try_with_mut_f32_buffer<R>(
     obj: &Bound<'_, PyAny>,
     reject_readonly: bool,
@@ -513,9 +558,16 @@ pub fn try_with_mut_f32_buffer<R>(
                     "buffer must be writable",
                 ));
             }
-        } else if buf.is_c_contiguous() {
-            let slice = unsafe {
-                std::slice::from_raw_parts_mut(buf.buf_ptr() as *mut f32, buf.item_count())
+        } else if buf.is_c_contiguous()
+            && is_valid_aligned_buf::<f32>(buf.buf_ptr(), buf.item_count())
+        {
+            let count = buf.item_count();
+            let slice: &mut [f32] = if count == 0 {
+                &mut []
+            } else {
+                // SAFETY: `buf` is writable, C-contiguous, non-null, 4-byte aligned, and holds
+                // the CPython buffer lock for the duration of `f`.
+                unsafe { std::slice::from_raw_parts_mut(buf.buf_ptr() as *mut f32, count) }
             };
             return Ok(Some(f(slice)?));
         }
@@ -528,11 +580,13 @@ pub fn try_with_mut_f32_buffer<R>(
                 ));
             }
         } else {
-            let slice = unsafe {
-                std::slice::from_raw_parts_mut(
-                    buf.buf_ptr() as *mut f32,
-                    buf.len_bytes() / std::mem::size_of::<f32>(),
-                )
+            let count = buf.len_bytes() / std::mem::size_of::<f32>();
+            let slice: &mut [f32] = if count == 0 {
+                &mut []
+            } else {
+                // SAFETY: `try_aligned_u8_f32_buf` verified C-contiguity, 4-byte alignment,
+                // non-null pointer, and byte-length divisibility; `buf` is writable and locked.
+                unsafe { std::slice::from_raw_parts_mut(buf.buf_ptr() as *mut f32, count) }
             };
             return Ok(Some(f(slice)?));
         }

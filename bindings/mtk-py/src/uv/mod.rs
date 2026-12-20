@@ -58,9 +58,19 @@ pub fn scale_mesh_uvs_inplace<'py>(
         ));
     }
     let len = buf.item_count();
+    if len == 0 {
+        return Ok(0);
+    }
     let ptr = buf.buf_ptr() as *mut f32;
+    if ptr.is_null() || !(ptr as usize).is_multiple_of(std::mem::align_of::<f32>()) {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "uvs buffer pointer must be non-null and 4-byte aligned",
+        ));
+    }
     let starts_ref = starts_slice.as_ref();
     let totals_ref = totals_slice.as_ref();
+    // SAFETY: `buf` is writable, C-contiguous, non-null, 4-byte aligned, has `len > 0` f32 items,
+    // and holds CPython's buffer lock across `scale_mesh_uvs_inplace`.
     let uvs_mut = unsafe { std::slice::from_raw_parts_mut(ptr, len) };
 
     let scaled =

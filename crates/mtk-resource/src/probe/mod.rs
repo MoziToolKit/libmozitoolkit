@@ -133,7 +133,9 @@ pub(crate) fn strip_wrapper_root(names: &[String]) -> (String, Vec<String>) {
     if heads.len() != 1 {
         return (String::new(), names.to_vec());
     }
-    let head = heads.into_iter().next().unwrap();
+    let Some(head) = heads.into_iter().next() else {
+        return (String::new(), names.to_vec());
+    };
     let prefix = format!("{}/", head);
 
     let has_probe = METADATA_PROBES
