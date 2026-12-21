@@ -80,6 +80,41 @@ fn test_nested_depth_automatic_calculation() {
 }
 
 #[test]
+fn test_nested_preorder_preserved_on_sub_microsecond_spans() {
+    // Regression: fast nested/sibling spans that start within the same microsecond
+    // must retain exact entry pre-order rather than letting a later shallower
+    // sibling jump ahead of an earlier deeper grandchild.
+    for _ in 0..64 {
+        let mut profiler = ExecutionProfiler::start();
+        profiler.measure("parent", "mesh", |p| {
+            p.measure("child_1", "mesh", |p2| {
+                p2.measure("grandchild_1", "mesh", |_| {});
+            });
+            p.measure("child_2", "mesh", |p2| {
+                p2.measure("grandchild_2", "mesh", |_| {});
+            });
+        });
+
+        let profile = profiler.finish();
+        let names_and_depths: Vec<(&str, u32)> = profile
+            .stages
+            .iter()
+            .map(|s| (s.name.as_ref(), s.depth))
+            .collect();
+        assert_eq!(
+            names_and_depths,
+            vec![
+                ("parent", 0),
+                ("child_1", 1),
+                ("grandchild_1", 2),
+                ("child_2", 1),
+                ("grandchild_2", 2),
+            ]
+        );
+    }
+}
+
+#[test]
 fn test_attach_sub_profile_semantics() {
     let mut main_profiler = ExecutionProfiler::start();
     main_profiler.measure("main_parent", "main_cat", |main_p| {

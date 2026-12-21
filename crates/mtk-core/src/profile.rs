@@ -184,6 +184,18 @@ impl ExecutionProfiler {
             let depth = self.active_stack.len() as u32;
             let start_instant = Instant::now();
             let start_offset_us = start_instant.duration_since(self.start_time).as_micros() as u64;
+            let stage_idx = self.profile.stages.len();
+
+            // Record the span in entry pre-order so sibling/nested hierarchy is
+            // preserved even when multiple spans start within the same microsecond.
+            self.profile.stages.push(StageSpan {
+                name: name.clone(),
+                category,
+                depth,
+                start_offset_us,
+                duration_us: 0,
+                items_count,
+            });
 
             self.active_stack.push(ActiveScope {
                 name: name.clone(),
@@ -201,14 +213,9 @@ impl ExecutionProfiler {
             debug_assert_eq!(popped.name, name);
             let duration_us = popped.start_instant.elapsed().as_micros() as u64;
 
-            self.profile.stages.push(StageSpan {
-                name,
-                category,
-                depth,
-                start_offset_us,
-                duration_us,
-                items_count,
-            });
+            if let Some(span) = self.profile.stages.get_mut(stage_idx) {
+                span.duration_us = duration_us;
+            }
 
             result
         }
@@ -287,11 +294,6 @@ impl ExecutionProfiler {
 
             let total = self.start_time.elapsed();
             self.profile.total_duration_us = total.as_micros() as u64;
-
-            // Sort chronologically by start offset, breaking ties by shallower depth first
-            self.profile
-                .stages
-                .sort_by_key(|s| (s.start_offset_us, s.depth));
 
             #[cfg(debug_assertions)]
             {
