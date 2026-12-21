@@ -260,8 +260,7 @@ impl BlockStateResolver {
             }
 
             if score > best_score
-                || (score == best_score
-                    && best_entry.is_none_or(|(bk, _)| v_key.as_str() < bk))
+                || (score == best_score && best_entry.is_none_or(|(bk, _)| v_key.as_str() < bk))
             {
                 best_score = score;
                 best_entry = Some((v_key.as_str(), entry));

@@ -79,8 +79,14 @@ pub(crate) fn handle_baseline_begin(
             state.assembler = None;
             state.lifecycle = SyncLifecycle::ReceivingBaseline;
 
-            let volume = (size.x as i64) * (size.y as i64) * (size.z as i64);
-            let detail = if volume > MAX_SELECTION_VOLUME as i64 {
+            let volume = (size.x as i64)
+                .saturating_mul(size.y as i64)
+                .saturating_mul(size.z as i64);
+            let detail = if size.x > 0
+                && size.y > 0
+                && size.z > 0
+                && volume > MAX_SELECTION_VOLUME as i64
+            {
                 format!(
                     "Selection volume {} exceeds the {} voxel protocol limit; shrink the selection and reconnect.",
                     volume, MAX_SELECTION_VOLUME

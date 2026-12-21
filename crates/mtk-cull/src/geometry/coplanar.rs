@@ -49,6 +49,12 @@ pub fn check_coplanar_overlap(
         return None;
     }
 
+    let norm_a = norm_a.normalize_or_zero();
+    let norm_b = norm_b.normalize_or_zero();
+    if norm_a.length_squared() < 1e-6 || norm_b.length_squared() < 1e-6 {
+        return None;
+    }
+
     let dot = norm_a.dot(norm_b);
     let is_same_dir = dot > 0.99;
     let is_opp_dir = dot < -0.99;
@@ -208,5 +214,20 @@ mod tests {
 
         let rel = check_coplanar_overlap(&verts_a, Vec3::Z, &verts_b, Vec3::Z, 1e-3).unwrap();
         assert_eq!(rel.overlap, CoplanarOverlap::ContainedInA);
+    }
+
+    #[test]
+    fn test_non_unit_normals_are_normalized() {
+        let verts_a = [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(1.0, 1.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        ];
+        let rel = check_coplanar_overlap(&verts_a, Vec3::Z * 5.0, &verts_a, -Vec3::Z * 0.1, 1e-3)
+            .expect("non-unit opposite normals must still classify");
+        assert_eq!(rel.alignment, FaceAlignment::OppositeDirection);
+        assert_eq!(rel.overlap, CoplanarOverlap::Exact);
+        assert!(check_coplanar_overlap(&verts_a, Vec3::ZERO, &verts_a, Vec3::Z, 1e-3).is_none());
     }
 }

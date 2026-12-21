@@ -13,18 +13,29 @@ pub(crate) fn parse_fluid_info(state_str: &str) -> (Option<FluidType>, bool, u32
     }
     let clean_str = state_str.strip_prefix("minecraft:").unwrap_or(state_str);
     let (name, props_str) = match clean_str.find('[') {
-        Some(idx) => (
-            &clean_str[..idx],
-            &clean_str[idx + 1..clean_str.len().saturating_sub(1)],
-        ),
+        Some(idx) => {
+            let rest = &clean_str[idx + 1..];
+            (&clean_str[..idx], rest.strip_suffix(']').unwrap_or(rest))
+        }
         None => (clean_str, ""),
     };
 
-    let is_waterlogged = if props_str.contains("waterlogged=true") {
-        true
-    } else {
-        is_inherently_submerged_block(name)
-    };
+    let mut has_waterlogged_prop = false;
+    let mut level = 0;
+    if !props_str.is_empty() {
+        for prop in props_str.split(',') {
+            let prop = prop.trim();
+            if prop == "waterlogged=true" {
+                has_waterlogged_prop = true;
+            } else if let Some(lvl_str) = prop.strip_prefix("level=") {
+                if let Ok(lvl) = lvl_str.trim().parse::<u32>() {
+                    level = lvl;
+                }
+            }
+        }
+    }
+
+    let is_waterlogged = has_waterlogged_prop || is_inherently_submerged_block(name);
 
     let base_name = name.strip_prefix("flowing_").unwrap_or(name);
     let fluid_type = if base_name == "water" || is_waterlogged {
@@ -34,17 +45,6 @@ pub(crate) fn parse_fluid_info(state_str: &str) -> (Option<FluidType>, bool, u32
     } else {
         None
     };
-
-    let mut level = 0;
-    if !props_str.is_empty() {
-        if let Some(pos) = props_str.find("level=") {
-            let after = &props_str[pos + 6..];
-            let end = after.find(',').unwrap_or(after.len());
-            if let Ok(lvl) = after[..end].parse::<u32>() {
-                level = lvl;
-            }
-        }
-    }
 
     (fluid_type, is_waterlogged, level)
 }
@@ -392,5 +392,28 @@ mod tests {
         assert!((c_ne - MAX_FLUID_HEIGHT).abs() < eps);
         assert!((c_se - MAX_FLUID_HEIGHT).abs() < eps);
         assert!((c_sw - MAX_FLUID_HEIGHT).abs() < eps);
+    }
+
+    #[test]
+    fn test_parse_fluid_info_malformed_brackets_and_property_boundaries() {
+        // Malformed trailing `[` must not panic
+        assert_eq!(
+            parse_fluid_info("minecraft:water["),
+            (Some(FluidType::Water), false, 0)
+        );
+        // Unclosed bracket keeps the last digit of level=3
+        assert_eq!(
+            parse_fluid_info("minecraft:water[level=3"),
+            (Some(FluidType::Water), false, 3)
+        );
+        // Mod properties containing `level=` or `waterlogged=true` as suffixes must not match
+        assert_eq!(
+            parse_fluid_info("mymod:lamp[light_level=15,custom_waterlogged=true]"),
+            (None, false, 0)
+        );
+        assert_eq!(
+            parse_fluid_info("minecraft:water[light_level=15,level=4]"),
+            (Some(FluidType::Water), false, 4)
+        );
     }
 }

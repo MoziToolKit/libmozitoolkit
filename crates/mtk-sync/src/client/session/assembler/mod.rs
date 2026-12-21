@@ -113,7 +113,13 @@ impl BaselineAssembler {
             return Err(CancelReason::ReasonBadChunk);
         }
 
-        if _total_decoded_bytes as usize > MAX_BASELINE_DECODED_BYTES {
+        if _total_decoded_bytes > MAX_BASELINE_DECODED_BYTES as u64 {
+            return Err(CancelReason::ReasonBadChunk);
+        }
+
+        if !matches!(palette_bits_per_block, 0 | 1 | 2 | 4 | 8 | 16)
+            || !matches!(biome_bits_per_quart, 0 | 1 | 2 | 4 | 8 | 16)
+        {
             return Err(CancelReason::ReasonBadChunk);
         }
 
@@ -288,8 +294,15 @@ impl BaselineAssembler {
             payload.clone()
         };
 
+        if decompressed.len() < voxel_bytes_len {
+            return Err(ResyncReason::ChunkCorrupted);
+        }
+
         // Unpack voxel indices
         let unpacked = unpack_lsb_indices(&decompressed, voxel_count as usize, bits);
+        if unpacked.len() != voxel_count as usize {
+            return Err(ResyncReason::ChunkCorrupted);
+        }
         self.raw_voxel_indices.extend(unpacked);
 
         // Check if there are remaining biome bytes at the end of the chunk

@@ -158,8 +158,11 @@ impl ChunkParser {
         let mut section = SectionStorage::new(section_world_coord);
 
         if palette.len() == 1 || data_longs.is_none() {
-            // Entire 16x16x16 section is filled with a single state
+            // Entire 16x16x16 section is filled with a single state (palette index 0)
             if let Some(single_state) = palette.first() {
+                if single_state == "minecraft:air" {
+                    return Ok(None);
+                }
                 let pal_id = 1u16;
                 section.palette.push(single_state.clone());
                 section.voxels.fill(pal_id);
@@ -169,11 +172,23 @@ impl ChunkParser {
             return Ok(None);
         }
 
+        if palette.len() > u16::MAX as usize {
+            return Err(SaveError::InvalidChunkData(format!(
+                "Section palette length {} exceeds maximum u16 capacity",
+                palette.len()
+            )));
+        }
+
         let Some(data) = data_longs else {
             return Ok(Some(section));
         };
         let min_bits =
             (32 - ((palette.len() as u32).saturating_sub(1)).leading_zeros()).max(4) as usize;
+        if min_bits > 16 {
+            return Err(SaveError::InvalidChunkData(format!(
+                "Section palette requires {min_bits} bits per block (max 16)"
+            )));
+        }
         let aligned = if ctx.data_version > 0 {
             ctx.data_version >= 2527
         } else {
@@ -262,17 +277,19 @@ impl ChunkParser {
 
     /// Infers the actual bits-per-block used in `data` (handling uncompacted 1.13–1.17 palettes).
     fn resolve_bits_per_block(min_bits: usize, data_len: usize, aligned: bool) -> usize {
+        let upper = min_bits.clamp(4, 16).max(12);
+        let lower = min_bits.clamp(4, upper);
         if aligned {
-            (min_bits..=12)
+            (lower..=upper)
                 .find(|&b| SECTION_VOLUME.div_ceil(64 / b) == data_len)
-                .unwrap_or(min_bits)
+                .unwrap_or(lower)
         } else {
-            let inferred = (data_len * 64) / SECTION_VOLUME;
-            let clamped = inferred.clamp(min_bits, 12);
+            let inferred = (data_len.saturating_mul(64)) / SECTION_VOLUME;
+            let clamped = inferred.clamp(lower, upper);
             if (SECTION_VOLUME * clamped).div_ceil(64) == data_len {
                 clamped
             } else {
-                min_bits
+                lower
             }
         }
     }
@@ -296,9 +313,13 @@ impl ChunkParser {
         if palette.len() <= 1 {
             return Some(SectionBiomes::new(palette, Vec::new()));
         }
+        if palette.len() > 256 {
+            return None;
+        }
 
         let pal_len = palette.len() as u32;
-        let bits_per_biome = (32 - (pal_len.saturating_sub(1)).leading_zeros()).max(1) as usize;
+        let bits_per_biome =
+            (32 - (pal_len.saturating_sub(1)).leading_zeros()).clamp(1, 8) as usize;
         let entries_per_long = 64 / bits_per_biome;
         let mask = (1u64 << bits_per_biome) - 1;
 

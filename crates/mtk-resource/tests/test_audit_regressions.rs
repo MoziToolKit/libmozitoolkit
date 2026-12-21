@@ -9,10 +9,8 @@ use mtk_resource::{
 
 #[test]
 fn directory_pack_overlay_rejects_dot_and_parent_traversal() {
-    let base = std::env::temp_dir().join(format!(
-        "mtk_overlay_traversal_test_{}",
-        std::process::id()
-    ));
+    let base =
+        std::env::temp_dir().join(format!("mtk_overlay_traversal_test_{}", std::process::id()));
     let _ = fs::remove_dir_all(&base);
     let pack_root = base.join("pack");
     fs::create_dir_all(pack_root.join("valid_overlay/assets/minecraft/textures/block"))
@@ -194,7 +192,10 @@ fn atlas_directory_source_handles_trailing_slash() {
         .collect_sprites_for_atlas(&def)
         .expect("collect sprites");
     assert_eq!(sprites.len(), 1);
-    assert_eq!(sprites[0].sprite_id, ResourceLocation::vanilla("block/stone"));
+    assert_eq!(
+        sprites[0].sprite_id,
+        ResourceLocation::vanilla("block/stone")
+    );
 }
 
 #[test]
@@ -226,10 +227,8 @@ fn zip_pack_open_normalizes_lookup_path() {
 
 #[test]
 fn directory_pack_list_files_rejects_traversal_and_missing_dir_prefix() {
-    let root = std::env::temp_dir().join(format!(
-        "mtk_resource_dir_list_test_{}",
-        std::process::id()
-    ));
+    let root =
+        std::env::temp_dir().join(format!("mtk_resource_dir_list_test_{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("assets/minecraft/textures/block")).expect("mkdir");
     fs::write(
@@ -268,10 +267,7 @@ fn animation_first_frame_index_skips_invalid_and_zero_time_frames() {
 
 #[test]
 fn skin_resolver_blocks_legacy_path_traversal() {
-    let base = std::env::temp_dir().join(format!(
-        "mtk_skin_traversal_test_{}",
-        std::process::id()
-    ));
+    let base = std::env::temp_dir().join(format!("mtk_skin_traversal_test_{}", std::process::id()));
     let _ = fs::remove_dir_all(&base);
     let cache_dir = base.join("cache");
     fs::create_dir_all(&cache_dir).expect("mkdir");

@@ -246,10 +246,8 @@ impl SkinResolver {
             }
 
             // Fallback check by key name (e.g. legacy file); reject path separators or traversal.
-            let safe_legacy_key = !key.is_empty()
-                && !key.contains('/')
-                && !key.contains('\\')
-                && !key.contains("..");
+            let safe_legacy_key =
+                !key.is_empty() && !key.contains('/') && !key.contains('\\') && !key.contains("..");
             let path = safe_legacy_key.then(|| dir.join(format!("{}.png", key)));
             if let Some(path) = path {
                 if let Ok(bytes) = fs::read(&path) {

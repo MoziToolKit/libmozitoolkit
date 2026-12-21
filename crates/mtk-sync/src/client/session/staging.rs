@@ -59,21 +59,39 @@ impl DeltaStagingBuffer {
         }
 
         if self.queue.is_empty() {
+            self.total_bytes = 0;
             return Ok(Vec::new());
         }
 
         // Verify gap between snapshot_seq and first staged packet
         let first_seq = self.queue.front().ok_or(ResyncReason::SequenceGap)?.0;
-        if first_seq != snapshot_seq + 1 {
+        let expected_first = snapshot_seq
+            .checked_add(1)
+            .ok_or(ResyncReason::SequenceGap)?;
+        if first_seq != expected_first {
+            self.queue.clear();
+            self.total_bytes = 0;
             return Err(ResyncReason::SequenceGap);
         }
 
         let mut result = Vec::with_capacity(self.queue.len());
-        for (expected, (seq, pkt)) in (first_seq..).zip(self.queue.drain(..)) {
+        let mut expected = first_seq;
+        while let Some((seq, pkt)) = self.queue.pop_front() {
             if seq != expected {
+                self.queue.clear();
+                self.total_bytes = 0;
                 return Err(ResyncReason::SequenceGap);
             }
             result.push(pkt);
+            expected = match expected.checked_add(1) {
+                Some(next) => next,
+                None if self.queue.is_empty() => break,
+                None => {
+                    self.queue.clear();
+                    self.total_bytes = 0;
+                    return Err(ResyncReason::SequenceGap);
+                }
+            };
         }
 
         self.total_bytes = 0;
@@ -141,5 +159,45 @@ mod tests {
         let res = staging.drain_replaying_after_snapshot(10);
         assert!(res.is_ok());
         assert_eq!(res.unwrap(), Vec::<Packet>::new());
+        assert_eq!(staging.total_bytes, 0);
+    }
+
+    #[test]
+    fn test_staging_resets_total_bytes_on_purge_and_gap() {
+        let mut staging = DeltaStagingBuffer::new();
+        let dummy_pkt = |seq: u64| Packet::DeltaOp {
+            epoch: 1,
+            seq_id: seq,
+            palette_revision: 1,
+            count: 0,
+            batch_xxhash64: 0,
+            changes: Vec::new(),
+        };
+
+        // Repeatedly stage packets <= snapshot_seq and drain; total_bytes must not leak.
+        for round in 0..20u64 {
+            staging
+                .push(round + 1, dummy_pkt(round + 1), 2 * 1024 * 1024)
+                .expect("push must succeed without leaked byte budget");
+            let drained = staging
+                .drain_replaying_after_snapshot(round + 1)
+                .expect("drain");
+            assert!(drained.is_empty());
+            assert_eq!(staging.total_bytes, 0);
+        }
+
+        // Gap error must also clear queue and reset total_bytes.
+        staging
+            .push(10, dummy_pkt(10), 8 * 1024 * 1024)
+            .expect("push 10");
+        staging
+            .push(12, dummy_pkt(12), 8 * 1024 * 1024)
+            .expect("push 12");
+        assert_eq!(
+            staging.drain_replaying_after_snapshot(9),
+            Err(ResyncReason::SequenceGap)
+        );
+        assert!(staging.is_empty());
+        assert_eq!(staging.total_bytes, 0);
     }
 }

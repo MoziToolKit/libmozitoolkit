@@ -40,11 +40,11 @@ pub(crate) fn decode_baseline_begin(
     let palette_bits_per_block = read_u8(buf, offset, "BaselineBegin palette_bits_per_block")?;
     let biome_bits_per_quart = read_u8(buf, offset, "BaselineBegin biome_bits_per_quart")?;
 
-    if total_decoded_bytes as usize > MAX_BASELINE_DECODED_BYTES {
+    if total_decoded_bytes > MAX_BASELINE_DECODED_BYTES as u64 {
         return Err(ProtocolError::ResourceLimitExceeded {
             resource: "Total Decoded Voxel Bytes",
             limit: MAX_BASELINE_DECODED_BYTES,
-            actual: total_decoded_bytes as usize,
+            actual: usize::try_from(total_decoded_bytes).unwrap_or(usize::MAX),
         });
     }
 

@@ -373,9 +373,7 @@ impl BakedModelDatabase {
                 }
             }
 
-            best_model
-                .or(relaxed_best_model)
-                .map(|(_, model)| model)
+            best_model.or(relaxed_best_model).map(|(_, model)| model)
         };
 
         // Tier 3: Cross-category block mappings for directional variants

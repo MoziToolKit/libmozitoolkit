@@ -553,3 +553,46 @@ fn test_parse_mc_26_4_compact_string_and_heterogeneous_palettes() {
     );
     assert_eq!(sections[1].get_local_state(2, 0, 0), "minecraft:air");
 }
+
+#[test]
+fn test_missing_data_with_air_first_palette_returns_empty() {
+    use crate::nbt::{TAG_BYTE, TAG_COMPOUND, TAG_END, TAG_LIST};
+
+    let mut buf = Vec::new();
+    push_nbt_header(&mut buf, TAG_COMPOUND, "");
+    push_nbt_int(&mut buf, "DataVersion", 3953);
+    push_nbt_int(&mut buf, "xPos", 0);
+    push_nbt_int(&mut buf, "zPos", 0);
+
+    push_nbt_header(&mut buf, TAG_LIST, "sections");
+    buf.push(TAG_COMPOUND);
+    buf.extend_from_slice(&1i32.to_be_bytes());
+
+    push_nbt_header(&mut buf, TAG_BYTE, "Y");
+    buf.push(0);
+    push_nbt_header(&mut buf, TAG_COMPOUND, "block_states");
+    push_nbt_header(&mut buf, TAG_LIST, "palette");
+    buf.push(TAG_COMPOUND);
+    buf.extend_from_slice(&2i32.to_be_bytes());
+    push_nbt_string(&mut buf, "Name", "minecraft:air");
+    buf.push(TAG_END);
+    push_nbt_string(&mut buf, "Name", "minecraft:stone");
+    buf.push(TAG_END);
+    // Intentionally omit `data` array: all 4096 voxels default to palette[0] = minecraft:air
+    buf.push(TAG_END); // block_states
+    buf.push(TAG_END); // section 0
+    buf.push(TAG_END); // root
+
+    let sections = ChunkParser::parse_chunk(&buf, -4, 19).expect("parse section without data");
+    assert!(
+        sections.is_empty(),
+        "Section with palette[0]=air and no data must be skipped as empty"
+    );
+}
+
+#[test]
+fn test_resolve_bits_per_block_handles_uncompacted_palette_over_12_bits() {
+    assert_eq!(ChunkParser::resolve_bits_per_block(13, 0, false), 13);
+    assert_eq!(ChunkParser::resolve_bits_per_block(13, 0, true), 13);
+    assert_eq!(ChunkParser::resolve_bits_per_block(16, 1024, false), 16);
+}

@@ -88,7 +88,14 @@ pub fn unpack_lsb_indices(bytes: &[u8], count: usize, bits_per_item: u8) -> Vec<
     if count == 0 {
         return Vec::new();
     }
-    let mut out = Vec::with_capacity(count);
+    let max_items = match bits_per_item {
+        1 => bytes.len().saturating_mul(8),
+        2 => bytes.len().saturating_mul(4),
+        4 => bytes.len().saturating_mul(2),
+        8 => bytes.len(),
+        _ => bytes.len() / 2,
+    };
+    let mut out = Vec::with_capacity(count.min(max_items));
 
     match bits_per_item {
         8 => {
@@ -149,8 +156,10 @@ pub fn unpack_lsb_indices(bytes: &[u8], count: usize, bits_per_item: u8) -> Vec<
             }
         }
         _ => {
-            for &b in bytes.iter().take(count) {
-                out.push(b as u16);
+            let limit = count.min(bytes.len() / 2);
+            for i in 0..limit {
+                let val = u16::from_le_bytes([bytes[i * 2], bytes[i * 2 + 1]]);
+                out.push(val);
             }
         }
     }
@@ -195,5 +204,17 @@ mod tests {
                 "Roundtrip mismatch for bits_per_item={bits}"
             );
         }
+    }
+
+    #[test]
+    fn test_bitpack_fallback_width_symmetry_and_bounded_prealloc() {
+        let indices = vec![0u16, 300, 65535];
+        let packed = pack_lsb_indices(&indices, 12);
+        let unpacked = unpack_lsb_indices(&packed, indices.len(), 12);
+        assert_eq!(unpacked, indices);
+
+        // Huge declared count on tiny slice must not OOM
+        let tiny = unpack_lsb_indices(&[0xFF, 0x00], 100_000_000, 8);
+        assert_eq!(tiny, vec![0xFF, 0x00]);
     }
 }
