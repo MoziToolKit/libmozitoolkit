@@ -298,8 +298,14 @@ impl ResourcePackStack {
         let path = location.to_asset_path("atlases", "json");
 
         let mut merged: Option<AtlasDefinition> = None;
-        // `packs()` is highest priority first; Minecraft appends from lowest to highest.
+        // `packs()` is highest priority first; Minecraft appends from lowest to highest,
+        // clearing lower packs' contributions when a higher pack's `filter.block` matches.
         for pack in self.packs.iter().rev() {
+            if let Some(filter) = pack.filter() {
+                if filter.is_filtered_asset_path(&path) {
+                    merged = None;
+                }
+            }
             let Some(bytes) = pack.open(&path)? else {
                 continue;
             };

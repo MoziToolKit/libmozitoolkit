@@ -332,10 +332,10 @@ impl ResourcePack for ZipPack {
     }
 
     fn open(&self, relative_path: &str) -> Result<Option<Vec<u8>>, ResourceError> {
-        if normalize_relative_path(relative_path).is_none() {
+        let Some(norm_path) = normalize_relative_path(relative_path) else {
             return Ok(None);
-        }
-        let clean = relative_path.replace('\\', "/");
+        };
+        let clean = norm_path.to_string_lossy().replace('\\', "/");
         match &self.backend {
             ZipBackend::Memory(file_map) => {
                 for prefix in self.layers() {

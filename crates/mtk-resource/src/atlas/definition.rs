@@ -73,6 +73,7 @@ pub struct AtlasDefinition {
 
 impl AtlasDefinition {
     pub fn parse_json(json_str: &str) -> Result<Self, serde_json::Error> {
-        serde_json::from_str(json_str)
+        let trimmed = json_str.strip_prefix('\u{FEFF}').unwrap_or(json_str);
+        serde_json::from_str(trimmed)
     }
 }

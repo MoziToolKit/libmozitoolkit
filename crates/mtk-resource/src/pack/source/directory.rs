@@ -73,15 +73,24 @@ fn list_layer_files(
     seen: &mut std::collections::HashSet<String>,
     results: &mut Vec<String>,
 ) {
-    let target_dir = if let Some(p) = normalize_relative_path(prefix) {
-        let candidate = root.join(p);
+    let target_dir = if prefix.is_empty() {
+        root.to_path_buf()
+    } else if let Some(p) = normalize_relative_path(prefix) {
+        let candidate = root.join(&p);
         if candidate.is_dir() {
             candidate
+        } else if prefix.ends_with('/') {
+            // Exact directory prefix does not exist in this layer; no descendant can match.
+            return;
         } else {
-            root.to_path_buf()
+            match candidate.parent() {
+                Some(parent) if parent.is_dir() => parent.to_path_buf(),
+                _ => return,
+            }
         }
     } else {
-        root.to_path_buf()
+        // Traversal or absolute prefix cannot match any valid relative entry.
+        return;
     };
 
     fn walk(

@@ -83,14 +83,32 @@ impl ResourceLocation {
 
         // 2. Check if has namespace prefix, e.g. "namespace:path"
         if let Some((ns, path)) = input.split_once(':') {
+            if ns.is_empty() {
+                return Err(ResourceError::InvalidLocation(format!(
+                    "Empty namespace in texture path '{}'",
+                    input
+                )));
+            }
             let stripped = path.strip_prefix("textures/").unwrap_or(path);
             let clean_path = stripped.strip_suffix(".png").unwrap_or(stripped);
+            if clean_path.is_empty() {
+                return Err(ResourceError::InvalidLocation(format!(
+                    "Empty path in texture path '{}'",
+                    input
+                )));
+            }
             return Ok(Self::new(ns, clean_path));
         }
 
         // 3. Raw path without namespace, e.g. "textures/block/stone.png" or "block/stone"
         let stripped = input.strip_prefix("textures/").unwrap_or(&input);
         let clean_path = stripped.strip_suffix(".png").unwrap_or(stripped);
+        if clean_path.is_empty() {
+            return Err(ResourceError::InvalidLocation(format!(
+                "Empty path in texture path '{}'",
+                input
+            )));
+        }
 
         Ok(Self::new(DEFAULT_NAMESPACE, clean_path))
     }
@@ -121,6 +139,9 @@ impl ResourceLocation {
         let path = asset_path.replace('\\', "/");
         let remainder = path.strip_prefix("assets/")?;
         let (ns, rest) = remainder.split_once('/')?;
+        if ns.is_empty() {
+            return None;
+        }
 
         let cat_prefix = format!("{}/", category_dir);
         if !rest.starts_with(&cat_prefix) {
@@ -136,11 +157,14 @@ impl ResourceLocation {
             String::new()
         };
 
-        let trimmed_path = if !ext_suffix.is_empty() && inner_path.ends_with(&ext_suffix) {
-            &inner_path[..inner_path.len() - ext_suffix.len()]
-        } else {
+        let trimmed_path = if ext_suffix.is_empty() {
             inner_path
+        } else {
+            inner_path.strip_suffix(&ext_suffix)?
         };
+        if trimmed_path.is_empty() {
+            return None;
+        }
 
         Some(Self::new(ns, trimmed_path))
     }
@@ -174,11 +198,10 @@ impl ResourceLocation {
             (DEFAULT_NAMESPACE, trimmed.as_str())
         };
 
-        let clean_path = raw_path
-            .strip_prefix("models/")
-            .unwrap_or(raw_path)
+        let without_prefix = raw_path.strip_prefix("models/").unwrap_or(raw_path);
+        let clean_path = without_prefix
             .strip_suffix(".json")
-            .unwrap_or(raw_path);
+            .unwrap_or(without_prefix);
 
         if clean_path.starts_with("block/") || clean_path.starts_with("item/") {
             vec![

@@ -72,13 +72,20 @@ impl AnimationMetadata {
     }
 
     /// Returns the source frame index corresponding to playback frame 0 (matching atlas
-    /// `frame_0_uv_bounds` after `frames` reordering).
+    /// `frame_0_uv_bounds` after `frames` reordering and invalid-frame filtering).
     pub fn first_frame_index(&self, total_frames: u32) -> u32 {
         self.frames
             .as_ref()
-            .and_then(|f| f.first())
-            .map(AnimationFrame::index)
-            .filter(|&idx| idx < total_frames)
+            .and_then(|frames| {
+                frames.iter().find_map(|frame| {
+                    let valid_time = match frame {
+                        AnimationFrame::Index(_) => true,
+                        AnimationFrame::Detailed { time, .. } => *time > 0,
+                    };
+                    let idx = frame.index();
+                    (valid_time && idx < total_frames).then_some(idx)
+                })
+            })
             .unwrap_or(0)
     }
 }
@@ -104,7 +111,8 @@ pub(crate) struct TextureMetadata {
 
 impl TextureMetadata {
     pub(crate) fn parse_json(json_str: &str) -> Result<Self, serde_json::Error> {
-        serde_json::from_str(json_str)
+        let trimmed = json_str.strip_prefix('\u{FEFF}').unwrap_or(json_str);
+        serde_json::from_str(trimmed)
     }
 }
 

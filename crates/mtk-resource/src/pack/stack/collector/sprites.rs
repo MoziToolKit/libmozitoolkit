@@ -47,6 +47,7 @@ impl ResourcePackStack {
                     source: dir_src,
                     prefix,
                 } => {
+                    let dir_src = dir_src.trim_matches('/');
                     let dir_prefix = if dir_src.is_empty() {
                         String::new()
                     } else {
@@ -56,14 +57,14 @@ impl ResourcePackStack {
                         let matches = if dir_src.is_empty() {
                             true
                         } else {
-                            tex_loc.path == *dir_src || tex_loc.path.starts_with(&dir_prefix)
+                            tex_loc.path == dir_src || tex_loc.path.starts_with(&dir_prefix)
                         };
                         if !matches {
                             continue;
                         }
                         let short = if dir_src.is_empty() {
                             tex_loc.path.as_str()
-                        } else if tex_loc.path == *dir_src {
+                        } else if tex_loc.path == dir_src {
                             ""
                         } else {
                             tex_loc

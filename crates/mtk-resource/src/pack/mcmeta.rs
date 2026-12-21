@@ -154,6 +154,7 @@ impl VanillaVersionInfo {
     /// Parses a Vanilla client `version.json` payload. Returns `None` if malformed or missing
     /// client resource pack format information.
     pub fn parse_json(bytes: &[u8]) -> Option<Self> {
+        let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
         let parsed: VersionJsonFile = serde_json::from_slice(bytes).ok()?;
         let resource_pack_format = match parsed.pack_version? {
             VersionPackField::Object {
@@ -343,6 +344,7 @@ impl OverlayEntryFile {
 impl PackMetaFile {
     /// Parses a `pack.mcmeta` body. Unknown sections are ignored, as in Minecraft.
     pub fn parse_json(bytes: &[u8]) -> Option<Self> {
+        let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
         serde_json::from_slice(bytes).ok()
     }
 
@@ -384,10 +386,12 @@ impl PackMetaFile {
     }
 }
 
-/// Minecraft validates the directory name as `[-_a-zA-Z0-9.]+` so an overlay can never escape the
-/// pack root.
+/// Minecraft validates the directory name as `[-_a-zA-Z0-9.]+` and rejects `.`/`..` so an overlay
+/// can never escape the pack root.
 fn is_valid_overlay_dir(directory: &str) -> bool {
     !directory.is_empty()
+        && directory != "."
+        && directory != ".."
         && directory
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
