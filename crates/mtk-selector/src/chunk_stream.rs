@@ -32,8 +32,9 @@ use mtk_texture::{
     DYNAMIC_ATLAS_WIDTH,
 };
 use mtk_voxel::{
-    get_section_padded_array, scan_unknown_blocks_in_sections, BlockEntityTextureProvider,
-    MesherConfig, SectionMesher, TextureResolveMode, UnknownBlockStrategy, VoxelWorld,
+    get_section_padded_array, scan_unknown_blocks_in_sections, BlockAppearanceResolver,
+    BlockEntityTextureProvider, MesherConfig, SectionMesher, TextureResolveMode,
+    UnknownBlockStrategy, VoxelWorld,
 };
 use mtk_voxel_storage::{SectionStorage, VoxelStorage};
 use rayon::prelude::*;
@@ -42,7 +43,6 @@ use xxhash_rust::xxh64::xxh64;
 
 use crate::camera::Frustum;
 use crate::lod_mesher::{mesh_tile_clip_cap, mesh_tile_lod, LodLevel, LodMeshData};
-use crate::lod_palette::LodPaletteResolver;
 use crate::state::gizmo::Ray;
 
 /// Each streamed GPU tile covers `TILE_CHUNKS x TILE_CHUNKS` Minecraft chunks (`32 x 32` blocks).
@@ -98,11 +98,12 @@ impl SelectorAssets {
         // Only decode albedo & overlay atlas PNGs; skip PBR normal/ORM/aux to minimize startup time & VRAM.
         let mut atlas_textures = HashMap::new();
         for name in reader.texture_names() {
-            let is_pbr_aux = name.ends_with("_normal")
-                || name.ends_with("_orm")
-                || name.ends_with("_aux")
-                || name.ends_with("_specular")
-                || name.ends_with("_height");
+            let stem = name.strip_suffix(".png").unwrap_or(&name);
+            let is_pbr_aux = stem.ends_with("_normal")
+                || stem.ends_with("_orm")
+                || stem.ends_with("_aux")
+                || stem.ends_with("_specular")
+                || stem.ends_with("_height");
             if is_pbr_aux {
                 continue;
             }
@@ -527,7 +528,7 @@ fn worker_loop(
     } = assets;
 
     let culler = FaceCuller::default();
-    let lod_resolver = Arc::new(LodPaletteResolver::new(
+    let lod_resolver = Arc::new(BlockAppearanceResolver::new(
         model_db.clone(),
         atlas_map.clone(),
         biome_resolver.clone(),

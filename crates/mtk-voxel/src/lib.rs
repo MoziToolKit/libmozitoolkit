@@ -5,6 +5,7 @@
 //! smooth ambient occlusion lighting, biome color blending, world mesh assembly,
 //! debug-world generation, and unknown block diagnostics.
 
+mod appearance;
 mod biome;
 mod debug_world;
 mod fluid;
@@ -14,6 +15,9 @@ mod types;
 mod unknown;
 mod world;
 
+pub use appearance::{
+    BiomeAppearanceColors, BlockAppearance, BlockAppearanceKind, BlockAppearanceResolver,
+};
 pub use biome::{
     compute_mesh_biome_attributes_from_storage, get_point_column_biome, get_smoothed_column_biome,
     SmoothedBiomeColumn,

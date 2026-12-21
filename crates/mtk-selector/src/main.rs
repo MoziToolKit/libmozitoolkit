@@ -4,7 +4,6 @@ mod camera;
 mod chunk_stream;
 mod icon;
 mod lod_mesher;
-mod lod_palette;
 mod protocol;
 mod render;
 mod state;

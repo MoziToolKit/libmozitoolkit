@@ -71,6 +71,7 @@
 
 | 模块路径 | 职责与功能 |
 | :--- | :--- |
+| **`appearance`**            | 规范方块与方块实体外观解析器 SSOT（`BlockAppearanceResolver` / `BlockAppearance` / `BlockAppearanceKind` / `BiomeAppearanceColors`），与 `SectionMesher` 共享模型、OBJ、内置实体、`TransformedBlocks` 及单位立方体贴图回退语义，供 3D 选区器多级 LOD 与 Y-Clip 剖面直接消费。 |
 | **`padded`**                | `PaddedVoxelArray`（18×18×18 边界采样垫片）以及 `build_section_padded_array` / `get_section_padded_array`。 |
 | **`mesher`**                | 高性能区块网格化器 (`SectionMesher`)、增量网格化器 (`DeltaMesher`) 与模型数据源枚举 (`ModelSource`)。 |
 | **`fluid`**                 | 流体类型枚举 (`FluidType`) 与流体 UV 修复算子 (`repair_quad_fluid_uv`, `batch_repair_fluid_uv`, `repair_mesh_fluid_uv_inplace`, `get_fluid_top_uvs`, `get_fluid_side_uvs`)。 |

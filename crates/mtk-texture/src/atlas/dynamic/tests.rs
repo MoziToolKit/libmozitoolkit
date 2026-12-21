@@ -250,3 +250,24 @@ fn manager_forgets_keys_evicted_by_a_wrapped_chunk() {
     );
     assert!(address_map.lookup_str("minecraft:skin/player_0").is_some());
 }
+
+#[test]
+fn dynamic_atlas_registers_alpha_weighted_average_color() {
+    let mut atlas = DynamicAtlasChunk::new(0xFFF0);
+    let slot = atlas.allocate_slot("player_color_test");
+    let mut pixels = vec![0u8; 64 * 64 * 4];
+    for px in pixels.as_chunks_mut::<4>().0 {
+        *px = [0x20, 0x80, 0xE0, 0xFF];
+    }
+    atlas
+        .blit_skin_rgba(slot, &pixels, 64, 64)
+        .expect("blit solid slot");
+
+    let mut addr_map = AtlasAddressMap::new();
+    atlas.register_to_address_map(&mut addr_map);
+
+    let loc = addr_map
+        .lookup_str("minecraft:skin/player_color_test")
+        .expect("registered dynamic slot");
+    assert_eq!(loc.average_color.as_deref(), Some("#2080E0"));
+}

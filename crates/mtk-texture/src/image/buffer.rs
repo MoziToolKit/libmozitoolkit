@@ -8,6 +8,78 @@ use std::io::Cursor;
 const TRANSLUCENT_ALPHA_MIN: u8 = 13;
 const TRANSLUCENT_ALPHA_MAX: u8 = 242;
 
+/// Calculates the alpha-weighted average RGB color `[0..255]` within sub-rectangle
+/// `[x..x+w, y..y+h]` of an RGBA8 buffer. Returns `(255, 255, 255)` if zero non-transparent
+/// pixels exist in the region.
+pub(crate) fn average_rgba_rect_rgb(
+    pixels: &[u8],
+    buf_width: u32,
+    buf_height: u32,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+) -> (u8, u8, u8) {
+    if pixels.is_empty() || w == 0 || h == 0 || buf_width == 0 || buf_height == 0 {
+        return (255, 255, 255);
+    }
+    let x0 = x.min(buf_width);
+    let y0 = y.min(buf_height);
+    let x1 = x.saturating_add(w).min(buf_width);
+    let y1 = y.saturating_add(h).min(buf_height);
+    if x0 >= x1 || y0 >= y1 {
+        return (255, 255, 255);
+    }
+
+    let stride = buf_width as usize * 4;
+    let mut sum_r = 0.0f64;
+    let mut sum_g = 0.0f64;
+    let mut sum_b = 0.0f64;
+    let mut total_weight = 0.0f64;
+
+    for row in y0..y1 {
+        let row_start = row as usize * stride + x0 as usize * 4;
+        let row_end = row as usize * stride + x1 as usize * 4;
+        if row_end > pixels.len() {
+            break;
+        }
+        for px in pixels[row_start..row_end].as_chunks::<4>().0 {
+            let a = px[3] as f64 / 255.0;
+            if a > 0.0 {
+                sum_r += px[0] as f64 * a;
+                sum_g += px[1] as f64 * a;
+                sum_b += px[2] as f64 * a;
+                total_weight += a;
+            }
+        }
+    }
+
+    if total_weight > 0.0 {
+        (
+            (sum_r / total_weight).round().clamp(0.0, 255.0) as u8,
+            (sum_g / total_weight).round().clamp(0.0, 255.0) as u8,
+            (sum_b / total_weight).round().clamp(0.0, 255.0) as u8,
+        )
+    } else {
+        (255, 255, 255)
+    }
+}
+
+/// Calculates the alpha-weighted average RGB hex string (`"#RRGGBB"`) for a sub-rectangle
+/// of an RGBA8 buffer.
+pub(crate) fn average_rgba_rect_rgb_hex(
+    pixels: &[u8],
+    buf_width: u32,
+    buf_height: u32,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+) -> String {
+    let (r, g, b) = average_rgba_rect_rgb(pixels, buf_width, buf_height, x, y, w, h);
+    format!("#{:02X}{:02X}{:02X}", r, g, b)
+}
+
 /// Classifies the alpha mode of sub-rectangle `[x..x+w, y..y+h]` inside an RGBA8 buffer.
 pub(crate) fn classify_rgba_rect_alpha_mode(
     pixels: &[u8],
@@ -539,36 +611,14 @@ impl RgbaBuffer {
 
     /// Calculates the average RGB solid color components [0..255] weighted by alpha.
     pub fn average_rgb(&self) -> (u8, u8, u8) {
-        if self.pixels.is_empty() {
-            return (255, 255, 255);
-        }
-
-        let mut sum_r = 0.0f64;
-        let mut sum_g = 0.0f64;
-        let mut sum_b = 0.0f64;
-        let mut total_weight = 0.0f64;
-
-        for chunk in self.pixels.as_chunks::<4>().0 {
-            let r = chunk[0] as f64;
-            let g = chunk[1] as f64;
-            let b = chunk[2] as f64;
-            let a = chunk[3] as f64 / 255.0;
-
-            if a > 0.0 {
-                sum_r += r * a;
-                sum_g += g * a;
-                sum_b += b * a;
-                total_weight += a;
-            }
-        }
-
-        if total_weight > 0.0 {
-            let avg_r = (sum_r / total_weight).round().clamp(0.0, 255.0) as u8;
-            let avg_g = (sum_g / total_weight).round().clamp(0.0, 255.0) as u8;
-            let avg_b = (sum_b / total_weight).round().clamp(0.0, 255.0) as u8;
-            (avg_r, avg_g, avg_b)
-        } else {
-            (255, 255, 255)
-        }
+        average_rgba_rect_rgb(
+            &self.pixels,
+            self.width,
+            self.height,
+            0,
+            0,
+            self.width,
+            self.height,
+        )
     }
 }

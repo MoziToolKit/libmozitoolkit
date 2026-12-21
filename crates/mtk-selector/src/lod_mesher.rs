@@ -3,7 +3,7 @@
 //!
 //! Key performance properties:
 //! - Zero `SectionStorage::clone()` and zero `BakedModel` geometry traversal.
-//! - Uses `.mtkcache` prebaked `average_color` + biome tints via [`LodPaletteResolver`].
+//! - Uses `.mtkcache` prebaked `average_color` + biome tints via [`BlockAppearanceResolver`].
 //! - Emits `+Y` top faces as a contiguous index prefix (`*_top_index_count`) so Top-Down Ortho
 //!   draws ONLY top faces with zero wasted vertex shader invocations on side/bottom geometry.
 //! - Preserves full 3D underground/Nether geometry so GPU Y-Clip ceiling cut works identically
@@ -17,7 +17,9 @@ use mtk_core::constants::voxel::block_index;
 use mtk_voxel_storage::SectionStorage;
 use rustc_hash::FxHashMap;
 
-use crate::lod_palette::{BiomeLodColors, LodBlockInfo, LodBlockKind, LodPaletteResolver};
+use mtk_voxel::{
+    BiomeAppearanceColors, BlockAppearance, BlockAppearanceKind, BlockAppearanceResolver,
+};
 
 /// Distance-driven tile Level of Detail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -82,7 +84,7 @@ const DIR_NEG_Z: u32 = 5;
 
 #[derive(Clone, Copy, Default)]
 struct Cell {
-    kind: u8, // LodBlockKind as u8
+    kind: u8, // BlockAppearanceKind as u8
     top_col: u32,
     side_col: u32,
     bot_col: u32,
@@ -91,12 +93,12 @@ struct Cell {
 impl Cell {
     #[inline]
     fn is_air(self) -> bool {
-        self.kind == LodBlockKind::Air as u8
+        self.kind == BlockAppearanceKind::Air as u8
     }
 
     #[inline]
     fn is_translucent(self) -> bool {
-        self.kind == LodBlockKind::Translucent as u8
+        self.kind == BlockAppearanceKind::Translucent as u8
     }
 
     #[inline]
@@ -115,7 +117,7 @@ impl Cell {
 pub fn mesh_tile_lod(
     target_coords: &[IVec3],
     section_lookup: &FxHashMap<IVec3, Arc<SectionStorage>>,
-    resolver: &LodPaletteResolver,
+    resolver: &BlockAppearanceResolver,
     lod: LodLevel,
 ) -> LodMeshData {
     let mut out = LodMeshData::default();
@@ -148,7 +150,7 @@ pub fn mesh_tile_clip_cap(
     tz: i32,
     clip_y: i32,
     tile_chunks: &[Option<Arc<Vec<Arc<SectionStorage>>>>; 4],
-    resolver: &LodPaletteResolver,
+    resolver: &BlockAppearanceResolver,
 ) -> LodMeshData {
     let mut out = LodMeshData::default();
     let sec_y = clip_y.div_euclid(16);
@@ -164,7 +166,7 @@ pub fn mesh_tile_clip_cap(
 
     let mut mask_opaque = [0u32; 256];
     let mut mask_trans = [0u32; 256];
-    let default_b = BiomeLodColors::default();
+    let default_b = BiomeAppearanceColors::default();
 
     for dz in 0..2 {
         for dx in 0..2 {
@@ -175,18 +177,20 @@ pub fn mesh_tile_clip_cap(
             let Some(sec) = secs.iter().find(|s| s.coord.y == sec_y) else {
                 continue;
             };
-            if sec.non_air_count == 0 {
+            if sec.non_air_count == 0 && sec.block_entities.is_empty() {
                 continue;
             }
 
-            let pal_info: Vec<LodBlockInfo> = sec
+            let pal_info: Vec<BlockAppearance> = sec
                 .palette
                 .iter()
-                .map(|s| resolver.resolve_block(s))
+                .map(|s| resolver.resolve_lod_block(s))
                 .collect();
-            let has_any_trans = pal_info
-                .iter()
-                .any(|info| info.kind == LodBlockKind::Translucent);
+            let has_entities = !sec.block_entities.is_empty();
+            let has_any_trans = has_entities
+                || pal_info
+                    .iter()
+                    .any(|info| info.kind == BlockAppearanceKind::Translucent);
 
             // Only fetch the neighbor section above if translucent blocks exist (to avoid double-blending exposed water).
             let above_sec = if has_any_trans {
@@ -206,27 +210,29 @@ pub fn mesh_tile_clip_cap(
                 } else {
                     asec.palette
                         .iter()
-                        .map(|s| resolver.resolve_block(s).kind as u8)
+                        .map(|s| resolver.resolve_lod_block(s).kind as u8)
                         .collect()
                 }
             } else {
                 Vec::new()
             };
 
-            let (uniform_biome, biome_lut): (Option<BiomeLodColors>, Vec<BiomeLodColors>) =
-                match sec.biomes.as_ref() {
-                    Some(sb) if sb.palette.len() == 1 => {
-                        (Some(resolver.resolve_biome(&sb.palette[0])), Vec::new())
-                    }
-                    Some(sb) if !sb.palette.is_empty() => (
-                        None,
-                        sb.palette
-                            .iter()
-                            .map(|b| resolver.resolve_biome(b))
-                            .collect(),
-                    ),
-                    _ => (Some(default_b), Vec::new()),
-                };
+            let (uniform_biome, biome_lut): (
+                Option<BiomeAppearanceColors>,
+                Vec<BiomeAppearanceColors>,
+            ) = match sec.biomes.as_ref() {
+                Some(sb) if sb.palette.len() == 1 => {
+                    (Some(resolver.resolve_biome(&sb.palette[0])), Vec::new())
+                }
+                Some(sb) if !sb.palette.is_empty() => (
+                    None,
+                    sb.palette
+                        .iter()
+                        .map(|b| resolver.resolve_biome(b))
+                        .collect(),
+                ),
+                _ => (Some(default_b), Vec::new()),
+            };
 
             let prebaked_top: Option<Vec<u32>> = uniform_biome.map(|bcols| {
                 pal_info
@@ -249,28 +255,56 @@ pub fn mesh_tile_clip_cap(
 
             for lz in 0..16 {
                 for lx in 0..16 {
-                    let p = sec.voxels[block_index(lx, ly, lz)] as usize;
-                    if p == 0 || p >= pal_info.len() {
+                    let idx = block_index(lx, ly, lz);
+                    let p = sec.voxels[idx] as usize;
+                    let entity = has_entities
+                        .then(|| sec.block_entities.get(&(idx as u16)))
+                        .flatten();
+                    if p == 0 && entity.is_none() {
                         continue;
                     }
-                    let info = pal_info[p];
+                    let info = if let Some(be) = entity {
+                        let state_str = sec.palette.get(p).map(String::as_str).unwrap_or("");
+                        resolver.resolve_lod_block_with_entity(state_str, Some(be))
+                    } else if p < pal_info.len() {
+                        pal_info[p]
+                    } else {
+                        continue;
+                    };
                     if info.is_air() {
                         continue;
                     }
 
-                    let col = if let Some(ref cols) = prebaked_top {
+                    let col = if entity.is_some() {
+                        let bcols = uniform_biome.as_ref().unwrap_or_else(|| {
+                            sample_section_biome(sb, &biome_lut, &default_b, lx, ly, lz)
+                        });
+                        info.packed_color_for_face(0, bcols)
+                    } else if let Some(ref cols) = prebaked_top {
                         cols[p]
                     } else {
                         let bcols = sample_section_biome(sb, &biome_lut, &default_b, lx, ly, lz);
                         info.packed_color_for_face(0, bcols)
                     };
 
-                    if info.kind == LodBlockKind::Translucent {
+                    if info.kind == BlockAppearanceKind::Translucent {
                         // Only cap translucent blocks whose +Y face was occluded from above.
                         let above_kind = above_sec
                             .map(|asec| {
-                                let ap = asec.voxels[block_index(lx, above_ly, lz)] as usize;
-                                above_pal_kinds.get(ap).copied().unwrap_or(0)
+                                let aidx = block_index(lx, above_ly, lz);
+                                let ap = asec.voxels[aidx] as usize;
+                                if let Some(abe) = (!asec.block_entities.is_empty())
+                                    .then(|| asec.block_entities.get(&(aidx as u16)))
+                                    .flatten()
+                                {
+                                    let astate =
+                                        asec.palette.get(ap).map(String::as_str).unwrap_or("");
+                                    resolver
+                                        .resolve_lod_block_with_entity(astate, Some(abe))
+                                        .kind as u8
+                                } else {
+                                    above_pal_kinds.get(ap).copied().unwrap_or(0)
+                                }
                             })
                             .unwrap_or(0);
                         if !should_emit_face(info.kind as u8, above_kind) {
@@ -327,7 +361,7 @@ fn mesh_tile_lod_grid<const N: usize>(
     out: &mut LodMeshData,
     target_coords: &[IVec3],
     section_lookup: &FxHashMap<IVec3, Arc<SectionStorage>>,
-    resolver: &LodPaletteResolver,
+    resolver: &BlockAppearanceResolver,
     scale: f32,
 ) {
     // Build compact resolved grids for each non-empty target section once.
@@ -338,7 +372,7 @@ fn mesh_tile_lod_grid<const N: usize>(
         let Some(sec) = section_lookup.get(&coord) else {
             continue;
         };
-        if sec.non_air_count == 0 {
+        if sec.non_air_count == 0 && sec.block_entities.is_empty() {
             continue;
         }
         let grid = build_section_grid::<N>(sec, resolver);
@@ -525,14 +559,14 @@ fn mesh_tile_lod_grid<const N: usize>(
 
 #[inline]
 fn should_emit_face(self_kind: u8, neighbor_kind: u8) -> bool {
-    if self_kind == LodBlockKind::Air as u8 {
+    if self_kind == BlockAppearanceKind::Air as u8 {
         return false;
     }
-    if neighbor_kind == LodBlockKind::Opaque as u8 {
+    if neighbor_kind == BlockAppearanceKind::Opaque as u8 {
         return false;
     }
-    if self_kind == LodBlockKind::Translucent as u8
-        && neighbor_kind == LodBlockKind::Translucent as u8
+    if self_kind == BlockAppearanceKind::Translucent as u8
+        && neighbor_kind == BlockAppearanceKind::Translucent as u8
     {
         return false;
     }
@@ -568,16 +602,16 @@ fn slice_uv_to_xyz(dir: u32, slice: usize, u: usize, v: usize) -> (usize, usize,
 /// Builds a resolved `N x N x N` cell grid for one `16x16x16` section.
 fn build_section_grid<const N: usize>(
     sec: &SectionStorage,
-    resolver: &LodPaletteResolver,
+    resolver: &BlockAppearanceResolver,
 ) -> Vec<Cell> {
-    let pal_info: Vec<LodBlockInfo> = sec
+    let pal_info: Vec<BlockAppearance> = sec
         .palette
         .iter()
-        .map(|s| resolver.resolve_block(s))
+        .map(|s| resolver.resolve_lod_block(s))
         .collect();
 
     // Resolve section biome palette once (typically 1-4 biomes per section).
-    let (uniform_biome, biome_lut): (Option<BiomeLodColors>, Vec<BiomeLodColors>) =
+    let (uniform_biome, biome_lut): (Option<BiomeAppearanceColors>, Vec<BiomeAppearanceColors>) =
         match sec.biomes.as_ref() {
             Some(sb) if sb.palette.len() == 1 => {
                 (Some(resolver.resolve_biome(&sb.palette[0])), Vec::new())
@@ -589,7 +623,7 @@ fn build_section_grid<const N: usize>(
                     .map(|b| resolver.resolve_biome(b))
                     .collect(),
             ),
-            _ => (Some(BiomeLodColors::default()), Vec::new()),
+            _ => (Some(BiomeAppearanceColors::default()), Vec::new()),
         };
 
     // Fast path: single-biome section pre-bakes palette directly to Cell!
@@ -602,9 +636,12 @@ fn build_section_grid<const N: usize>(
 
     let mut grid = vec![Cell::default(); N * N * N];
     let step = 16 / N;
+    let has_entities = !sec.block_entities.is_empty();
 
     if step == 1 {
         // LOD 1: direct 1:1 16x16x16 fill.
+        let sb = sec.biomes.as_ref();
+        let default_b = BiomeAppearanceColors::default();
         if let Some(ref cells) = prebaked_cells {
             for lx in 0..16 {
                 for ly in 0..16 {
@@ -617,8 +654,6 @@ fn build_section_grid<const N: usize>(
                 }
             }
         } else {
-            let sb = sec.biomes.as_ref();
-            let default_b = BiomeLodColors::default();
             for lx in 0..16 {
                 for ly in 0..16 {
                     for lz in 0..16 {
@@ -636,11 +671,26 @@ fn build_section_grid<const N: usize>(
                 }
             }
         }
+        // Sparse block-entity overlay (zero overhead on regular terrain sections).
+        if has_entities {
+            for (&local_idx, be) in &sec.block_entities {
+                let lx = ((local_idx >> 8) & 15) as usize;
+                let ly = ((local_idx >> 4) & 15) as usize;
+                let lz = (local_idx & 15) as usize;
+                let p = sec.voxels[local_idx as usize] as usize;
+                let state_str = sec.palette.get(p).map(String::as_str).unwrap_or("");
+                let info = resolver.resolve_lod_block_with_entity(state_str, Some(be));
+                let bcols = uniform_biome.as_ref().unwrap_or_else(|| {
+                    sample_section_biome(sb, &biome_lut, &default_b, lx, ly, lz)
+                });
+                grid[cell_idx::<N>(lx, ly, lz)] = make_cell(info, bcols);
+            }
+        }
     } else {
-        // LOD 2: 2x2x2 downsampling; prioritize upper Y & opaque > cutout > translucent
+        // LOD 2 / LOD 3: downsampling; prioritize upper Y & opaque > cutout > translucent
         // so grass surfaces and rooftops stay crisp instead of turning into underground dirt.
         let sb = sec.biomes.as_ref();
-        let default_b = BiomeLodColors::default();
+        let default_b = BiomeAppearanceColors::default();
 
         for gy in 0..N {
             let y0 = gy * step;
@@ -657,22 +707,41 @@ fn build_section_grid<const N: usize>(
                             let lz = z0 + dz;
                             for dx in 0..step {
                                 let lx = x0 + dx;
-                                let p = sec.voxels[block_index(lx, ly, lz)] as usize;
-                                if p == 0 || p >= pal_info.len() {
+                                let idx = block_index(lx, ly, lz);
+                                let p = sec.voxels[idx] as usize;
+                                let entity = has_entities
+                                    .then(|| sec.block_entities.get(&(idx as u16)))
+                                    .flatten();
+                                if p == 0 && entity.is_none() {
                                     continue;
                                 }
-                                let info = pal_info[p];
+                                let info = if let Some(be) = entity {
+                                    let state_str =
+                                        sec.palette.get(p).map(String::as_str).unwrap_or("");
+                                    resolver.resolve_lod_block_with_entity(state_str, Some(be))
+                                } else if p < pal_info.len() {
+                                    pal_info[p]
+                                } else {
+                                    continue;
+                                };
                                 if info.is_air() {
                                     continue;
                                 }
                                 let prio = match info.kind {
-                                    LodBlockKind::Opaque => 3 + (dy as u8 * 4),
-                                    LodBlockKind::Cutout => 2 + (dy as u8 * 4),
-                                    LodBlockKind::Translucent => 1 + (dy as u8 * 4),
-                                    LodBlockKind::Air => 0,
+                                    BlockAppearanceKind::Opaque => 3 + (dy as u8 * 4),
+                                    BlockAppearanceKind::Cutout => 2 + (dy as u8 * 4),
+                                    BlockAppearanceKind::Translucent => 1 + (dy as u8 * 4),
+                                    BlockAppearanceKind::Air => 0,
                                 };
                                 if best.is_none_or(|(bp, _)| prio > bp) {
-                                    let cell = if let Some(ref cells) = prebaked_cells {
+                                    let cell = if entity.is_some() {
+                                        let bcols = uniform_biome.as_ref().unwrap_or_else(|| {
+                                            sample_section_biome(
+                                                sb, &biome_lut, &default_b, lx, ly, lz,
+                                            )
+                                        });
+                                        make_cell(info, bcols)
+                                    } else if let Some(ref cells) = prebaked_cells {
                                         cells[p]
                                     } else {
                                         let bcols = sample_section_biome(
@@ -700,18 +769,19 @@ fn build_section_grid<const N: usize>(
 /// Fast kind-only extraction for neighbor section boundary culling (skips biome & color math).
 fn build_section_kinds<const N: usize>(
     sec: &SectionStorage,
-    resolver: &LodPaletteResolver,
+    resolver: &BlockAppearanceResolver,
 ) -> Vec<u8> {
-    if sec.non_air_count == 0 {
+    if sec.non_air_count == 0 && sec.block_entities.is_empty() {
         return Vec::new();
     }
     let pal_kind: Vec<u8> = sec
         .palette
         .iter()
-        .map(|s| resolver.resolve_block(s).kind as u8)
+        .map(|s| resolver.resolve_lod_block(s).kind as u8)
         .collect();
     let mut kinds = vec![0u8; N * N * N];
     let step = 16 / N;
+    let has_entities = !sec.block_entities.is_empty();
 
     if step == 1 {
         for lx in 0..16 {
@@ -722,6 +792,18 @@ fn build_section_kinds<const N: usize>(
                         kinds[cell_idx::<N>(lx, ly, lz)] = pal_kind[p];
                     }
                 }
+            }
+        }
+        if has_entities {
+            for (&local_idx, be) in &sec.block_entities {
+                let lx = ((local_idx >> 8) & 15) as usize;
+                let ly = ((local_idx >> 4) & 15) as usize;
+                let lz = (local_idx & 15) as usize;
+                let p = sec.voxels[local_idx as usize] as usize;
+                let state_str = sec.palette.get(p).map(String::as_str).unwrap_or("");
+                kinds[cell_idx::<N>(lx, ly, lz)] = resolver
+                    .resolve_lod_block_with_entity(state_str, Some(be))
+                    .kind as u8;
             }
         }
     } else {
@@ -741,22 +823,37 @@ fn build_section_kinds<const N: usize>(
                         for dz in 0..step {
                             let lz = z0 + dz;
                             for dx in 0..step {
-                                let p = sec.voxels[block_index(x0 + dx, ly, lz)] as usize;
-                                if p != 0 && p < pal_kind.len() {
-                                    let k = pal_kind[p];
-                                    let prio = if k == LodBlockKind::Opaque as u8 {
-                                        3 + (dy as u8 * 4)
-                                    } else if k == LodBlockKind::Cutout as u8 {
-                                        2 + (dy as u8 * 4)
-                                    } else if k == LodBlockKind::Translucent as u8 {
-                                        1 + (dy as u8 * 4)
-                                    } else {
-                                        0
-                                    };
-                                    if prio > best_prio {
-                                        best_prio = prio;
-                                        best_kind = k;
-                                    }
+                                let idx = block_index(x0 + dx, ly, lz);
+                                let p = sec.voxels[idx] as usize;
+                                let entity = has_entities
+                                    .then(|| sec.block_entities.get(&(idx as u16)))
+                                    .flatten();
+                                if p == 0 && entity.is_none() {
+                                    continue;
+                                }
+                                let k = if let Some(be) = entity {
+                                    let state_str =
+                                        sec.palette.get(p).map(String::as_str).unwrap_or("");
+                                    resolver
+                                        .resolve_lod_block_with_entity(state_str, Some(be))
+                                        .kind as u8
+                                } else if p < pal_kind.len() {
+                                    pal_kind[p]
+                                } else {
+                                    continue;
+                                };
+                                let prio = if k == BlockAppearanceKind::Opaque as u8 {
+                                    3 + (dy as u8 * 4)
+                                } else if k == BlockAppearanceKind::Cutout as u8 {
+                                    2 + (dy as u8 * 4)
+                                } else if k == BlockAppearanceKind::Translucent as u8 {
+                                    1 + (dy as u8 * 4)
+                                } else {
+                                    0
+                                };
+                                if prio > best_prio {
+                                    best_prio = prio;
+                                    best_kind = k;
                                 }
                             }
                         }
@@ -771,7 +868,7 @@ fn build_section_kinds<const N: usize>(
 }
 
 #[inline]
-fn make_cell(info: LodBlockInfo, bcols: &BiomeLodColors) -> Cell {
+fn make_cell(info: BlockAppearance, bcols: &BiomeAppearanceColors) -> Cell {
     if info.is_air() {
         return Cell::default();
     }
@@ -786,12 +883,12 @@ fn make_cell(info: LodBlockInfo, bcols: &BiomeLodColors) -> Cell {
 #[inline]
 fn sample_section_biome<'a>(
     sb: Option<&mtk_voxel_storage::SectionBiomes>,
-    lut: &'a [BiomeLodColors],
-    fallback: &'a BiomeLodColors,
+    lut: &'a [BiomeAppearanceColors],
+    fallback: &'a BiomeAppearanceColors,
     lx: usize,
     ly: usize,
     lz: usize,
-) -> &'a BiomeLodColors {
+) -> &'a BiomeAppearanceColors {
     let Some(sb) = sb else {
         return fallback;
     };
@@ -946,7 +1043,7 @@ mod tests {
 
         let mut map = FxHashMap::default();
         map.insert(IVec3::ZERO, Arc::new(sec));
-        let resolver = LodPaletteResolver::new(None, None, None, None);
+        let resolver = BlockAppearanceResolver::new(None, None, None, None);
 
         let mesh = mesh_tile_lod(&[IVec3::ZERO], &map, &resolver, LodLevel::Mid);
         // A 16x1x16 solid stone slab collapses into exactly 6 greedy quads (1 per face direction)!
@@ -973,12 +1070,135 @@ mod tests {
 
         let chunks: [Option<Arc<Vec<Arc<SectionStorage>>>>; 4] =
             [Some(Arc::new(vec![Arc::new(sec)])), None, None, None];
-        let resolver = LodPaletteResolver::new(None, None, None, None);
+        let resolver = BlockAppearanceResolver::new(None, None, None, None);
 
         let cap = mesh_tile_clip_cap(0, 0, 7, &chunks, &resolver);
         assert_eq!(cap.opaque_indices.len(), 6);
         assert_eq!(cap.opaque_top_index_count, 6);
         assert!((cap.opaque_vertices[0].position[1] - 7.996).abs() < 1e-4);
         assert!(cap.translucent_indices.is_empty());
+    }
+
+    #[test]
+    fn lod_and_clip_cap_emit_transformed_block_entity_color_instead_of_purple() {
+        use mtk_core::Direction;
+        use mtk_model::{
+            BakedElement, BakedFace, BakedModel, BakedModelDatabase, BlockEntityData,
+            TransformedBlockLayer,
+        };
+        use mtk_texture::AtlasAddressMap;
+        use std::collections::HashMap;
+
+        let mut db = BakedModelDatabase::new();
+        db.insert(
+            "yuushya:showblock[facing=south]".to_string(),
+            BakedModel {
+                block_state: "yuushya:showblock[facing=south]".to_string(),
+                ..Default::default()
+            },
+        );
+        let mut wall = BakedModel {
+            block_state: "yuushya:blue_wall".to_string(),
+            is_cube: true,
+            is_opaque: true,
+            ..Default::default()
+        };
+        let mut faces = HashMap::new();
+        for dir in Direction::ALL {
+            faces.insert(
+                dir,
+                BakedFace {
+                    direction: dir,
+                    texture: "yuushya:block/blue_wall".to_string(),
+                    tint_index: -1,
+                    ..Default::default()
+                },
+            );
+        }
+        wall.elements.push(BakedElement {
+            from_pos: [0.0; 3],
+            to_pos: [1.0; 3],
+            faces,
+        });
+        db.insert("yuushya:blue_wall".to_string(), wall);
+
+        let atlas = AtlasAddressMap::from_json(
+            r##"{
+                "chunks": [],
+                "sprites": {
+                    "yuushya:block/blue_wall": {
+                        "chunk_id": 0,
+                        "category": "blocks",
+                        "is_animated": false,
+                        "sprite_kind": "static_atlas",
+                        "texture_id": 0,
+                        "uv_bounds": [0.0, 0.0, 1.0, 1.0],
+                        "frame_0_uv_bounds": [0.0, 0.0, 1.0, 1.0],
+                        "local_uv_bounds": [0.0, 0.0, 1.0, 1.0],
+                        "frame_uv_step": [0.0, 0.0],
+                        "pixel_rect": [0, 0, 16, 16],
+                        "strip_pixel_rect": [0, 0, 16, 16],
+                        "frame_size": [16, 16],
+                        "frame_count": 1,
+                        "has_normal": false,
+                        "has_specular": false,
+                        "has_overlay": false,
+                        "average_color": "#2060C0",
+                        "is_opaque": true,
+                        "alpha_mode": "opaque"
+                    }
+                },
+                "anim_sprites": {}
+            }"##,
+        )
+        .expect("valid atlas JSON");
+        let resolver =
+            BlockAppearanceResolver::new(Some(Arc::new(db)), Some(Arc::new(atlas)), None, None);
+
+        let mut sec = SectionStorage::new(IVec3::ZERO);
+        sec.palette
+            .push("yuushya:showblock[facing=south]".to_string());
+        let idx = block_index(3, 5, 4);
+        sec.voxels[idx] = 1;
+        sec.non_air_count = 1;
+        sec.block_entities.insert(
+            idx as u16,
+            BlockEntityData::TransformedBlocks {
+                layers: vec![TransformedBlockLayer::new(
+                    "yuushya:blue_wall",
+                    [0.0; 3],
+                    [0.0; 3],
+                    [1.0; 3],
+                )],
+            },
+        );
+
+        let sec_arc = Arc::new(sec);
+        let mut map = FxHashMap::default();
+        map.insert(IVec3::ZERO, Arc::clone(&sec_arc));
+        let expected_rgba = (0x20u32) | (0x60u32 << 8) | (0xC0u32 << 16) | (0xFFu32 << 24);
+
+        for level in [LodLevel::Mid, LodLevel::Far, LodLevel::UltraFar] {
+            let mesh = mesh_tile_lod(&[IVec3::ZERO], &map, &resolver, level);
+            assert!(
+                !mesh.opaque_vertices.is_empty(),
+                "LOD {level:?} must emit geometry for showblock"
+            );
+            assert!(
+                mesh.opaque_vertices
+                    .iter()
+                    .all(|v| v.color_rgba == expected_rgba),
+                "LOD {level:?} must use child layer average color #2060C0, not magenta"
+            );
+        }
+
+        let chunks: [Option<Arc<Vec<Arc<SectionStorage>>>>; 4] =
+            [Some(Arc::new(vec![sec_arc])), None, None, None];
+        let cap = mesh_tile_clip_cap(0, 0, 5, &chunks, &resolver);
+        assert_eq!(cap.opaque_indices.len(), 6);
+        assert!(cap
+            .opaque_vertices
+            .iter()
+            .all(|v| v.color_rgba == expected_rgba));
     }
 }

@@ -394,6 +394,15 @@ impl DynamicAtlasChunk {
                 pw,
                 ph,
             );
+            let slot_avg_color = crate::image::average_rgba_rect_rgb_hex(
+                &self.rgba_buffer,
+                self.width,
+                self.height,
+                px,
+                py,
+                pw,
+                ph,
+            );
             let loc = AtlasSpriteLocation {
                 chunk_id: self.chunk_id,
                 category: self.category.clone(),
@@ -412,7 +421,7 @@ impl DynamicAtlasChunk {
                 has_normal: false,
                 has_specular: false,
                 has_overlay: false,
-                average_color: None,
+                average_color: Some(slot_avg_color),
                 is_opaque: slot_alpha == crate::atlas::SpriteAlphaMode::Opaque,
                 alpha_mode: Some(slot_alpha),
                 slot_index: Some(slot_idx),
