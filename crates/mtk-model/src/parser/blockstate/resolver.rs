@@ -23,12 +23,17 @@ impl BlockStateResolver {
                 return vec![m];
             }
             // Fallback to empty string "" variant
-            if let Some(v) = variants.get("") {
-                return vec![Self::model_to_match(v.select_primary(), namespace, props)];
+            if let Some(model) = variants.get("").and_then(VariantEntry::select_primary) {
+                return vec![Self::model_to_match(model, namespace, props)];
             }
-            // Fallback to arbitrary first variant
-            if let Some((_, v)) = variants.iter().next() {
-                return vec![Self::model_to_match(v.select_primary(), namespace, props)];
+            // Deterministic fallback to lexicographically first non-empty variant
+            if let Some(model) = variants
+                .iter()
+                .filter_map(|(k, v)| v.select_primary().map(|m| (k, m)))
+                .min_by_key(|(k, _)| *k)
+                .map(|(_, m)| m)
+            {
+                return vec![Self::model_to_match(model, namespace, props)];
             }
         }
 
@@ -41,17 +46,17 @@ impl BlockStateResolver {
                     Some(cond) => Self::evaluate_condition(cond, props),
                 };
                 if applies {
-                    let model = part.apply.select_primary();
-                    matches.push(Self::model_to_match(model, namespace, props));
+                    if let Some(model) = part.apply.select_primary() {
+                        matches.push(Self::model_to_match(model, namespace, props));
+                    }
                 }
             }
             if !matches.is_empty() {
                 return matches;
             }
 
-            // Fallback to first multipart rule if none matched
-            if let Some(first_part) = multipart.first() {
-                let model = first_part.apply.select_primary();
+            // Fallback to first non-empty multipart rule if none matched
+            if let Some(model) = multipart.iter().find_map(|p| p.apply.select_primary()) {
                 return vec![Self::model_to_match(model, namespace, props)];
             }
         }
@@ -74,20 +79,27 @@ impl BlockStateResolver {
         // 1. Check variants
         if let Some(ref variants) = definition.variants {
             let matched_entry = Self::match_variant_entry(variants, props)
-                .or_else(|| variants.get(""))
-                .or_else(|| variants.values().next());
+                .or_else(|| variants.get("").filter(|v| v.select_primary().is_some()))
+                .or_else(|| {
+                    variants
+                        .iter()
+                        .filter(|(_, v)| v.select_primary().is_some())
+                        .min_by_key(|(k, _)| *k)
+                        .map(|(_, v)| v)
+                });
 
             if let Some(entry) = matched_entry {
                 match entry {
                     VariantEntry::Single(m) => {
                         return vec![(vec![Self::model_to_match(m, namespace, props)], m.weight)];
                     }
-                    VariantEntry::List(list) => {
+                    VariantEntry::List(list) if !list.is_empty() => {
                         return list
                             .iter()
                             .map(|m| (vec![Self::model_to_match(m, namespace, props)], m.weight))
                             .collect();
                     }
+                    VariantEntry::List(_) => {}
                 }
             }
         }
@@ -158,30 +170,32 @@ impl BlockStateResolver {
             return Some(entry);
         }
 
-        // Match variants by scoring compatibility against props matching Python blockstate_resolver
-        let mut best_entry: Option<&VariantEntry> = None;
+        // Match variants by scoring compatibility against props with deterministic tie-breaking
+        let mut best_entry: Option<(&str, &VariantEntry)> = None;
         let mut best_score = -999999i32;
 
         for (v_key, entry) in variants {
+            if entry.select_primary().is_none() {
+                continue;
+            }
             if v_key.is_empty() {
-                if props.is_empty() && best_score < 0 {
+                if props.is_empty()
+                    && (best_score < 0
+                        || (best_score == 0
+                            && best_entry.is_none_or(|(bk, _)| v_key.as_str() < bk)))
+                {
                     best_score = 0;
-                    best_entry = Some(entry);
+                    best_entry = Some((v_key.as_str(), entry));
                 }
                 continue;
             }
 
-            let mut v_props: [(&str, &str); 16] = [("", ""); 16];
-            let mut v_props_count = 0;
-            for pair in v_key.split(',') {
-                if let Some((k, v)) = pair.split_once('=') {
-                    if v_props_count < 16 {
-                        v_props[v_props_count] = (k.trim(), v.trim());
-                        v_props_count += 1;
-                    }
-                }
-            }
-            let v_props_slice = &v_props[..v_props_count];
+            let v_props: Vec<(&str, &str)> = v_key
+                .split(',')
+                .filter_map(|pair| pair.split_once('=').map(|(k, v)| (k.trim(), v.trim())))
+                .collect();
+            let v_props_count = v_props.len();
+            let v_props_slice = v_props.as_slice();
 
             // Compatibility: every property in props must match v_props if present in v_props
             let mut compatible = true;
@@ -245,13 +259,16 @@ impl BlockStateResolver {
                 }
             }
 
-            if score > best_score {
+            if score > best_score
+                || (score == best_score
+                    && best_entry.is_none_or(|(bk, _)| v_key.as_str() < bk))
+            {
                 best_score = score;
-                best_entry = Some(entry);
+                best_entry = Some((v_key.as_str(), entry));
             }
         }
 
-        best_entry
+        best_entry.map(|(_, entry)| entry)
     }
 
     fn match_variants(
@@ -260,7 +277,8 @@ impl BlockStateResolver {
         namespace: &str,
     ) -> Option<VariantMatch> {
         Self::match_variant_entry(variants, props)
-            .map(|entry| Self::model_to_match(entry.select_primary(), namespace, props))
+            .and_then(VariantEntry::select_primary)
+            .map(|model| Self::model_to_match(model, namespace, props))
     }
 
     fn model_to_match(

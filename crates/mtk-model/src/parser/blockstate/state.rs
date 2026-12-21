@@ -47,11 +47,24 @@ impl BlockState {
         };
 
         // Parse namespace and name
+        let base_part = base_part.trim();
         let (namespace, name) = if let Some(colon) = base_part.find(':') {
-            let ns = &base_part[..colon];
-            let n = &base_part[colon + 1..];
+            let ns = base_part[..colon].trim();
+            let n = base_part[colon + 1..].trim();
+            if ns.is_empty() || n.is_empty() {
+                return Err(ModelError::InvalidBlockStateSyntax(format!(
+                    "Empty namespace or block name in '{}'",
+                    trimmed
+                )));
+            }
             (ns.to_string(), n.to_string())
         } else {
+            if base_part.is_empty() {
+                return Err(ModelError::InvalidBlockStateSyntax(format!(
+                    "Empty block name in '{}'",
+                    trimmed
+                )));
+            }
             ("minecraft".to_string(), base_part.to_string())
         };
 
@@ -67,6 +80,12 @@ impl BlockState {
                     if let Some(eq_idx) = pair.find('=') {
                         let k = pair[..eq_idx].trim().to_ascii_lowercase();
                         let v = pair[eq_idx + 1..].trim().to_ascii_lowercase();
+                        if k.is_empty() {
+                            return Err(ModelError::InvalidBlockStateSyntax(format!(
+                                "Empty property key in '{}' of '{}'",
+                                pair, trimmed
+                            )));
+                        }
                         properties.insert(k, v);
                     } else {
                         return Err(ModelError::InvalidBlockStateSyntax(format!(

@@ -66,18 +66,18 @@ pub enum VariantEntry {
 }
 
 impl VariantEntry {
-    /// Chooses the primary model (highest weight or first entry).
-    pub fn select_primary(&self) -> &VariantModel {
+    /// Chooses the primary model (highest weight or first entry), or `None` if an empty list.
+    pub fn select_primary(&self) -> Option<&VariantModel> {
         match self {
-            VariantEntry::Single(m) => m,
+            VariantEntry::Single(m) => Some(m),
             VariantEntry::List(list) => {
-                let mut best = &list[0];
+                let mut best = list.first()?;
                 for item in list.iter().skip(1) {
                     if item.weight > best.weight {
                         best = item;
                     }
                 }
-                best
+                Some(best)
             }
         }
     }

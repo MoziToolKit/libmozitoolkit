@@ -146,8 +146,8 @@ impl ScenePackageReader {
         let mut textures = HashMap::new();
         for id in self.reader.iter_chunk_identifiers(*b"ATLS") {
             if id.starts_with("atlas/textures/") {
-                let bytes = self.reader.get_chunk_raw(id)?;
-                textures.insert(id.to_string(), bytes.to_vec());
+                let bytes = self.reader.read_chunk_decompressed(id)?;
+                textures.insert(id.to_string(), bytes);
             }
         }
         Ok(textures)
@@ -187,7 +187,7 @@ impl ScenePackageReader {
         } else {
             format!("atlas/textures/{}", chunk_id)
         };
-        let bytes = self.reader.get_chunk_raw(&normalized_id)?;
+        let bytes = self.reader.read_chunk_decompressed(&normalized_id)?;
         if let Some(parent) = output_path.as_ref().parent() {
             std::fs::create_dir_all(parent)?;
         }

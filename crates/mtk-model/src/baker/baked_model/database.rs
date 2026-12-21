@@ -31,7 +31,7 @@ struct CompactDatabasePayload<'a> {
     #[serde(serialize_with = "mtk_core::serialize_sorted_map")]
     models: &'a HashMap<String, BakedModel>,
     #[serde(serialize_with = "mtk_core::serialize_sorted_map")]
-    multi_variants: HashMap<String, &'a BakedVariantGroup>,
+    variant_groups: HashMap<String, &'a BakedVariantGroup>,
 }
 
 #[derive(Deserialize)]
@@ -56,7 +56,7 @@ impl Serialize for BakedModelDatabase {
         }
         let payload = CompactDatabasePayload {
             models: &self.models,
-            multi_variants,
+            variant_groups: multi_variants,
         };
         payload.serialize(serializer)
     }
@@ -71,7 +71,8 @@ impl<'de> Deserialize<'de> for BakedModelDatabase {
         let mut models = payload.models;
         let mut variant_groups = payload.variant_groups;
 
-        // Ensure every state in variant_groups is present in models
+        // Drop empty malformed groups and ensure every valid group is present in `models`
+        variant_groups.retain(|_, group| !group.is_empty());
         for (st, group) in &variant_groups {
             if !models.contains_key(st) {
                 models.insert(st.clone(), group.select_primary().clone());
@@ -131,6 +132,9 @@ impl BakedModelDatabase {
 
     /// Inserts a multi-variant group, registering its primary model into `self.models`.
     pub fn insert_variant_group(&mut self, state: String, group: BakedVariantGroup) {
+        if group.is_empty() {
+            return;
+        }
         self.models
             .insert(state.clone(), group.select_primary().clone());
         self.variant_groups.insert(state, group);
@@ -228,22 +232,28 @@ impl BakedModelDatabase {
                                  target_props: &BTreeMap<String, String>|
          -> Option<&BakedModel> {
             let prefix = format!("{}[", target_base_id);
-            let mut best_model: Option<&BakedModel> = None;
+            let mut best_model: Option<(&str, &BakedModel)> = None;
             let mut best_score = -999999i32;
 
-            let mut relaxed_best_model: Option<&BakedModel> = None;
+            let mut relaxed_best_model: Option<(&str, &BakedModel)> = None;
             let mut relaxed_best_score = -999999i32;
 
             for (key, model) in &self.models {
                 if key == target_base_id {
                     let score = if target_props.is_empty() { 1000 } else { 0 };
-                    if score > best_score {
+                    if score > best_score
+                        || (score == best_score
+                            && best_model.is_none_or(|(bk, _)| key.as_str() < bk))
+                    {
                         best_score = score;
-                        best_model = Some(model);
+                        best_model = Some((key.as_str(), model));
                     }
-                    if score > relaxed_best_score {
+                    if score > relaxed_best_score
+                        || (score == relaxed_best_score
+                            && relaxed_best_model.is_none_or(|(bk, _)| key.as_str() < bk))
+                    {
                         relaxed_best_score = score;
-                        relaxed_best_model = Some(model);
+                        relaxed_best_model = Some((key.as_str(), model));
                     }
                     continue;
                 }
@@ -344,20 +354,28 @@ impl BakedModelDatabase {
                             }
                         }
 
-                        if score > best_score {
+                        if score > best_score
+                            || (score == best_score
+                                && best_model.is_none_or(|(bk, _)| key.as_str() < bk))
+                        {
                             best_score = score;
-                            best_model = Some(model);
+                            best_model = Some((key.as_str(), model));
                         }
                     }
 
-                    if relaxed_score > relaxed_best_score {
+                    if relaxed_score > relaxed_best_score
+                        || (relaxed_score == relaxed_best_score
+                            && relaxed_best_model.is_none_or(|(bk, _)| key.as_str() < bk))
+                    {
                         relaxed_best_score = relaxed_score;
-                        relaxed_best_model = Some(model);
+                        relaxed_best_model = Some((key.as_str(), model));
                     }
                 }
             }
 
-            best_model.or(relaxed_best_model)
+            best_model
+                .or(relaxed_best_model)
+                .map(|(_, model)| model)
         };
 
         // Tier 3: Cross-category block mappings for directional variants

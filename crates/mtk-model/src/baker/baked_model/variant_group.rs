@@ -29,7 +29,10 @@ impl BakedVariantGroup {
             weights.len(),
             "Model count must match weight count in BakedVariantGroup"
         );
-        let total_weight = weights.iter().sum::<u32>().max(1);
+        let total_weight = weights
+            .iter()
+            .fold(0u32, |acc, &w| acc.saturating_add(w))
+            .max(1);
         Self {
             base_state,
             models,
@@ -67,9 +70,9 @@ impl BakedVariantGroup {
             panic!("Cannot select_primary from empty BakedVariantGroup");
         }
         let mut best_idx = 0;
-        let mut best_weight = self.weights[0];
+        let mut best_weight = self.weights.first().copied().unwrap_or(1);
         for (i, &w) in self.weights.iter().enumerate().skip(1) {
-            if w > best_weight {
+            if i < self.models.len() && w > best_weight {
                 best_weight = w;
                 best_idx = i;
             }

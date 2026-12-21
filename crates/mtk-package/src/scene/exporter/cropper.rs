@@ -30,6 +30,14 @@ fn parse_res_loc(key: &str) -> ResourceLocation {
         .unwrap_or_else(|_| ResourceLocation::new("minecraft", key))
 }
 
+#[inline]
+fn rect_in_bounds(x: u32, y: u32, w: u32, h: u32, width: u32, height: u32) -> bool {
+    w > 0
+        && h > 0
+        && x.checked_add(w).is_some_and(|x_end| x_end <= width)
+        && y.checked_add(h).is_some_and(|y_end| y_end <= height)
+}
+
 fn crop_optional_layer(
     layer_map: &HashMap<u16, Option<RgbaBuffer>>,
     chunk_id: u16,
@@ -41,13 +49,7 @@ fn crop_optional_layer(
     layer_map
         .get(&chunk_id)
         .and_then(|opt| opt.as_ref())
-        .and_then(|b| {
-            if x + w <= b.width && y + h <= b.height {
-                Some(b.crop(x, y, w, h))
-            } else {
-                None
-            }
-        })
+        .and_then(|b| rect_in_bounds(x, y, w, h, b.width, b.height).then(|| b.crop(x, y, w, h)))
 }
 
 fn crop_optional_overlay_layer(
@@ -120,11 +122,14 @@ fn resolve_dynamic_slot(
                         .or_else(|| slots.get_key_value(&format!("minecraft:skin/{skin_stripped}")))
                         .or_else(|| slots.get_key_value(&format!("minecraft:skin/{skin_base}")))
                         .or_else(|| {
-                            slots.iter().find(|(k, _)| {
-                                k.eq_ignore_ascii_case(tex_key)
-                                    || k.eq_ignore_ascii_case(skin_stripped)
-                                    || k.eq_ignore_ascii_case(skin_base)
-                            })
+                            slots
+                                .iter()
+                                .filter(|(k, _)| {
+                                    k.eq_ignore_ascii_case(tex_key)
+                                        || k.eq_ignore_ascii_case(skin_stripped)
+                                        || k.eq_ignore_ascii_case(skin_base)
+                                })
+                                .min_by_key(|(k, _)| *k)
                         });
                 }
                 found.map(|(k, v)| {
@@ -217,8 +222,7 @@ pub fn crop_needed_sprites(
                                 height: DYNAMIC_ATLAS_HEIGHT,
                                 pixels: raw_bytes.clone(),
                             };
-                            if w > 0 && h > 0 && x + w <= full_buf.width && y + h <= full_buf.height
-                            {
+                            if rect_in_bounds(x, y, w, h, full_buf.width, full_buf.height) {
                                 let albedo = full_buf.crop(x, y, w, h);
                                 crops.push(CroppedSprite {
                                     key: tex_key.clone(),
@@ -312,8 +316,7 @@ pub fn crop_needed_sprites(
 
             if let Some(target_bytes) = dyn_map.get(&target_chunk_id) {
                 if target_bytes.len() >= (DYNAMIC_ATLAS_WIDTH * DYNAMIC_ATLAS_HEIGHT * 4) as usize
-                    && px + sw <= DYNAMIC_ATLAS_WIDTH
-                    && py + sh <= DYNAMIC_ATLAS_HEIGHT
+                    && rect_in_bounds(px, py, sw, sh, DYNAMIC_ATLAS_WIDTH, DYNAMIC_ATLAS_HEIGHT)
                 {
                     let full = RgbaBuffer {
                         width: DYNAMIC_ATLAS_WIDTH,
@@ -395,11 +398,7 @@ pub fn crop_needed_sprites(
 
             if let Some(anim_alb_buf) = loaded_albedo.get(&anim_chunk_id).and_then(|o| o.as_ref()) {
                 let [ax, ay, aw, ah] = anim_loc.strip_pixel_rect;
-                if aw > 0
-                    && ah > 0
-                    && ax + aw <= anim_alb_buf.width
-                    && ay + ah <= anim_alb_buf.height
-                {
+                if rect_in_bounds(ax, ay, aw, ah, anim_alb_buf.width, anim_alb_buf.height) {
                     let anim_alb_crop = anim_alb_buf.crop(ax, ay, aw, ah);
                     let anim_norm_crop =
                         crop_optional_layer(&loaded_normal, anim_chunk_id, ax, ay, aw, ah);
@@ -464,7 +463,7 @@ pub fn crop_needed_sprites(
         };
 
         let [x, y, w, h] = sprite_loc.pixel_rect;
-        if w == 0 || h == 0 || x + w > albedo_buf.width || y + h > albedo_buf.height {
+        if !rect_in_bounds(x, y, w, h, albedo_buf.width, albedo_buf.height) {
             continue;
         }
 

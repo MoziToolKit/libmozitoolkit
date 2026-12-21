@@ -90,6 +90,26 @@ impl<W: Write + Seek> MtkPackageWriter<W> {
         })
     }
 
+    fn validate_chunk_id(&self, id: &str) -> PackageResult<()> {
+        if id.is_empty() {
+            return Err(PackageError::InvalidToc(
+                "Chunk identifier cannot be empty".to_string(),
+            ));
+        }
+        if id.len() > u16::MAX as usize {
+            return Err(PackageError::InvalidToc(format!(
+                "Chunk identifier length {} exceeds maximum u16 length",
+                id.len()
+            )));
+        }
+        if self.toc.get_by_identifier(id).is_some() {
+            return Err(PackageError::InvalidToc(format!(
+                "Duplicate chunk identifier: '{id}'"
+            )));
+        }
+        Ok(())
+    }
+
     /// Adds a chunk to the package. All chunks are automatically aligned to 64-byte boundaries.
     pub fn add_chunk(
         &mut self,
@@ -99,6 +119,7 @@ impl<W: Write + Seek> MtkPackageWriter<W> {
         options: &ChunkWriteOptions,
     ) -> PackageResult<()> {
         let id = identifier.into();
+        self.validate_chunk_id(&id)?;
         let decompressed_size = decompressed_data.len() as u64;
         if decompressed_size > MAX_DECOMPRESSED_CHUNK_SIZE {
             return Err(PackageError::ChunkTooLarge {
@@ -176,6 +197,7 @@ impl<W: Write + Seek> MtkPackageWriter<W> {
         E: From<PackageError>,
     {
         let id = identifier.into();
+        self.validate_chunk_id(&id)?;
 
         // 1. Ensure 64-byte alignment
         let remainder = self.current_offset % 64;

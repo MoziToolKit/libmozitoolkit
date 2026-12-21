@@ -50,21 +50,22 @@ pub(crate) fn rotate_element_point(p: Vec3, rot: &RotationJson) -> Vec3 {
             }
         }
     } else if let Some((rx, ry, rz)) = rot.euler() {
-        // Vanilla order: rotate about Z, then Y, then X.
-        if rz != 0.0 {
-            let rad = rz.to_radians();
+        // Vanilla `Matrix4f.rotationZYX(z, y, x)` computes `Rz * Ry * Rx`, so transforming a
+        // column vector `v` applies `Rx` first, then `Ry`, then `Rz`.
+        if rx != 0.0 {
+            let rad = rx.to_radians();
             let (s, c) = rad.sin_cos();
-            v = Vec3::new(v.x * c - v.y * s, v.x * s + v.y * c, v.z);
+            v = Vec3::new(v.x, v.y * c - v.z * s, v.y * s + v.z * c);
         }
         if ry != 0.0 {
             let rad = ry.to_radians();
             let (s, c) = rad.sin_cos();
             v = Vec3::new(v.x * c + v.z * s, v.y, -v.x * s + v.z * c);
         }
-        if rx != 0.0 {
-            let rad = rx.to_radians();
+        if rz != 0.0 {
+            let rad = rz.to_radians();
             let (s, c) = rad.sin_cos();
-            v = Vec3::new(v.x, v.y * c - v.z * s, v.y * s + v.z * c);
+            v = Vec3::new(v.x * c - v.y * s, v.x * s + v.y * c, v.z);
         }
     }
 
@@ -258,5 +259,51 @@ mod tests {
         // Rotating the pivot itself must be a no-op.
         let pivot = Vec3::splat(0.5);
         assert!((rotate_element_point(pivot, &euler) - pivot).length() < 1e-6);
+    }
+
+    #[test]
+    fn euler_multi_axis_composition_matches_joml_rotation_zyx() {
+        // JOML `Matrix4f().rotationZYX(z, y, x)` computes `Rz * Ry * Rx`.
+        // For (x=0, y=90, z=90) applied to (1, 0, 0):
+        //   Rx(0)*(1,0,0) = (1,0,0)
+        //   Ry(90)*(1,0,0) = (0,0,-1)
+        //   Rz(90)*(0,0,-1) = (0,0,-1)
+        // (The wrong Rx*Ry*Rz order would produce (0, 1, 0).)
+        let euler = rotation(
+            [0.0, 0.0, 0.0],
+            RotationValue::Euler {
+                x: 0.0,
+                y: 90.0,
+                z: 90.0,
+            },
+        );
+        let rotated = rotate_element_point(Vec3::new(1.0, 0.0, 0.0), &euler);
+        assert!(
+            (rotated - Vec3::new(0.0, 0.0, -1.0)).length() < 1e-5,
+            "Expected (0, 0, -1) from Rz*Ry*Rx, got {rotated:?}"
+        );
+
+        // Cross-check an arbitrary 3-axis angle against glam's explicit Rz * Ry * Rx matrix.
+        let (rx, ry, rz) = (30.0f32, -45.0f32, 60.0f32);
+        let euler3 = rotation(
+            [8.0, 8.0, 8.0],
+            RotationValue::Euler {
+                x: rx,
+                y: ry,
+                z: rz,
+            },
+        );
+        let p = Vec3::new(0.2, 0.9, 0.35);
+        let pivot = Vec3::splat(0.5);
+        let expected = pivot
+            + glam::Mat3::from_rotation_z(rz.to_radians())
+                * glam::Mat3::from_rotation_y(ry.to_radians())
+                * glam::Mat3::from_rotation_x(rx.to_radians())
+                * (p - pivot);
+        let actual = rotate_element_point(p, &euler3);
+        assert!(
+            (actual - expected).length() < 1e-5,
+            "Expected {expected:?}, got {actual:?}"
+        );
     }
 }

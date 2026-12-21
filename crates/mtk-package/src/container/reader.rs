@@ -179,7 +179,7 @@ impl MtkPackageReader {
             let (curr_start, curr_end, curr_id) = intervals[i];
             let (next_start, _, next_id) = intervals[i + 1];
 
-            if curr_end > next_start || curr_start == next_start {
+            if curr_end > next_start {
                 return Err(PackageError::InvalidToc(format!(
                     "Overlapping package entries: '{}' [{curr_start}..{curr_end}) and '{}' starting at {next_start}",
                     curr_id, next_id

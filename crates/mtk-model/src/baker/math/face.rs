@@ -131,7 +131,7 @@ pub(crate) fn bake_face_exact(
     uv_base: f32,
 ) -> BakedFaceGeometry {
     let uv_bounds = uv_bounds.unwrap_or_else(|| default_face_uv(orig_dir, from_pos, to_pos));
-    let rot_shift = ((face_rotation_deg / 90.0).round() as usize) % 4;
+    let rot_shift = ((face_rotation_deg / 90.0).round() as i32).rem_euclid(4) as usize;
 
     // 1. Raw canonical vertices and UVs
     let mut raw_positions = [Vec3::ZERO; 4];

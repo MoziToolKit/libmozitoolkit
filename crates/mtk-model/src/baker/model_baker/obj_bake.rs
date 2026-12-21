@@ -49,10 +49,12 @@ fn resolve_fallback_obj_texture(textures: &HashMap<String, String>) -> String {
             }
         }
     }
-    for (k, v) in textures {
-        if k != "particle" && !v.is_empty() && !v.starts_with('#') {
-            return v.clone();
-        }
+    if let Some((_, v)) = textures
+        .iter()
+        .filter(|(k, v)| k.as_str() != "particle" && !v.is_empty() && !v.starts_with('#'))
+        .min_by_key(|(k, _)| k.as_str())
+    {
+        return v.clone();
     }
     if let Some(p) = textures.get("particle") {
         if !p.is_empty() && !p.starts_with('#') {
