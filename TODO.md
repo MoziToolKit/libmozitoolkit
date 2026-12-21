@@ -11,8 +11,8 @@
 | 版本 | 阶段定位 | 核心主题与边界 | 状态 |
 | :--- | :--- | :--- | :--- |
 | **v2.0 基础发版** | **核心计算内核** | **通用 3D/体素世界几何、双图集烘焙与材质渲染基石 (Production Core)**<br>Anvil 存档解析、BlockState 烘焙、真实 3D Quart Biome 平滑采样、CTM 求解、静态+动态双图集 (Dual-Atlas) 与直接指针直写。 | ✅ **完成交付 (2026-10-18)** |
-| **v2.0 架构淬炼** | **纯净化里程碑** | **B0–B7 架构大清理、预解码 PBR 材质与 6 平台 Wheels 矩阵 (Hardened Milestone)**<br>完成系统级 B0–B7 架构收敛；`libmtk` 收敛为极简应用编排层；拆分独立 `bindings/mtk-blender-dna` 宿主内存适配器；预解码标准 PBR 通道全面接管，物理清除旧 LabPBR 运行时与 `mtk_material_props` 物理属性表；新增 `mtk-profile` 性能探针；原生像素切片三角形转 Quads；RFC v3.1 握手与进度裁决；6 平台 Native Wheels 矩阵验证通过。 | ✅ **全面达成 (2026-10-21)** |
-| **v2.1** | **次级大版本** | **高级实体、特殊渲染器与动作重定向 (Advanced Entities & Animation)**<br>支持 1.21.4+ 铜像 Special Renderers 模型、骨骼动画与曲线重定向数学库 (`mtk-anim`)、实体 MCA 文件解析、填充地图解码与自包含场景交换包 (`mtk-package::scene`)。 | 📋 **启动推进中** |
+| **v2.0 架构淬炼与公测演进** | **纯净化与原生工具链里程碑 (`v2.0.0-beta.2`)** | **B0–B7 架构收敛、预解码 PBR、原生 3D 选区器 (`mtk-selector`)、高级静态/方块实体与 6 平台 Wheels**<br>完成 B0–B7 架构收敛、预解码 PBR 与 `mtk-profile`；落地独立 `libmtk_selector` 原生 3D 存档选区器；打通铜像、艺术画、物品展示框、填充地图、多层旗帜烘焙与分层 HD/Mod 图集；兼容 MC 26.3/26.4 紧凑存档。 | 🚧 **公测收口中（下一项：世界坐标锚点）** |
+| **v2.1** | **次级大版本** | **Mine-imator 动作重定向与剩余高级实体 (Animation & Remaining Entities)**<br>骨骼动画与曲线重定向数学库 (`mtk-anim`)、告示牌文字、盔甲架与铰链分体导出（铜像/悬挂实体/旗帜/场景交换包已提前交付）。 | 📋 **部分提前完成，持续推进** |
 | **v2.2** | **通用面部与格式** | **面部捕捉网络流、平滑滤波与蓝图全覆盖 (Facial Stream & Blueprint Expansion)**<br>Rust 原生高性能 LiveLinkFace UDP (11111) 与 WebSocket 异步接收、One Euro Filter 平滑滤波、ARKit 52 向量化解算；`.litematic` 蓝图解析；2D 俯视小地图切片渲染。 | 📋 **规划排期中** |
 | **v2.3+** | **万能生态扩展** | **全格式与全场景覆盖 (Multi-format & Ecosystem Expansion)**<br>基岩版 LevelDB 存储与模组世界扩展、体素反向逆向推算器 (Voxel Guesser)。 | 🔮 **远景规划** |
 
@@ -60,6 +60,27 @@
 - [x] **RFC v3.1 稀疏状态哈希与 0ms 重连 (`mtk-sync`)**：打通 `compute_sparse_state_hash` 与客户端握手状态自愈，实现基于体素哈希指纹的 0ms 零几何重建秒级恢复。
 - [x] **自包含场景交换容器 (`.mtkscene` / `libmtk::scene`)**：实现 `SparseVoxelPayload` 列存体素格式、Tree-shaken 模型闭包裁剪、内存微型图集 (Mini-Atlas) 烘焙与 UV 自动重映射。
 
+### 8. v2.0 公测演进：原生 3D 选区器、高级实体与现代版本适配 (`v2.0.0-beta.1 ~ beta.2` ✅ 全部完成)
+- [x] **原生 3D 存档选区器 (`mtk-selector` / `libmtk_selector`)**：打包为独立 `py3-none-<platform>` wheel，内置 wgpu 视口、深度剥离 OIT、Y-clip 剖面封口、Blender 5.x 主题同步、多容器目标绑定、per-container 网格选项与外置 i18n（直接超前替代原 v2.2 2D 小地图方案）。
+- [x] **分层图集路由与现代存档兼容**：新增 HD 与超大 Mod 贴图分层图集路由；支持 Minecraft 26.3/26.4 紧凑区块调色板与存档布局。
+- [x] **方块实体与动态贴图管线 (`mtk-block-entity-textures`)**：完成多层旗帜花纹合成 (`BannerBaker`)、玩家头颅皮肤解析、填充地图 128×128 动态槽位与双箱/饰纹陶罐/潜影盒/钟体程序化模型。
+
+---
+
+## 🎯 当前高优任务 (Next Up — 世界坐标锚点系统 / P0)
+
+> **目标**：彻底取代依赖当前选区动态计算的 `origin_centered` 底部中心机制，引入锁定在 Minecraft 世界坐标系下的显式锚点（World Anchor），统一服务 **Live Sync**、**存档导入/刷新**、**`.mtkscene` 场景交换** 与 **3D 选区器**，彻底消除选区扩缩导致的网格漂移，并解锁未变更区块缓存复用。
+
+- [ ] **核心锚点模型重构 (`mtk-voxel-storage`, `mtk-voxel`, `libmtk`)**
+  - [ ] 重构 `VoxelTransform` 与 `MesherConfig`，用单一规范锚点表达（`OriginAnchor::BoundsBottomCenter` / `OriginAnchor::FixedWorld([f32; 3])`，其中 `[0, 0, 0]` 等价 MC 世界原点）物理替代 `origin_centered: bool`；
+  - [ ] 提供 MC 世界坐标 ↔ 目标坐标系局部坐标的权威正逆变换与默认底部中心求解接口（SSOT），消除前后端坐标换算分叉；
+  - [ ] 优化 `VoxelWorld::set_bounds` 缓存失效逻辑：在固定世界锚点模式下，选区边界扩缩不再触发全量 `section_mesh_cache` 清空，未变更区块直接复用缓存；
+- [ ] **跨语言绑定、场景包与 3D 选区器同步 (`mtk-py`, `mtk-wasm`, `mtk-package`, `mtk-selector`)**
+  - [ ] 更新 `bindings/mtk-py` 与 `bindings/mtk-wasm` 的配置与世界接口，物理移除旧 `origin_centered` 参数并同步递增 `API_VERSION`；
+  - [ ] 扩展 `.mtkscene` 场景包元数据（新增带 `#[serde(default)]` 的可选锚点字段），持久化固定锚点且保持公测只读向下兼容；
+  - [ ] 更新 `mtk-selector` 协议与每容器配置，支持透传初始原点模式（底部中心 / 手动世界坐标 / MC 世界原点）；
+  - [ ] 补齐锚点正逆变换、扩缩选区缓存命中、`.mtkscene` 锚点持久化及 Python 绑定测试。
+
 ---
 
 ## 🎯 v2.0 正式版：核心计算与材质渲染基石 (✅ 已交付并淬炼)
@@ -96,9 +117,9 @@
 
 > **2.1 版本主题**：拓展特殊渲染模型、实体数据流、动作重定向数学库与自包含场景交换包。
 
-### 1. 1.21.4+ 客户端特殊模型攻坚 (Special Renderers & Copper Golem Statue) (P1)
-- [ ] **解析客户端模型新语法 (`mtk-model::special`)**
-  - [ ] 扩展模型反序列化器，识别 `"type": "minecraft:special"` 与 `"type": "minecraft:select"`；
+### 1. 1.21.4+ 客户端特殊模型攻坚 (Special Renderers & Copper Golem Statue) (✅ 已提前完成)
+- [x] **解析客户端模型新语法 (`mtk-model::item::selector` / `libmtk::prebake::items`)**
+  - [x] 扩展模型与物品定义解析器，支持 `"type": "minecraft:special"`、`"type": "minecraft:select"`、`"type": "minecraft:condition"`、`"type": "minecraft:range_dispatch"` 与 `"type": "minecraft:composite"`；
 - [x] **铜像 / 铜傀儡像 (Copper Golem Statue) 几何模型生成 (`mtk-model::copper_statue`)**
   - [x] 缺少 `"elements"` 字段时路由至程序化盒模型构建器；
   - [x] 内置铜傀儡像 4 种氧化态与各姿态（standing / sitting / running / star）盒模型几何与贴图映射；
@@ -130,10 +151,12 @@
   - [x] 解析 `data/map_<id>.dat`（兼容 1.21.9+/26.x `data/minecraft/map_<id>.dat`）GZip/未压缩 NBT 文件；
   - [x] 内置原版全部 62 种 `MapColor` 基础色彩表与 4 级明暗倍率（`180 / 220 / 255 / 135`），解码 128×128 RGBA8 连续像素流。
 
-### 4. 高级方块实体 NBT 图元生成器 (`mtk-model::ber_nbt`) (P2)
+### 4. 高级方块实体 NBT 图元生成器 (`mtk-model::block_entity` / `mtk-block-entity-textures`) (P2)
+- [x] **旗帜多层花纹合成 (Banner Patterns)**：依照原版公式按顺序进行 16 种颜色的多层 Alpha 混合合成并注册至动态图集槽位；
+- [x] **双箱 (Double Chest) 几何缝合与 UV 映射**：依据 BlockState 自动生成左右镜像双箱几何与规范 UV；
 - [ ] **告示牌文字生成器 (Sign Text)**：解析 `front_text` / `back_text`，按原版点阵排版生成面文字图元与发光材质标记；
-- [ ] **旗帜多层花纹合成 (Banner Patterns)**：依照原版公式按顺序进行 16 种颜色的多层 Alpha 混合合成；
-- [ ] **双箱 (Double Chest) 几何缝合与铰链预留**：依据 BlockState 自动缝合为宽箱子网格并预留铰链轴心。
+- [ ] **盔甲架 (Armor Stand) 解析与姿态几何**；
+- [ ] **动画铰链分体导出预留**：箱子顶盖、门、栅栏门、钟体按需分体并预留精确铰链轴心。
 
 ### 5. 自包含轻量场景交换包与 Mini-Atlas 彻底重构 (`libmtk::scene` / `mtk-package` - ✅ 全部完成 🌟)
 - [x] **Mini-Atlas 动静双卷装箱与数学公式修复 (`crates/libmtk/src/scene/exporter.rs`)**：
@@ -161,8 +184,8 @@
 ### 2. 建筑蓝图文件直接解析器 (`mtk-schematic` - P1)
 - [ ] `.litematic` / `.schematic` 纯 Rust 解析，直接对接 `VoxelSource` 一键生成完整建筑几何。
 
-### 3. 2D 俯视微型小地图切片渲染器 (`mtk-voxel::minimap` - P1)
-- [ ] 快速光线表面高度与群系色彩投影，极速输出连续 RGBA8 贴图内存。
+### 3. 2D 俯视微型小地图切片渲染器 (`mtk-voxel::minimap`) — ✅ 已被原生 3D 存档选区器替代
+- [x] 已超前落地为独立原生 wgpu 3D 存档选区器 `crates/mtk-selector`（支持完整 3D 地形预览、LOD 远景、Y-clip 剖面与实时框选）。
 
 ---
 
