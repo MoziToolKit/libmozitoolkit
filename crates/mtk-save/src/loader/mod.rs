@@ -1,3 +1,4 @@
+mod fingerprint;
 mod plan;
 mod region_io;
 mod selection;

@@ -59,7 +59,10 @@ use pyo3::prelude::*;
 ///      `MesherConfig`, `VoxelWorld`, `ScenePackageReader`, `load_and_mesh_scene_package`,
 ///      `export_scene_package`, and `SceneMetadata`; added `inverse_transform_position`,
 ///      `inverse_transform_direction`, `resolved_origin_anchor`, and `VoxelWorld.set_origin_anchor`.
-pub const API_VERSION: u32 = 14;
+/// v15: added zero-decompression save source hash-skip (`existing_region_hashes` on
+///      `start_save_region_stream`, `expected_content_hash` on `load_and_mesh_minecraft_save`,
+///      `RegionStreamTask.{skipped_regions,region_hashes}`, and `LevelData.{content_hash,skipped}`).
+pub const API_VERSION: u32 = 15;
 
 pub(crate) use ctm::PyCtmSolver;
 pub(crate) use material::{

@@ -307,11 +307,11 @@ impl PyVoxelWorld {
             .map_err(map_voxel_err)?;
         let (dynamic_entity_atlases, dynamic_entity_slots) =
             self.inner.dynamic_entity_atlases_if_used();
-        Ok(PyRegionStreamTask {
-            inner: task,
+        Ok(PyRegionStreamTask::from_task(
+            task,
             dynamic_entity_atlases,
             dynamic_entity_slots,
-        })
+        ))
     }
 
     /// Extracts the unculled `VoxelPointCloud` for a single `(rx, rz)` region.

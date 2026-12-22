@@ -18,7 +18,7 @@ use mtk_voxel_storage::{VoxelStorage, VoxelWriter};
 use crate::MtkError;
 use mtk_package::AssetCacheReader;
 
-/// Request parameters for [`load_and_mesh_save`].
+/// Request parameters for [`load_and_mesh_save`] and [`start_save_region_stream`].
 pub struct SaveMeshRequest<'a> {
     pub world_dir: &'a Path,
     pub dimension: &'a str,
@@ -33,6 +33,12 @@ pub struct SaveMeshRequest<'a> {
     pub force: bool,
     pub progress: Option<ProgressCallback<'a>>,
     pub block_entity_textures: Option<Box<dyn BlockEntityTextureProvider>>,
+    /// Optional prior unified selection source hash (`rc == 0`). When matched, `load_and_mesh_save`
+    /// skips chunk decompression and meshing and returns `skipped: true`.
+    pub expected_content_hash: Option<u64>,
+    /// Optional prior per-region source hashes `(rx, rz) -> hash` (`rc >= 1`). Matching regions
+    /// are skipped without `.mca` decompression, meshing, or point-cloud extraction.
+    pub existing_region_hashes: Option<HashMap<(i32, i32), u64>>,
 }
 
 /// Output produced by [`load_and_mesh_save`].
@@ -45,6 +51,10 @@ pub struct SaveMeshResult {
     pub dynamic_entity_atlases: Option<HashMap<u16, Vec<u8>>>,
     pub dynamic_entity_slots: Option<HashMap<String, (u16, u16)>>,
     pub resolved_origin_anchor: [f32; 3],
+    /// Deterministic 64-bit source + meshing content fingerprint for the entire selection.
+    pub content_hash: u64,
+    /// `true` when `expected_content_hash` matched `content_hash` and meshing was skipped.
+    pub skipped: bool,
 }
 
 /// Handle returned by [`start_save_region_stream`] for progressive, rolling-context save import.
@@ -54,6 +64,10 @@ pub struct SaveRegionStream {
     pub selection_bounds: [i32; 6],
     pub resolved_origin_anchor: [f32; 3],
     pub task: RegionStreamTask,
+    /// Regions whose source + meshing fingerprint matched `existing_region_hashes` and were skipped.
+    pub skipped_regions: Vec<(i32, i32)>,
+    /// Complete `(rx, rz) -> 64-bit fingerprint` map for all regions intersecting the selection.
+    pub region_hashes: HashMap<(i32, i32), u64>,
 }
 
 fn require_save_assets(
@@ -117,11 +131,50 @@ pub fn load_and_mesh_save(req: SaveMeshRequest<'_>) -> Result<SaveMeshResult, Mt
     let cache_reader = req
         .cache_package_path
         .and_then(|pkg_path| AssetCacheReader::open(pkg_path).ok());
-    let target_data_version = cache_reader
+    let manifest_opt = cache_reader.as_ref().and_then(|r| r.manifest().ok());
+    let target_data_version = manifest_opt
         .as_ref()
-        .and_then(|r| r.manifest().ok())
         .and_then(|m| m.base_world_version)
         .map(|v| v as i32);
+    let asset_fp = manifest_opt.as_ref().map(|m| m.fingerprint.clone());
+
+    let (model_db, atlas_map) = require_save_assets(req.model_db, req.config.as_ref())?;
+
+    // Compute zero-decompression selection fingerprint up front so unchanged unified refreshes
+    // can skip `.mca` decompression, NBT decoding, and full meshing altogether.
+    let (content_hash, resolved_origin_anchor) =
+        profiler.measure("fingerprint_selection", "io", |_| -> Result<_, MtkError> {
+            let mut fp_loader = SaveBoxStreamLoader::open(
+                req.world_dir,
+                req.dimension,
+                req.min_coord,
+                req.max_coord,
+                target_data_version,
+            )?;
+            let (min_x, min_y, min_z, size_x, size_y, size_z) = fp_loader.selection_bounds();
+            let mut fp_cfg = req.config.clone().unwrap_or_default();
+            fp_cfg.selection_bounds = Some(([min_x, min_y, min_z], [size_x, size_y, size_z]));
+            let resolved_anchor = fp_cfg.resolved_anchor();
+            let meshing_fp = fp_cfg.meshing_fingerprint(asset_fp.as_deref(), 0);
+            let hash = fp_loader.selection_source_fingerprint(meshing_fp)?;
+            Ok((hash, resolved_anchor))
+        })?;
+
+    if req.expected_content_hash == Some(content_hash) {
+        let profile = profiler.finish();
+        return Ok(SaveMeshResult {
+            mesh: MeshData::new(),
+            level_data,
+            dimensions,
+            storage: VoxelStorage::new(),
+            profile,
+            dynamic_entity_atlases: None,
+            dynamic_entity_slots: None,
+            resolved_origin_anchor,
+            content_hash,
+            skipped: true,
+        });
+    }
 
     let mut storage = VoxelStorage::new();
     let progress_ref = req.progress;
@@ -138,8 +191,6 @@ pub fn load_and_mesh_save(req: SaveMeshRequest<'_>) -> Result<SaveMeshResult, Mt
             )?;
             Ok(count)
         })?;
-
-    let (model_db, atlas_map) = require_save_assets(req.model_db, req.config.as_ref())?;
 
     if !req.force {
         let unknown = mtk_voxel::scan_unknown_blocks_in_storage(
@@ -191,6 +242,8 @@ pub fn load_and_mesh_save(req: SaveMeshRequest<'_>) -> Result<SaveMeshResult, Mt
         dynamic_entity_atlases,
         dynamic_entity_slots,
         resolved_origin_anchor,
+        content_hash,
+        skipped: false,
     })
 }
 
@@ -220,15 +273,16 @@ pub fn start_save_region_stream(
     let cache_reader = req
         .cache_package_path
         .and_then(|pkg_path| AssetCacheReader::open(pkg_path).ok());
-    let target_data_version = cache_reader
+    let manifest_opt = cache_reader.as_ref().and_then(|r| r.manifest().ok());
+    let target_data_version = manifest_opt
         .as_ref()
-        .and_then(|r| r.manifest().ok())
         .and_then(|m| m.base_world_version)
         .map(|v| v as i32);
+    let asset_fp = manifest_opt.as_ref().map(|m| m.fingerprint.clone());
 
     let (model_db, atlas_map) = require_save_assets(req.model_db, req.config.as_ref())?;
 
-    let loader = SaveBoxStreamLoader::open(
+    let mut loader = SaveBoxStreamLoader::open(
         req.world_dir,
         req.dimension,
         req.min_coord,
@@ -271,8 +325,27 @@ pub fn start_save_region_stream(
     world.set_bounds(min_x, min_y, min_z, size_x, size_y, size_z);
     let resolved_origin_anchor = world.resolved_origin_anchor();
 
+    // Pre-compute zero-decompression per-region source fingerprints and skip regions whose
+    // hash matches the host's existing region objects.
+    let meshing_fp = world
+        .config
+        .meshing_fingerprint(asset_fp.as_deref(), region_chunks);
+    let existing_hashes = req.existing_region_hashes.as_ref();
+    let mut region_hashes: HashMap<(i32, i32), u64> = HashMap::with_capacity(region_coords.len());
+    let mut skipped_regions: Vec<(i32, i32)> = Vec::new();
+    let mut regions_to_build: Vec<(i32, i32)> = Vec::with_capacity(region_coords.len());
+    for &(rx, rz) in &region_coords {
+        let fp = loader.region_source_fingerprint(rx, rz, region_chunks, meshing_fp)?;
+        region_hashes.insert((rx, rz), fp);
+        if existing_hashes.and_then(|m| m.get(&(rx, rz))).copied() == Some(fp) {
+            skipped_regions.push((rx, rz));
+        } else {
+            regions_to_build.push((rx, rz));
+        }
+    }
+
     let force = req.force;
-    let total_regions = region_coords.len();
+    let total_regions = regions_to_build.len();
 
     let task = RegionStreamTask::spawn(
         total_regions,
@@ -281,7 +354,7 @@ pub fn start_save_region_stream(
         move |ctrl| {
             let mut loader = loader;
             let mut evictor = RegionChunkEvictor::new_for_regions(
-                &region_coords,
+                &regions_to_build,
                 region_chunks,
                 Some((min_cx, max_cx, min_cz, max_cz)),
             );
@@ -299,7 +372,7 @@ pub fn start_save_region_stream(
             let max_x = min_x + size_x - 1;
             let max_z = min_z + size_z - 1;
 
-            for batch in region_coords.chunks(regions_per_batch) {
+            for batch in regions_to_build.chunks(regions_per_batch) {
                 if ctrl.is_cancelled() {
                     break;
                 }
@@ -502,5 +575,7 @@ pub fn start_save_region_stream(
         selection_bounds: [min_x, min_y, min_z, size_x, size_y, size_z],
         resolved_origin_anchor,
         task,
+        skipped_regions,
+        region_hashes,
     })
 }

@@ -6,6 +6,8 @@ pub struct PyRegionStreamTask {
     pub(super) inner: mtk_voxel::RegionStreamTask,
     pub(super) dynamic_entity_atlases: Option<std::collections::HashMap<u16, Vec<u8>>>,
     pub(super) dynamic_entity_slots: Option<std::collections::HashMap<String, (u16, u16)>>,
+    pub(super) skipped_regions: Vec<(i32, i32)>,
+    pub(super) region_hashes: std::collections::HashMap<(i32, i32), String>,
 }
 
 impl PyRegionStreamTask {
@@ -18,7 +20,19 @@ impl PyRegionStreamTask {
             inner,
             dynamic_entity_atlases,
             dynamic_entity_slots,
+            skipped_regions: Vec::new(),
+            region_hashes: std::collections::HashMap::new(),
         }
+    }
+
+    pub(crate) fn with_fingerprint_metadata(
+        mut self,
+        skipped_regions: Vec<(i32, i32)>,
+        region_hashes: std::collections::HashMap<(i32, i32), String>,
+    ) -> Self {
+        self.skipped_regions = skipped_regions;
+        self.region_hashes = region_hashes;
+        self
     }
 }
 
@@ -82,6 +96,18 @@ impl PyRegionStreamTask {
     #[getter]
     pub fn error(&self) -> Option<String> {
         self.inner.error()
+    }
+
+    /// Region coordinates skipped without re-decoding because their source + meshing hash matched.
+    #[getter]
+    pub fn skipped_regions(&self) -> Vec<(i32, i32)> {
+        self.skipped_regions.clone()
+    }
+
+    /// Canonical `0x...` hex source + meshing fingerprints keyed by `(rx, rz)` for all active regions.
+    #[getter]
+    pub fn region_hashes(&self) -> std::collections::HashMap<(i32, i32), String> {
+        self.region_hashes.clone()
     }
 
     /// Synchronously drains all remaining regions in Rust (releasing the GIL),

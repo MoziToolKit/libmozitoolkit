@@ -168,6 +168,8 @@ fn assert_save_stream_parity(region_chunks: i32) {
             force: true,
             progress: None,
             block_entity_textures: None,
+            expected_content_hash: None,
+            existing_region_hashes: None,
         },
         region_chunks,
         Some((0, 0)),
@@ -240,4 +242,219 @@ fn assert_save_stream_parity(region_chunks: i32) {
 fn test_rolling_save_region_stream_parity_rc1_and_rc2() {
     assert_save_stream_parity(1);
     assert_save_stream_parity(2);
+}
+
+#[test]
+fn test_save_region_and_unified_hash_skip_optimization() {
+    use std::sync::Arc;
+
+    let Some(world_dir) = save_world() else {
+        mtk_testkit::skip("test_save_region_and_unified_hash_skip_optimization: no sample save");
+        return;
+    };
+    let Some(cache_pkg) = find_ci_cache_package() else {
+        mtk_testkit::skip(
+            "test_save_region_and_unified_hash_skip_optimization: no precompiled .mtkcache",
+        );
+        return;
+    };
+
+    let bundle = AssetBundle::open(&cache_pkg).expect("open .mtkcache bundle");
+    let model_db = bundle.models.clone().expect("models in cache bundle");
+    let atlas_map = Arc::new(
+        bundle
+            .atlas_mapping
+            .clone()
+            .expect("atlas_mapping in cache bundle"),
+    );
+
+    let base_cfg = MesherConfig {
+        coordinate_system: mtk_voxel_storage::CoordinateSystem::ZUpRightHanded,
+        origin_anchor: mtk_voxel_storage::OriginAnchor::FixedWorld([0.0, 0.0, 0.0]),
+        weld_mode: mtk_voxel_storage::WeldMode::Manifold,
+        enable_ao: true,
+        mesh_fluids: true,
+        atlas_address_map: Some(atlas_map),
+        ..Default::default()
+    };
+
+    // 1. Initial region stream across 3x1 chunks (cx=0..2, cz=0) with region_chunks=1
+    let min_init = IVec3::new(0, 0, 0);
+    let max_init = IVec3::new(47, 80, 15);
+    let stream1 = start_save_region_stream(
+        SaveMeshRequest {
+            world_dir: &world_dir,
+            dimension: "overworld",
+            min_coord: min_init,
+            max_coord: max_init,
+            config: Some(base_cfg.clone()),
+            culler: Some(mtk_cull::FaceCuller::default()),
+            model_db: Some(Arc::clone(&model_db)),
+            num_threads: None,
+            skin_cache_dir: None,
+            cache_package_path: Some(&cache_pkg),
+            force: true,
+            progress: None,
+            block_entity_textures: None,
+            expected_content_hash: None,
+            existing_region_hashes: None,
+        },
+        1,
+        None,
+        true,
+        4,
+    )
+    .expect("initial stream");
+    let (items1, timed_out1) = stream1.task.drain_all(60_000);
+    assert!(!timed_out1);
+    assert!(stream1.skipped_regions.is_empty());
+    assert_eq!(items1.len(), 3);
+    assert_eq!(stream1.region_hashes.len(), 3);
+
+    // 2. Identical refresh -> all 3 regions skipped immediately (0 built)
+    let stream2 = start_save_region_stream(
+        SaveMeshRequest {
+            world_dir: &world_dir,
+            dimension: "overworld",
+            min_coord: min_init,
+            max_coord: max_init,
+            config: Some(base_cfg.clone()),
+            culler: Some(mtk_cull::FaceCuller::default()),
+            model_db: Some(Arc::clone(&model_db)),
+            num_threads: None,
+            skin_cache_dir: None,
+            cache_package_path: Some(&cache_pkg),
+            force: true,
+            progress: None,
+            block_entity_textures: None,
+            expected_content_hash: None,
+            existing_region_hashes: Some(stream1.region_hashes.clone()),
+        },
+        1,
+        None,
+        true,
+        4,
+    )
+    .expect("noop refresh stream");
+    assert_eq!(stream2.skipped_regions.len(), 3);
+    assert_eq!(stream2.task.total_regions(), 0);
+    assert!(stream2.task.is_finished());
+
+    // 3. Expand +X to include cx=3 (max_x=63) with same FixedWorld anchor:
+    //    interior (0,0) and (1,0) must be skipped; boundary (2,0) & new (3,0) must be built!
+    let stream3 = start_save_region_stream(
+        SaveMeshRequest {
+            world_dir: &world_dir,
+            dimension: "overworld",
+            min_coord: min_init,
+            max_coord: IVec3::new(63, 80, 15),
+            config: Some(base_cfg.clone()),
+            culler: Some(mtk_cull::FaceCuller::default()),
+            model_db: Some(Arc::clone(&model_db)),
+            num_threads: None,
+            skin_cache_dir: None,
+            cache_package_path: Some(&cache_pkg),
+            force: true,
+            progress: None,
+            block_entity_textures: None,
+            expected_content_hash: None,
+            existing_region_hashes: Some(stream1.region_hashes.clone()),
+        },
+        1,
+        None,
+        true,
+        4,
+    )
+    .expect("expanded stream");
+    let (items3, timed_out3) = stream3.task.drain_all(60_000);
+    assert!(!timed_out3);
+    let skipped3: std::collections::BTreeSet<_> = stream3.skipped_regions.into_iter().collect();
+    let built3: std::collections::BTreeSet<_> = items3.into_iter().map(|i| i.coord).collect();
+    assert_eq!(
+        skipped3,
+        [(0, 0), (1, 0)].into_iter().collect(),
+        "untouched interior regions must be skipped on +X expansion"
+    );
+    assert_eq!(
+        built3,
+        [(2, 0), (3, 0)].into_iter().collect(),
+        "only boundary (2,0) and new (3,0) regions should rebuild"
+    );
+
+    // 4. Changing meshing option (enable_ao=false) must invalidate all hashes (0 skipped)
+    let mut no_ao_cfg = base_cfg.clone();
+    no_ao_cfg.enable_ao = false;
+    let stream4 = start_save_region_stream(
+        SaveMeshRequest {
+            world_dir: &world_dir,
+            dimension: "overworld",
+            min_coord: min_init,
+            max_coord: max_init,
+            config: Some(no_ao_cfg),
+            culler: Some(mtk_cull::FaceCuller::default()),
+            model_db: Some(Arc::clone(&model_db)),
+            num_threads: None,
+            skin_cache_dir: None,
+            cache_package_path: Some(&cache_pkg),
+            force: true,
+            progress: None,
+            block_entity_textures: None,
+            expected_content_hash: None,
+            existing_region_hashes: Some(stream1.region_hashes.clone()),
+        },
+        1,
+        None,
+        true,
+        4,
+    )
+    .expect("ao-changed stream");
+    assert!(
+        stream4.skipped_regions.is_empty(),
+        "changing meshing config must invalidate cached region hashes"
+    );
+    let _ = stream4.task.drain_all(60_000);
+
+    // 5. Unified single-mesh (`rc == 0`) hash-skip verification
+    let mono1 = libmtk::load_and_mesh_save(SaveMeshRequest {
+        world_dir: &world_dir,
+        dimension: "overworld",
+        min_coord: min_init,
+        max_coord: max_init,
+        config: Some(base_cfg.clone()),
+        culler: Some(mtk_cull::FaceCuller::default()),
+        model_db: Some(Arc::clone(&model_db)),
+        num_threads: None,
+        skin_cache_dir: None,
+        cache_package_path: Some(&cache_pkg),
+        force: true,
+        progress: None,
+        block_entity_textures: None,
+        expected_content_hash: None,
+        existing_region_hashes: None,
+    })
+    .expect("mono initial");
+    assert!(!mono1.skipped);
+    assert_ne!(mono1.content_hash, 0);
+
+    let mono2 = libmtk::load_and_mesh_save(SaveMeshRequest {
+        world_dir: &world_dir,
+        dimension: "overworld",
+        min_coord: min_init,
+        max_coord: max_init,
+        config: Some(base_cfg),
+        culler: Some(mtk_cull::FaceCuller::default()),
+        model_db: Some(model_db),
+        num_threads: None,
+        skin_cache_dir: None,
+        cache_package_path: Some(&cache_pkg),
+        force: true,
+        progress: None,
+        block_entity_textures: None,
+        expected_content_hash: Some(mono1.content_hash),
+        existing_region_hashes: None,
+    })
+    .expect("mono skipped");
+    assert!(mono2.skipped, "identical unified refresh must skip meshing");
+    assert_eq!(mono2.content_hash, mono1.content_hash);
+    assert!(mono2.mesh.is_empty());
 }

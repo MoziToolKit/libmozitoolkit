@@ -15,7 +15,7 @@ use crate::format::region::{RawCompressedChunk, RegionFile};
 
 const MAX_CACHED_MCA_FILES: usize = 64;
 
-struct RegionHandleCache {
+pub(super) struct RegionHandleCache {
     dir: PathBuf,
     files: HashMap<(i32, i32), Option<RegionFile<'static, File>>>,
     order: VecDeque<(i32, i32)>,
@@ -30,7 +30,11 @@ impl RegionHandleCache {
         }
     }
 
-    fn get_or_open(&mut self, mca_rx: i32, mca_rz: i32) -> Option<&mut RegionFile<'static, File>> {
+    pub(super) fn get_or_open(
+        &mut self,
+        mca_rx: i32,
+        mca_rz: i32,
+    ) -> Option<&mut RegionFile<'static, File>> {
         let key = (mca_rx, mca_rz);
         if !self.files.contains_key(&key) {
             if self.order.len() >= MAX_CACHED_MCA_FILES {
@@ -63,12 +67,15 @@ pub struct LoadedChunkWindow {
 /// Opens `.mca` files lazily with a bounded handle cache and decompresses/parses only the
 /// requested chunk columns `(cx, cz)` intersecting the selection bounding box.
 pub struct SaveBoxStreamLoader {
-    target_data_version: i32,
-    bounds: BoxSelectionBounds,
-    map_world_root: PathBuf,
-    region_cache: RegionHandleCache,
-    entity_cache: Option<RegionHandleCache>,
-    loaded_map_ids: HashSet<i32>,
+    pub(super) dimension_key: String,
+    pub(super) target_data_version: i32,
+    pub(super) bounds: BoxSelectionBounds,
+    pub(super) map_world_root: PathBuf,
+    pub(super) region_cache: RegionHandleCache,
+    pub(super) entity_cache: Option<RegionHandleCache>,
+    pub(super) loaded_map_ids: HashSet<i32>,
+    pub(super) chunk_raw_hashes: HashMap<(i32, i32), u64>,
+    pub(super) filled_maps_dir_fp: Option<u64>,
 }
 
 impl SaveBoxStreamLoader {
@@ -81,6 +88,7 @@ impl SaveBoxStreamLoader {
         target_data_version: Option<i32>,
     ) -> Result<Self, SaveError> {
         let target_dv = target_data_version.unwrap_or(i32::MAX);
+        let dimension_key = super::normalize_dimension(Some(dimension));
         let region_dir = SaveLoader::resolve_dimension_region_dir(save_dir, dimension)
             .ok_or_else(|| SaveError::RegionDirNotFound(save_dir.to_path_buf()))?;
         let entities_dir = region_dir
@@ -93,12 +101,15 @@ impl SaveBoxStreamLoader {
         let bounds = BoxSelectionBounds::from_corners(min_block, max_block);
 
         Ok(Self {
+            dimension_key,
             target_data_version: target_dv,
             bounds,
             map_world_root,
             region_cache: RegionHandleCache::new(region_dir),
             entity_cache: entities_dir.map(RegionHandleCache::new),
             loaded_map_ids: HashSet::new(),
+            chunk_raw_hashes: HashMap::new(),
+            filled_maps_dir_fp: None,
         })
     }
 

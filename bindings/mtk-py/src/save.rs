@@ -6,9 +6,11 @@
 use glam::IVec3;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
+use std::collections::HashMap;
 use std::path::Path;
 
 use mtk_save::{LevelData, SaveLoader};
+use mtk_voxel_storage::FingerprintHasher;
 
 use crate::mesh::PyMeshData;
 use crate::model::PyBakedModelDatabase;
@@ -22,6 +24,8 @@ use crate::voxel::{PyMesherConfig, PyVoxelStorage};
 pub struct PyLevelData {
     pub(crate) inner: LevelData,
     pub(crate) dimensions: Vec<String>,
+    pub(crate) content_hash: Option<String>,
+    pub(crate) skipped: bool,
 }
 
 #[pymethods]
@@ -76,6 +80,16 @@ impl PyLevelData {
         self.inner.is_pre_flattening()
     }
 
+    #[getter]
+    pub fn content_hash(&self) -> Option<String> {
+        self.content_hash.clone()
+    }
+
+    #[getter]
+    pub fn skipped(&self) -> bool {
+        self.skipped
+    }
+
     /// Converts metadata into a Python dictionary.
     pub fn to_dict<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let dict = PyDict::new(py);
@@ -92,6 +106,8 @@ impl PyLevelData {
         dict.set_item("game_type", self.inner.game_type)?;
         dict.set_item("dimensions", self.dimensions.clone())?;
         dict.set_item("is_pre_flattening", self.inner.is_pre_flattening())?;
+        dict.set_item("content_hash", self.content_hash.clone())?;
+        dict.set_item("skipped", self.skipped)?;
         Ok(dict)
     }
 
@@ -120,9 +136,33 @@ pub fn inspect_minecraft_save(world_dir: &str) -> PyResult<PyLevelData> {
     Ok(PyLevelData {
         inner: level_data,
         dimensions,
+        content_hash: None,
+        skipped: false,
     })
 }
 
+fn parse_optional_hash_str(raw: Option<&str>) -> Option<u64> {
+    raw.and_then(FingerprintHasher::parse_hex)
+}
+
+fn parse_region_hashes(
+    raw: Option<HashMap<(i32, i32), String>>,
+) -> Option<HashMap<(i32, i32), u64>> {
+    let map = raw?;
+    let mut parsed = HashMap::with_capacity(map.len());
+    for (coord, hex_str) in map {
+        if let Some(digest) = FingerprintHasher::parse_hex(&hex_str) {
+            parsed.insert(coord, digest);
+        }
+    }
+    if parsed.is_empty() {
+        None
+    } else {
+        Some(parsed)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn build_save_mesh_request<'a>(
     world_dir: &'a str,
     dimension: &'a str,
@@ -134,6 +174,8 @@ fn build_save_mesh_request<'a>(
     skin_cache_dir: Option<String>,
     cache_package_path: Option<&'a str>,
     force: Option<bool>,
+    expected_content_hash: Option<u64>,
+    existing_region_hashes: Option<HashMap<(i32, i32), u64>>,
 ) -> libmtk::SaveMeshRequest<'a> {
     libmtk::SaveMeshRequest {
         world_dir: Path::new(world_dir),
@@ -149,6 +191,8 @@ fn build_save_mesh_request<'a>(
         force: force.unwrap_or(false),
         progress: None,
         block_entity_textures: Some(crate::voxel::world::build_block_entity_textures(config)),
+        expected_content_hash,
+        existing_region_hashes,
     }
 }
 
@@ -174,8 +218,10 @@ fn map_save_error(err: libmtk::MtkError) -> PyErr {
     callback=None,
     skin_cache_dir=None,
     cache_package_path=None,
-    force=false
+    force=false,
+    expected_content_hash=None
 ))]
+#[allow(clippy::too_many_arguments)]
 pub fn load_and_mesh_minecraft_save(
     py: Python<'_>,
     world_dir: &str,
@@ -189,7 +235,8 @@ pub fn load_and_mesh_minecraft_save(
     skin_cache_dir: Option<String>,
     cache_package_path: Option<String>,
     force: Option<bool>,
-) -> PyResult<(PyMeshData, PyLevelData, PyVoxelStorage)> {
+    expected_content_hash: Option<String>,
+) -> PyResult<(Option<PyMeshData>, PyLevelData, Option<PyVoxelStorage>)> {
     let progress_cb = callback.as_ref().map(PyProgressCallback::new);
     let on_progress = progress_cb
         .as_ref()
@@ -207,6 +254,8 @@ pub fn load_and_mesh_minecraft_save(
         skin_cache_dir,
         cache_package_path.as_deref(),
         force,
+        parse_optional_hash_str(expected_content_hash.as_deref()),
+        None,
     );
 
     // Must detach: the loader decodes regions and meshes sections on rayon workers, and any
@@ -217,20 +266,29 @@ pub fn load_and_mesh_minecraft_save(
     })
     .map_err(map_save_error)?;
 
+    let hash_hex = FingerprintHasher::format_hex(res.content_hash);
+    let level_meta = PyLevelData {
+        inner: res.level_data,
+        dimensions: res.dimensions,
+        content_hash: Some(hash_hex),
+        skipped: res.skipped,
+    };
+
+    if res.skipped {
+        return Ok((None, level_meta, None));
+    }
+
     Ok((
-        PyMeshData {
+        Some(PyMeshData {
             inner: res.mesh,
             profile: Some(res.profile),
             dynamic_entity_atlases: res.dynamic_entity_atlases,
             dynamic_entity_slots: res.dynamic_entity_slots,
             materials_are_slots: false,
             views: Default::default(),
-        },
-        PyLevelData {
-            inner: res.level_data,
-            dimensions: res.dimensions,
-        },
-        PyVoxelStorage { inner: res.storage },
+        }),
+        level_meta,
+        Some(PyVoxelStorage { inner: res.storage }),
     ))
 }
 
@@ -251,7 +309,8 @@ pub fn load_and_mesh_minecraft_save(
     num_threads=None,
     skin_cache_dir=None,
     cache_package_path=None,
-    force=false
+    force=false,
+    existing_region_hashes=None
 ))]
 #[allow(clippy::too_many_arguments)]
 pub fn start_save_region_stream(
@@ -270,6 +329,7 @@ pub fn start_save_region_stream(
     skin_cache_dir: Option<String>,
     cache_package_path: Option<String>,
     force: Option<bool>,
+    existing_region_hashes: Option<HashMap<(i32, i32), String>>,
 ) -> PyResult<(crate::voxel::world::PyRegionStreamTask, PyLevelData)> {
     let req = build_save_mesh_request(
         world_dir,
@@ -282,6 +342,8 @@ pub fn start_save_region_stream(
         skin_cache_dir,
         cache_package_path.as_deref(),
         force,
+        None,
+        parse_region_hashes(existing_region_hashes),
     );
     let stream = py
         .detach(|| {
@@ -295,11 +357,21 @@ pub fn start_save_region_stream(
         })
         .map_err(map_save_error)?;
 
+    let hex_hashes: HashMap<(i32, i32), String> = stream
+        .region_hashes
+        .into_iter()
+        .map(|(coord, digest)| (coord, FingerprintHasher::format_hex(digest)))
+        .collect();
+    let all_skipped = !stream.skipped_regions.is_empty() && stream.task.total_regions() == 0;
+
     Ok((
-        crate::voxel::world::PyRegionStreamTask::from_task(stream.task, None, None),
+        crate::voxel::world::PyRegionStreamTask::from_task(stream.task, None, None)
+            .with_fingerprint_metadata(stream.skipped_regions, hex_hashes),
         PyLevelData {
             inner: stream.level_data,
             dimensions: stream.dimensions,
+            content_hash: None,
+            skipped: all_skipped,
         },
     ))
 }
