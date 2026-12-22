@@ -15,6 +15,7 @@ crate-type = ["cdylib", "rlib"]
 mtk-sync = { workspace = true }
 mtk-model = { workspace = true }
 mtk-save = { workspace = true }
+mtk-voxel-storage = { workspace = true }
 jni = { workspace = true }
 glam = { workspace = true }
 serde_json = { workspace = true }

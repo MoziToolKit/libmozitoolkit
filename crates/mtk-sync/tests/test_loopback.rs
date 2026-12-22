@@ -9,10 +9,10 @@ use mtk_sync::server::{
     BaselineEncoderConfig, HandshakeContext,
 };
 use mtk_sync::{
-    compute_sparse_state_hash_for_storage, decode_packet, encode_packet, BaselineAssembler,
-    DeltaChangeEntry, Packet, SyncDecision, PROTOCOL_VERSION,
+    decode_packet, encode_packet, BaselineAssembler, DeltaChangeEntry, Packet, SyncDecision,
+    PROTOCOL_VERSION,
 };
-use mtk_voxel_storage::VoxelStorage;
+use mtk_voxel_storage::{compute_sparse_state_hash_for_storage, VoxelStorage};
 
 #[test]
 fn test_loopback_storage_baseline_assembly() {

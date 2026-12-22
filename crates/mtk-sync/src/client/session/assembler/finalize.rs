@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 
 use glam::IVec3;
-use mtk_voxel_storage::{SectionBiomes, SectionStorage, VoxelStorage};
+use mtk_voxel_storage::{
+    compute_sparse_state_hash_for_storage, SectionBiomes, SectionStorage, VoxelStorage,
+};
 
 use super::BaselineAssembler;
 use crate::protocol::*;

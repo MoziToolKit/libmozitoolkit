@@ -1,5 +1,7 @@
 use std::sync::atomic::Ordering;
 
+use mtk_voxel_storage::compute_sparse_state_hash_for_point_cloud;
+
 use crate::client::{ClientMessage, SyncClient};
 use crate::protocol::*;
 

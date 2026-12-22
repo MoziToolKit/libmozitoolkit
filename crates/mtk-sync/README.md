@@ -58,7 +58,7 @@
 | **进度归一** | `normalize_stream_progress` | 权威两阶段进度归一化算子（将 download 与 meshing 阶段平滑映射至单调 0..100%）。 |
 | **协议模型** | `Packet`, `DeltaChangeEntry` | 强类型 Protocol v6 二进制通信数据包枚举与增量修改条目。 |
 | **协议编解码** | `decode_packet`, `encode_packet` | 零拷贝二进制数据包解码与小端序封包。 |
-| **哈希校验 SSOT**| `compute_sparse_state_hash`, `compute_sparse_state_hash_for_storage`, `compute_sparse_state_hash_for_point_cloud` | 基于 xxHash64 的权威 3D 稀疏世界指纹计算，保障 0ms 重连与一致性自愈。 |
+| **线协议哈希适配**| `compute_sparse_state_hash_from_raw`, `compute_delta_batch_hash` | 面向 RFC v3.1/v3.2 扁平数组（`QuartGrid`）与增量包的协议哈希适配（核心稀疏状态哈希与 `xxHash64` 指纹引擎统一归属 `mtk-voxel-storage`）。 |
 | **协议常量与枚举**| `Opcode`, `SyncDecision`, `PROTOCOL_MAGIC`, `PROTOCOL_VERSION` | Protocol v7（`0x07`）协议规范常量与指令码。 |
 
 ---

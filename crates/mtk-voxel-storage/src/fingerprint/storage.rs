@@ -1,26 +1,14 @@
 use glam::IVec3;
+use mtk_model::normalize_canonical_blockstate;
 use xxhash_rust::xxh64::Xxh64;
 
-use mtk_model::normalize_canonical_blockstate;
+use crate::{block_index, VoxelPointCloud, VoxelStorage};
 
-use super::{hash_static_entities, SPARSE_CANONICAL_VERSION};
+use super::{hash_metadata_header, hash_static_entities};
 
-fn hash_metadata_header(hasher: &mut Xxh64, min_pos: IVec3, size: IVec3, dimension_str: &str) {
-    hasher.update(&[SPARSE_CANONICAL_VERSION]);
-    let dim_bytes = dimension_str.as_bytes();
-    hasher.update(&(dim_bytes.len() as u16).to_le_bytes());
-    hasher.update(dim_bytes);
-    hasher.update(&min_pos.x.to_le_bytes());
-    hasher.update(&min_pos.y.to_le_bytes());
-    hasher.update(&min_pos.z.to_le_bytes());
-    hasher.update(&(size.x as u32).to_le_bytes());
-    hasher.update(&(size.y as u32).to_le_bytes());
-    hasher.update(&(size.z as u32).to_le_bytes());
-}
-
-/// Computes the sparse authoritative canonical state_hash directly from a `VoxelStorage`.
+/// Computes the sparse authoritative canonical state hash directly from a [`VoxelStorage`].
 pub fn compute_sparse_state_hash_for_storage(
-    storage: &mtk_voxel_storage::VoxelStorage,
+    storage: &VoxelStorage,
     min_pos: IVec3,
     size: IVec3,
     dimension_str: &str,
@@ -79,7 +67,7 @@ pub fn compute_sparse_state_hash_for_storage(
                                 hasher.update(&(biome_bytes.len() as u16).to_le_bytes());
                                 hasher.update(biome_bytes);
 
-                                let local_idx = mtk_voxel_storage::block_index(lx, ly, lz) as u16;
+                                let local_idx = block_index(lx, ly, lz) as u16;
                                 if let Some(be) = sec.get_block_entity(local_idx) {
                                     let json = be.to_visual_json();
                                     let json_bytes = json.as_bytes();
@@ -108,9 +96,9 @@ pub fn compute_sparse_state_hash_for_storage(
     hasher.digest()
 }
 
-/// Computes the sparse authoritative canonical state_hash directly from a `VoxelPointCloud`.
+/// Computes the sparse authoritative canonical state hash directly from a [`VoxelPointCloud`].
 pub fn compute_sparse_state_hash_for_point_cloud(
-    cloud: &mtk_voxel_storage::VoxelPointCloud,
+    cloud: &VoxelPointCloud,
     min_pos: IVec3,
     size: IVec3,
     dimension_str: &str,

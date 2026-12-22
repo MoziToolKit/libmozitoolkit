@@ -8,12 +8,11 @@ mod stream;
 use glam::IVec3;
 use std::collections::HashMap;
 
-use mtk_voxel_storage::VoxelStorage;
+use mtk_voxel_storage::{compute_sparse_state_hash_for_storage, VoxelStorage};
 use stream::assemble_baseline_stream;
 
 use crate::protocol::{
-    compute_sparse_state_hash_for_storage, compute_sparse_state_hash_from_raw, Packet,
-    ProtocolError, QuartGrid, MAX_SELECTION_VOLUME,
+    compute_sparse_state_hash_from_raw, Packet, ProtocolError, QuartGrid, MAX_SELECTION_VOLUME,
 };
 
 /// Configuration for baseline encoding and chunking.

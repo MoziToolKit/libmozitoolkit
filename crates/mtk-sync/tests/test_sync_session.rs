@@ -2,6 +2,9 @@ use glam::IVec3;
 use mtk_sync::protocol::*;
 use mtk_sync::*;
 use mtk_voxel::MesherConfig;
+use mtk_voxel_storage::{
+    compute_sparse_state_hash, compute_sparse_state_hash_for_storage, SparseBlockEntry,
+};
 use std::io::Write;
 
 #[test]

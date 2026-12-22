@@ -45,5 +45,5 @@ pub extern "system" fn Java_com_mozi1924_yefira_encoder_NativeSync_nativeXxHash6
         Ok(b) => b,
         Err(_) => return 0,
     };
-    mtk_sync::compute_bytes_xxh64(&bytes, seed as u64) as jlong
+    mtk_voxel_storage::compute_bytes_xxh64(&bytes, seed as u64) as jlong
 }

@@ -612,7 +612,7 @@ _INTERNAL_DEP_WHITELIST = {
     "mtk-selector": {"*"},
     "mtk-testkit": set(),
     "mtk-py": {"*"},
-    "mtk-jni": {"mtk-model", "mtk-save", "mtk-sync"},
+    "mtk-jni": {"mtk-model", "mtk-save", "mtk-sync", "mtk-voxel-storage"},
     "mtk-wasm": {
         "libmtk",
         "mtk-block-entity-textures",

@@ -17,11 +17,11 @@ use glam::IVec3;
 use mtk_core::AttributeData;
 use mtk_cull::FaceCuller;
 use mtk_material::BiomeResolver;
-use mtk_sync::{
-    compute_sparse_state_hash_for_storage, LiveSyncSession, Packet, SyncDecision, SyncLifecycle,
-};
+use mtk_sync::{LiveSyncSession, Packet, SyncDecision, SyncLifecycle};
 use mtk_voxel::{MesherConfig, ModelSource, SectionMesher};
-use mtk_voxel_storage::{SectionBiomes, SectionStorage, VoxelStorage};
+use mtk_voxel_storage::{
+    compute_sparse_state_hash_for_storage, SectionBiomes, SectionStorage, VoxelStorage,
+};
 
 const DIMENSION: &str = "minecraft:overworld";
 const CHUNK_SIZE: usize = 256 * 1024;

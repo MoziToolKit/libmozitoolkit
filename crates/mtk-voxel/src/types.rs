@@ -2,7 +2,7 @@ use glam::Vec3;
 use mtk_core::{CoordinateSystem, WeldMode};
 use mtk_ctm::CtmSolver;
 use mtk_texture::AtlasAddressMap;
-use mtk_voxel_storage::{OriginAnchor, VoxelTransform};
+use mtk_voxel_storage::{FingerprintHasher, OriginAnchor, VoxelTransform};
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -160,6 +160,51 @@ impl MesherConfig {
             && self.smooth_biome_blend == other.smooth_biome_blend
             && self.enable_greedy_meshing == other.enable_greedy_meshing
     }
+
+    /// Computes a deterministic 64-bit fingerprint covering every geometry-, shading-,
+    /// partitioning-, and asset-affecting meshing parameter.
+    ///
+    /// Shared across Save Refresh, Live Sync, and future incremental voxel sources to decide
+    /// whether previously meshed region geometry can be reused without re-meshing.
+    pub fn meshing_fingerprint(
+        &self,
+        asset_manifest_fingerprint: Option<&str>,
+        region_chunks: i32,
+    ) -> u64 {
+        const MESHING_FP_VERSION: u8 = 1;
+        let mut h = FingerprintHasher::new();
+        h.write_u8(MESHING_FP_VERSION);
+        h.write_u8(match self.coordinate_system {
+            CoordinateSystem::Minecraft => 0,
+            CoordinateSystem::YUpRightHanded => 1,
+            CoordinateSystem::ZUpRightHanded => 2,
+        });
+        let anchor = self.resolved_anchor();
+        h.write_f32_canonical(anchor[0]);
+        h.write_f32_canonical(anchor[1]);
+        h.write_f32_canonical(anchor[2]);
+        h.write_u8(match self.weld_mode {
+            WeldMode::None => 0,
+            WeldMode::PerVertex => 1,
+            WeldMode::Manifold => 2,
+        });
+        h.write_bool(self.enable_ao);
+        h.write_bool(self.deduplicate_coplanar_faces);
+        h.write_bool(self.mesh_fluids);
+        h.write_bool(self.ctm_solver.is_some());
+        h.write_bool(self.enable_alternate_blocks);
+        h.write_bool(self.enable_random_offsets);
+        h.write_bool(self.enable_animated_textures);
+        h.write_u8(match self.unknown_block_strategy {
+            UnknownBlockStrategy::FallbackCube => 0,
+            UnknownBlockStrategy::IgnoreAsAir => 1,
+        });
+        h.write_bool(self.smooth_biome_blend);
+        h.write_bool(self.enable_greedy_meshing);
+        h.write_i32(region_chunks.max(0));
+        h.write_opt_str(asset_manifest_fingerprint);
+        h.finish()
+    }
 }
 
 #[cfg(test)]
@@ -244,5 +289,47 @@ mod tests {
         assert!(c
             .inverse_transform_position(local)
             .abs_diff_eq(mc_pos, 1e-5));
+    }
+
+    #[test]
+    fn test_meshing_fingerprint_tracks_all_geometry_and_partitioning_inputs() {
+        let base = MesherConfig {
+            coordinate_system: CoordinateSystem::ZUpRightHanded,
+            origin_anchor: OriginAnchor::FixedWorld([10.0, 64.0, -5.0]),
+            ..Default::default()
+        };
+        let fp_base = base.meshing_fingerprint(Some("asset-v1"), 4);
+
+        // Selection bounds alone must not alter the meshing fingerprint when anchor is FixedWorld.
+        let mut with_bounds = base.clone();
+        with_bounds.selection_bounds = Some(([0, 0, 0], [128, 64, 128]));
+        assert_eq!(
+            with_bounds.meshing_fingerprint(Some("asset-v1"), 4),
+            fp_base
+        );
+
+        // Changing any geometry/shading/partitioning/asset input must alter the fingerprint.
+        let mut diff_anchor = base.clone();
+        diff_anchor.origin_anchor = OriginAnchor::FixedWorld([11.0, 64.0, -5.0]);
+        assert_ne!(
+            diff_anchor.meshing_fingerprint(Some("asset-v1"), 4),
+            fp_base
+        );
+
+        let mut diff_ao = base.clone();
+        diff_ao.enable_ao = !base.enable_ao;
+        assert_ne!(diff_ao.meshing_fingerprint(Some("asset-v1"), 4), fp_base);
+
+        let mut diff_greedy = base.clone();
+        diff_greedy.enable_greedy_meshing = !base.enable_greedy_meshing;
+        assert_ne!(
+            diff_greedy.meshing_fingerprint(Some("asset-v1"), 4),
+            fp_base
+        );
+
+        assert_ne!(base.meshing_fingerprint(Some("asset-v1"), 8), fp_base);
+        assert_ne!(base.meshing_fingerprint(Some("asset-v1"), 0), fp_base);
+        assert_ne!(base.meshing_fingerprint(Some("asset-v2"), 4), fp_base);
+        assert_ne!(base.meshing_fingerprint(None, 4), fp_base);
     }
 }

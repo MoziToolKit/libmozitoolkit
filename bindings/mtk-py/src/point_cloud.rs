@@ -341,7 +341,7 @@ impl PyVoxelPointCloud {
             )
         };
 
-        mtk_sync::compute_sparse_state_hash_for_point_cloud(
+        mtk_voxel_storage::compute_sparse_state_hash_for_point_cloud(
             &self.inner,
             min_pos_v,
             size_v,

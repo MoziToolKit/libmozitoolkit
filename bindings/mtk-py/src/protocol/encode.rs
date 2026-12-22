@@ -121,7 +121,7 @@ pub fn encode_baseline_chunk<'py>(
     let hash = if chunk_xxhash64 != 0 {
         chunk_xxhash64
     } else {
-        mtk_sync::compute_bytes_xxh64(payload, 0)
+        mtk_voxel_storage::compute_bytes_xxh64(payload, 0)
     };
     let pkt = Packet::BaselineChunk {
         epoch,

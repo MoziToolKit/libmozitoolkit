@@ -383,7 +383,7 @@ fn test_corrupt_baseline_stops_after_retry_cap_without_ack_resync_storm() {
             voxel_count: 1,
             payload_len: 1,
             decoded_target_bytes: 1,
-            chunk_xxhash64: mtk_sync::compute_bytes_xxh64(&[1], 0),
+            chunk_xxhash64: mtk_voxel_storage::compute_bytes_xxh64(&[1], 0),
             payload: vec![1],
         };
         let end = Packet::BaselineEnd {

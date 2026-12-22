@@ -1651,6 +1651,7 @@ dependencies = [
  "mtk-model",
  "mtk-save",
  "mtk-sync",
+ "mtk-voxel-storage",
  "serde_json",
 ]
 
@@ -1897,6 +1898,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "xxhash-rust",
 ]
 
 [[package]]

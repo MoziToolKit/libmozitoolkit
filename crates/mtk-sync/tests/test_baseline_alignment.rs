@@ -4,6 +4,9 @@
 use glam::IVec3;
 use mtk_sync::protocol::*;
 use mtk_sync::{BaselineAssembler, LiveSyncSession, SyncLifecycle};
+use mtk_voxel_storage::{
+    compute_sparse_state_hash, compute_sparse_state_hash_for_storage, SparseBlockEntry,
+};
 
 /// Builds a single-chunk baseline payload for `size` voxels plus optional biome indices.
 fn build_chunk(voxel_indices: &[u8], biome_indices: &[u8]) -> (Vec<u8>, u64) {

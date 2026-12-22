@@ -188,7 +188,12 @@ impl PyVoxelStorage {
             )
         };
 
-        mtk_sync::compute_sparse_state_hash_for_storage(&self.inner, min_pos_v, size_v, dimension)
+        mtk_voxel_storage::compute_sparse_state_hash_for_storage(
+            &self.inner,
+            min_pos_v,
+            size_v,
+            dimension,
+        )
     }
 
     /// Scans all chunk section palettes for unknown blockstates lacking both models and textures.
