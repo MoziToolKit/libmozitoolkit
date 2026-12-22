@@ -43,7 +43,10 @@ impl DeltaMesher {
         let mut results = Vec::with_capacity(padded_sections.len());
 
         for (&coord, padded) in dirty_coords.iter().zip(&padded_sections) {
-            if !padded.is_empty || !padded.block_entities.is_empty() {
+            if !padded.is_empty
+                || !padded.block_entities.is_empty()
+                || !padded.static_entities.is_empty()
+            {
                 let mesh = SectionMesher::mesh_section_with_cache(
                     padded,
                     culler,
@@ -59,6 +62,60 @@ impl DeltaMesher {
 
         world.clear_dirty_sections();
         results
+    }
+
+    /// Re-meshes all dirty sections, switching to parallel Rayon meshing when the dirty batch
+    /// is large (e.g. incremental selection resize under a fixed origin anchor).
+    pub(crate) fn rebuild_dirty_sections_adaptive<'a, F>(
+        world: &mut VoxelStorage,
+        culler: &FaceCuller,
+        model_provider: F,
+        config: &MesherConfig,
+        num_threads: Option<usize>,
+    ) -> Result<Vec<(IVec3, MeshData)>, mtk_voxel_storage::VoxelError>
+    where
+        F: Fn(&str) -> ModelSource<'a> + Sync + Send,
+    {
+        const PARALLEL_THRESHOLD: usize = 8;
+        if world.dirty_sections.len() <= PARALLEL_THRESHOLD {
+            return Ok(Self::rebuild_dirty_sections_with_source(
+                world,
+                culler,
+                model_provider,
+                config,
+            ));
+        }
+
+        let dirty_coords: Vec<IVec3> = world.dirty_sections.iter().copied().collect();
+        let mut non_empty_padded: Vec<PaddedVoxelArray> = Vec::with_capacity(dirty_coords.len());
+        let mut results: Vec<(IVec3, MeshData)> = Vec::with_capacity(dirty_coords.len());
+
+        for &coord in &dirty_coords {
+            let padded = crate::padded::get_section_padded_array(world, coord);
+            if !padded.is_empty
+                || !padded.block_entities.is_empty()
+                || !padded.static_entities.is_empty()
+            {
+                non_empty_padded.push(padded);
+            } else {
+                results.push((coord, MeshData::new()));
+            }
+        }
+
+        if !non_empty_padded.is_empty() {
+            let meshed = SectionMesher::mesh_sections_parallel_with_source_and_progress(
+                &non_empty_padded,
+                culler,
+                model_provider,
+                config,
+                num_threads,
+                None,
+            )?;
+            results.extend(meshed);
+        }
+
+        world.clear_dirty_sections();
+        Ok(results)
     }
 }
 

@@ -53,6 +53,8 @@ pub struct SessionState {
     pub validation_failures: u32,
     /// Active macro-chunk region granularity (`0` = unified single mesh, `>= 1` = R x R chunks).
     pub(crate) region_chunks: Arc<AtomicI32>,
+    /// Macro-chunk granularity used for the most recent host-synced baseline (`None` before first sync).
+    pub(crate) last_emitted_region_chunks: Option<i32>,
 }
 
 impl SessionState {
@@ -78,6 +80,7 @@ impl SessionState {
             resync_last_sent: None,
             validation_failures: 0,
             region_chunks: Arc::new(AtomicI32::new(0)),
+            last_emitted_region_chunks: None,
         }
     }
 

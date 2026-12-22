@@ -1,10 +1,16 @@
-use crossbeam_channel::Sender;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, RwLock};
 
+use crossbeam_channel::Sender;
+use mtk_voxel::VoxelWorld;
+
+use super::dispatcher::lock_world_write;
 use super::state::{SessionState, SyncLifecycle};
 use crate::client::ClientCommand;
 use crate::protocol::{CancelReason, Packet, SyncDecision};
 use crate::SyncEvent;
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn handle_welcome(
     server_uuid: [u8; 16],
     epoch: u64,
@@ -15,6 +21,7 @@ pub(crate) fn handle_welcome(
     decision: SyncDecision,
     message_or_dimension: String,
     state: &mut SessionState,
+    world: &Arc<RwLock<VoxelWorld>>,
     event_sender: &Sender<SyncEvent>,
 ) {
     state.server_uuid = server_uuid;
@@ -51,7 +58,15 @@ pub(crate) fn handle_welcome(
 
     match decision {
         SyncDecision::VerifiedSkipRebuild => {
-            // Update sequence and enter LIVE immediately without rebuilding geometry
+            // Update sequence and enter LIVE immediately without rebuilding geometry.
+            // Mark already-loaded sections as known so a subsequent fixed-anchor selection
+            // resize can immediately use the incremental region rebuild fast path.
+            let rc = state.region_chunks.load(Ordering::Relaxed);
+            if rc >= 1 {
+                let mut w = lock_world_write(world);
+                w.mark_storage_sections_known();
+                state.last_emitted_region_chunks = Some(rc);
+            }
             state.assembler = None;
             state.staging.clear();
             state.lifecycle = SyncLifecycle::Live;

@@ -416,6 +416,22 @@ impl VoxelWorld {
         &self.section_mesh_cache
     }
 
+    /// Returns `true` when this world already tracks geometry state from a prior meshing pass
+    /// (either via `section_mesh_cache` or rolling `known_non_empty_sections`).
+    pub fn has_known_mesh_state(&self) -> bool {
+        !self.known_non_empty_sections.is_empty() || !self.section_mesh_cache.is_empty()
+    }
+
+    /// Marks every currently non-empty storage section as known to have host-side geometry and
+    /// clears dirty flags. Used by Live Sync 0ms reconnect (`VerifiedSkipRebuild`) so subsequent
+    /// fixed-anchor selection resizes can immediately take the incremental region rebuild path.
+    pub fn mark_storage_sections_known(&mut self) {
+        self.known_non_empty_sections.clear();
+        self.known_non_empty_sections
+            .extend(self.storage.get_all_non_empty_sections());
+        self.storage.clear_dirty_sections();
+    }
+
     /// Returns the exact slice of Atlas Chunk IDs actually referenced by the current world mesh.
     pub fn used_chunk_ids(&self) -> &[u32] {
         &self.used_chunk_ids

@@ -263,16 +263,22 @@ pub(crate) fn handle_baseline_end(
         match assembler.finalize_consuming(packet) {
             Ok(assembled_storage) => {
                 state.validation_failures = 0;
-                // 1. Move or sync assembled VoxelStorage to VoxelWorld without duplicating
-                //    sections when starting from an empty storage.
-                {
+                // 1. Move or diff-sync assembled VoxelStorage to VoxelWorld without duplicating
+                //    sections when starting from an empty storage. Capture prior anchor and
+                //    cache state so fixed-anchor selection resizes can rebuild only dirty regions.
+                let (prev_anchor, new_anchor, prev_has_region_state, prev_has_unified_cache) = {
                     let mut w = lock_world_write(world);
+                    let had_region_state = w.has_known_mesh_state();
+                    let had_unified_cache = !w.get_section_cache().is_empty();
+                    let old_anchor = w.resolved_origin_anchor();
                     if w.storage.sections.is_empty() && w.storage.filled_maps().is_empty() {
                         w.replace_storage(assembled_storage);
                     } else {
                         w.sync_from_storage(&assembled_storage);
                     }
-                }
+                    let cur_anchor = w.resolved_origin_anchor();
+                    (old_anchor, cur_anchor, had_region_state, had_unified_cache)
+                };
                 // 2. Commit Baseline ACK
                 let ack_pkt = Packet::BaselineAck {
                     epoch: state.epoch,
@@ -301,15 +307,17 @@ pub(crate) fn handle_baseline_end(
                     }
                 }
 
-                // 4. Build unified MeshData using parallel Rayon mesher,
-                //    streaming real per-section progress to the host.
+                // 4. Build world geometry using incremental dirty-region / dirty-section
+                //    rebuilding when the origin anchor and partitioning stayed invariant,
+                //    or full rolling-batch / unified meshing on initial load, anchor move,
+                //    partitioning change, or cache invalidation.
                 state.lifecycle = SyncLifecycle::BuildingMesh;
                 state.last_progress_at = Instant::now();
                 let _ = event_sender.send(SyncEvent::StreamProgress {
                     stage: "sync_meshing".to_string(),
                     current: 50,
                     total: 100,
-                    message: "Building unified world mesh...".to_string(),
+                    message: "Building world mesh...".to_string(),
                 });
 
                 let last_pct = AtomicUsize::new(50);
@@ -332,6 +340,13 @@ pub(crate) fn handle_baseline_end(
                 };
 
                 let rc = state.region_chunks.load(Ordering::Relaxed);
+                let anchor_stable = prev_anchor == new_anchor;
+                let same_partitioning = state.last_emitted_region_chunks == Some(rc);
+                let can_incremental_regions =
+                    rc >= 1 && same_partitioning && prev_has_region_state && anchor_stable;
+                let can_incremental_unified =
+                    rc == 0 && same_partitioning && prev_has_unified_cache && anchor_stable;
+
                 let center_chunk = if state.size.x > 0 && state.size.z > 0 {
                     Some((
                         (state.min_pos.x + state.size.x / 2).div_euclid(16),
@@ -345,50 +360,88 @@ pub(crate) fn handle_baseline_end(
                     let mut w = lock_world_write(world);
                     let count = w.storage.sections.len();
                     if rc >= 1 {
-                        let gen = generation_atomic.fetch_add(1, Ordering::SeqCst) + 1;
-                        let mut is_first_batch = true;
-                        let _ = w.stream_regions_rolling_batches(
-                            rc,
-                            center_chunk,
-                            Some(&progress_cb),
-                            |regions| {
-                                if regions.is_empty() {
-                                    return true;
+                        if can_incremental_regions {
+                            if !w.storage.dirty_sections.is_empty() {
+                                if let Ok(regions) = w.rebuild_dirty_regions(rc) {
+                                    if !regions.is_empty() {
+                                        let gen =
+                                            generation_atomic.fetch_add(1, Ordering::SeqCst) + 1;
+                                        let _ = event_sender.send(SyncEvent::RegionMeshesReady {
+                                            region_chunks: rc,
+                                            regions,
+                                            is_full_sync: false,
+                                            generation: gen,
+                                            profile: w.last_profile.clone(),
+                                        });
+                                    }
                                 }
+                            }
+                            state.last_emitted_region_chunks = Some(rc);
+                            (None, count)
+                        } else {
+                            let gen = generation_atomic.fetch_add(1, Ordering::SeqCst) + 1;
+                            let mut is_first_batch = true;
+                            let _ = w.stream_regions_rolling_batches(
+                                rc,
+                                center_chunk,
+                                Some(&progress_cb),
+                                |regions| {
+                                    if regions.is_empty() {
+                                        return true;
+                                    }
+                                    let _ = event_sender.send(SyncEvent::RegionMeshesReady {
+                                        region_chunks: rc,
+                                        regions,
+                                        is_full_sync: is_first_batch,
+                                        generation: gen,
+                                        profile: None,
+                                    });
+                                    is_first_batch = false;
+                                    true
+                                },
+                            );
+                            if is_first_batch {
                                 let _ = event_sender.send(SyncEvent::RegionMeshesReady {
                                     region_chunks: rc,
-                                    regions,
-                                    is_full_sync: is_first_batch,
+                                    regions: Vec::new(),
+                                    is_full_sync: true,
                                     generation: gen,
-                                    profile: None,
+                                    profile: w.last_profile.clone(),
                                 });
-                                is_first_batch = false;
-                                true
-                            },
-                        );
-                        if is_first_batch {
-                            let _ = event_sender.send(SyncEvent::RegionMeshesReady {
-                                region_chunks: rc,
-                                regions: Vec::new(),
-                                is_full_sync: true,
-                                generation: gen,
-                                profile: w.last_profile.clone(),
-                            });
-                        } else if let Some(profile) = w.last_profile.clone() {
-                            let _ = event_sender.send(SyncEvent::RegionMeshesReady {
-                                region_chunks: rc,
-                                regions: Vec::new(),
-                                is_full_sync: false,
-                                generation: gen,
-                                profile: Some(profile),
-                            });
+                            } else if let Some(profile) = w.last_profile.clone() {
+                                let _ = event_sender.send(SyncEvent::RegionMeshesReady {
+                                    region_chunks: rc,
+                                    regions: Vec::new(),
+                                    is_full_sync: false,
+                                    generation: gen,
+                                    profile: Some(profile),
+                                });
+                            }
+                            state.last_emitted_region_chunks = Some(rc);
+                            (None, count)
                         }
-                        (None, count)
+                    } else if can_incremental_unified {
+                        let ev = if !w.storage.dirty_sections.is_empty() {
+                            let _ = w.rebuild_dirty_in_place();
+                            let mesh = w.get_world_mesh().cloned().unwrap_or_default();
+                            let profile = w.last_profile.clone();
+                            let gen = generation_atomic.fetch_add(1, Ordering::SeqCst) + 1;
+                            Some(SyncEvent::WorldMeshReady {
+                                mesh,
+                                generation: gen,
+                                profile,
+                            })
+                        } else {
+                            None
+                        };
+                        state.last_emitted_region_chunks = Some(0);
+                        (ev, count)
                     } else {
                         let _ = w.rebuild_all_with_progress(Some(&progress_cb));
                         let mesh = w.get_world_mesh().cloned().unwrap_or_default();
                         let profile = w.last_profile.clone();
                         let gen = generation_atomic.fetch_add(1, Ordering::SeqCst) + 1;
+                        state.last_emitted_region_chunks = Some(0);
                         (
                             Some(SyncEvent::WorldMeshReady {
                                 mesh,

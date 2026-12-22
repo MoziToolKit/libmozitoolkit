@@ -203,13 +203,14 @@ impl VoxelWorld {
         let dirty_count = self.storage.dirty_sections.len();
         let rebuilt =
             profiler.measure_with_count("rebuild_dirty_sections", "mesh", dirty_count, |_| {
-                DeltaMesher::rebuild_dirty_sections_with_source(
+                DeltaMesher::rebuild_dirty_sections_adaptive(
                     &mut self.storage,
                     &self.culler,
                     model_lookup,
                     &self.config,
+                    self.num_threads,
                 )
-            });
+            })?;
 
         let rebuilt_count = rebuilt.len();
         profiler.measure("cache_insertion", "mesh", |_| {
@@ -255,13 +256,14 @@ impl VoxelWorld {
         let dirty_count = self.storage.dirty_sections.len();
         let rebuilt =
             profiler.measure_with_count("rebuild_dirty_sections", "mesh", dirty_count, |_| {
-                DeltaMesher::rebuild_dirty_sections_with_source(
+                DeltaMesher::rebuild_dirty_sections_adaptive(
                     &mut self.storage,
                     &self.culler,
                     model_lookup,
                     &self.config,
+                    self.num_threads,
                 )
-            });
+            })?;
 
         profiler.measure("cache_insertion", "mesh", |_| {
             for (coord, mesh) in &rebuilt {

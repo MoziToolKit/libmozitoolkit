@@ -41,6 +41,7 @@ pub(crate) fn handle_packet(
                 decision,
                 message_or_dimension,
                 state,
+                world,
                 event_sender,
             );
         }

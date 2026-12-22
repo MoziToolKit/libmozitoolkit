@@ -241,13 +241,14 @@ impl VoxelWorld {
         let dirty_count = self.storage.dirty_sections.len();
         let rebuilt =
             profiler.measure_with_count("rebuild_dirty_sections", "mesh", dirty_count, |_| {
-                DeltaMesher::rebuild_dirty_sections_with_source(
+                DeltaMesher::rebuild_dirty_sections_adaptive(
                     &mut self.storage,
                     &self.culler,
                     model_lookup,
                     &self.config,
+                    self.num_threads,
                 )
-            });
+            })?;
 
         let region_count = affected_regions.len();
         let mut results = Vec::with_capacity(region_count);
