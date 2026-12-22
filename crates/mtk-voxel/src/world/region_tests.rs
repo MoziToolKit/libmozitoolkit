@@ -83,7 +83,7 @@ fn rebuild_dirty_regions_only_rebuilds_affected_and_handles_emptied_region() {
     storage.set_block(0, 0, 0, "minecraft:stone", None); // region (0, 0)
     storage.set_block(64, 0, 0, "minecraft:stone", None); // region (1, 0)
     let cfg = crate::types::MesherConfig {
-        origin_centered: false,
+        origin_anchor: mtk_voxel_storage::OriginAnchor::WORLD_ORIGIN,
         ..Default::default()
     };
     let mut world = VoxelWorld::from_storage(storage, Some(cfg), None, None);

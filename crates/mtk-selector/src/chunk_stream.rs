@@ -553,7 +553,7 @@ fn worker_loop(
 
     let mut mesher_config = MesherConfig {
         coordinate_system: CoordinateSystem::Minecraft,
-        origin_centered: false,
+        origin_anchor: mtk_voxel_storage::OriginAnchor::WORLD_ORIGIN,
         weld_mode: WeldMode::None,
         selection_bounds: None,
         // Always bake vertex AO into Near tiles so the GPU shader toggles AO in 0ms without remeshing.

@@ -106,6 +106,25 @@ impl LiveSyncSession {
         self.region_chunks.load(Ordering::Relaxed)
     }
 
+    /// Returns the configured origin anchor on the underlying `VoxelWorld`.
+    pub fn origin_anchor(&self) -> mtk_voxel_storage::OriginAnchor {
+        let w = self.world.read().unwrap_or_else(|e| e.into_inner());
+        w.origin_anchor()
+    }
+
+    /// Resolves the active origin anchor in Minecraft world coordinates `[x, y, z]`.
+    pub fn resolved_origin_anchor(&self) -> [f32; 3] {
+        let w = self.world.read().unwrap_or_else(|e| e.into_inner());
+        w.resolved_origin_anchor()
+    }
+
+    /// Updates the origin anchor on the underlying `VoxelWorld`.
+    /// Returns `true` if the resolved anchor coordinate changed.
+    pub fn set_origin_anchor(&self, anchor: mtk_voxel_storage::OriginAnchor) -> bool {
+        let mut w = self.world.write().unwrap_or_else(|e| e.into_inner());
+        w.set_origin_anchor(anchor)
+    }
+
     /// Re-meshes all non-empty sections into the section cache without assembling a unified mesh.
     pub fn rebuild_sections_only(&self) -> usize {
         let mut w = self.world.write().unwrap_or_else(|e| e.into_inner());

@@ -18,5 +18,5 @@ pub use point_cloud::{PointCloudVoxelSource, VoxelPointCloud};
 pub use section::{block_index, padded_index, SectionStorage, SECTION_SIZE};
 pub use source::{ingest_from_source, VoxelReader, VoxelSource, VoxelWriter};
 pub use sparse::{SparseVoxelColumns, SparseVoxelPayload};
-pub use types::{CoordinateSystem, VoxelError, VoxelTransform, WeldMode};
+pub use types::{CoordinateSystem, OriginAnchor, VoxelError, VoxelTransform, WeldMode};
 pub use world::VoxelStorage;

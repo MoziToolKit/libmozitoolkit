@@ -198,8 +198,56 @@ impl VoxelWorld {
         true
     }
 
+    /// Returns the configured origin anchor.
+    #[inline]
+    pub fn origin_anchor(&self) -> mtk_voxel_storage::OriginAnchor {
+        self.config.origin_anchor
+    }
+
+    /// Resolves the active origin anchor in Minecraft world coordinates `[x, y, z]`.
+    pub fn resolved_origin_anchor(&self) -> [f32; 3] {
+        match self.config.origin_anchor {
+            mtk_voxel_storage::OriginAnchor::FixedWorld(pos) => pos,
+            mtk_voxel_storage::OriginAnchor::BoundsBottomCenter => {
+                let bounds = self.config.selection_bounds.or_else(|| {
+                    let (min_x, min_y, min_z, sz_x, sz_y, sz_z) = self.storage.get_bounds();
+                    (sz_x > 0 && sz_y > 0 && sz_z > 0)
+                        .then_some(([min_x, min_y, min_z], [sz_x, sz_y, sz_z]))
+                });
+                self.config.origin_anchor.resolve(bounds)
+            }
+        }
+    }
+
+    /// Updates the world's origin anchor. Invalidates section caches only when the resolved
+    /// world coordinate changes. Returns `true` if the resolved anchor coordinate changed.
+    pub fn set_origin_anchor(&mut self, anchor: mtk_voxel_storage::OriginAnchor) -> bool {
+        let old_resolved = self.resolved_origin_anchor();
+        self.config.origin_anchor = anchor;
+        if matches!(anchor, mtk_voxel_storage::OriginAnchor::BoundsBottomCenter) {
+            let (min_x, min_y, min_z, sz_x, sz_y, sz_z) = self.storage.get_bounds();
+            self.config.selection_bounds = (sz_x > 0 && sz_y > 0 && sz_z > 0)
+                .then_some(([min_x, min_y, min_z], [sz_x, sz_y, sz_z]));
+        }
+        let new_resolved = self.resolved_origin_anchor();
+        if old_resolved != new_resolved {
+            self.section_mesh_cache.clear();
+            self.known_non_empty_sections.clear();
+            self.world_mesh = None;
+            self.used_chunk_ids.clear();
+            self.storage.mark_all_sections_dirty();
+            true
+        } else {
+            false
+        }
+    }
+
     /// Sets the active 3D selection bounding box.
-    /// If bounds changed, clears mesh cache to force coordinate re-centering.
+    ///
+    /// When the resolved origin anchor shifts (e.g. `OriginAnchor::BoundsBottomCenter` moves on
+    /// resize), clears `section_mesh_cache` to re-center all sections. When the anchor stays fixed
+    /// (e.g. `OriginAnchor::FixedWorld`), preserves cached meshes for unchanged interior sections
+    /// and marks pruned/boundary sections dirty for incremental updates.
     pub fn set_bounds(
         &mut self,
         min_x: i32,
@@ -209,20 +257,38 @@ impl VoxelWorld {
         size_y: i32,
         size_z: i32,
     ) -> bool {
+        let old_resolved = self.resolved_origin_anchor();
         let bounds_changed = self
             .storage
             .set_bounds(min_x, min_y, min_z, size_x, size_y, size_z);
-        let new_bounds = Some(([min_x, min_y, min_z], [size_x, size_y, size_z]));
-        let bounds_differ = self.config.selection_bounds != new_bounds;
-        if self.config.origin_centered {
-            self.config.selection_bounds = new_bounds;
-        }
-        if bounds_changed || bounds_differ {
+        let new_bounds = (size_x > 0 && size_y > 0 && size_z > 0)
+            .then_some(([min_x, min_y, min_z], [size_x, size_y, size_z]));
+        self.config.selection_bounds = new_bounds;
+        let new_resolved = self.resolved_origin_anchor();
+
+        if old_resolved != new_resolved {
             self.section_mesh_cache.clear();
             self.known_non_empty_sections.clear();
             self.world_mesh = None;
             self.used_chunk_ids.clear();
             self.storage.mark_all_sections_dirty();
+        } else if bounds_changed {
+            // Fixed-anchor fast path: retain cached section meshes for unchanged interior
+            // sections. Mark any pruned previously-cached/known sections dirty so incremental
+            // rebuilders (`rebuild_dirty*` / `rebuild_dirty_regions`) evict them cleanly and
+            // report emptied regions to the host.
+            let pruned_coords: Vec<IVec3> = self
+                .section_mesh_cache
+                .keys()
+                .chain(self.known_non_empty_sections.iter())
+                .copied()
+                .filter(|coord| !self.storage.sections.contains_key(coord))
+                .collect();
+            for coord in pruned_coords {
+                self.storage.dirty_sections.insert(coord);
+            }
+            self.world_mesh = None;
+            self.used_chunk_ids.clear();
         }
         bounds_changed
     }
@@ -314,14 +380,17 @@ impl VoxelWorld {
         ok
     }
 
-    /// Synchronizes selection bounds if origin centering is enabled.
+    /// Synchronizes selection bounds with storage and invalidates cached meshes only if the
+    /// resolved origin anchor actually moves.
     fn sync_selection_bounds(&mut self) {
-        if self.config.origin_centered {
-            let (min_x, min_y, min_z, sz_x, sz_y, sz_z) = self.storage.get_bounds();
-            if sz_x > 0 && sz_y > 0 && sz_z > 0 {
-                let new_bounds = Some(([min_x, min_y, min_z], [sz_x, sz_y, sz_z]));
-                if self.config.selection_bounds != new_bounds {
-                    self.config.selection_bounds = new_bounds;
+        let (min_x, min_y, min_z, sz_x, sz_y, sz_z) = self.storage.get_bounds();
+        if sz_x > 0 && sz_y > 0 && sz_z > 0 {
+            let new_bounds = Some(([min_x, min_y, min_z], [sz_x, sz_y, sz_z]));
+            if self.config.selection_bounds != new_bounds {
+                let old_resolved = self.config.resolved_anchor();
+                self.config.selection_bounds = new_bounds;
+                let new_resolved = self.config.resolved_anchor();
+                if old_resolved != new_resolved {
                     self.section_mesh_cache.clear();
                     self.known_non_empty_sections.clear();
                     self.world_mesh = None;

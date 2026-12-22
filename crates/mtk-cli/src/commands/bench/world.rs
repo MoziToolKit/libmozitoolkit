@@ -95,7 +95,7 @@ pub(super) fn run_bench_world(args: BenchWorldArgs) -> Result<(), Box<dyn std::e
         } else {
             mtk_voxel_storage::WeldMode::Manifold
         },
-        origin_centered: true,
+        origin_anchor: mtk_voxel_storage::OriginAnchor::BoundsBottomCenter,
         ctm_solver: ctm_solver.map(Arc::new),
         atlas_address_map: atlas.map(Arc::new),
         biome_resolver: biome_resolver.map(Arc::new),

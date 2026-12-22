@@ -22,6 +22,8 @@ pub struct SceneExporterConfig {
     pub max_atlas_size: u32,
     /// Mipmap level alignment (default 0).
     pub mip_level: u32,
+    /// Optional locked world-space origin anchor `[x, y, z]` in Minecraft coordinates.
+    pub origin_anchor: Option<[f32; 3]>,
 }
 
 impl Default for SceneExporterConfig {
@@ -29,6 +31,7 @@ impl Default for SceneExporterConfig {
         Self {
             max_atlas_size: 2048,
             mip_level: 0,
+            origin_anchor: None,
         }
     }
 }
@@ -216,6 +219,7 @@ pub fn build_scene_atlas_and_models(
     metadata.unique_entities_count = voxels.entity_palette.len();
     metadata.atlas_resolution = first_chunk_dims;
     metadata.has_animated_atlas = !mini_atlas_map.anim_sprites.is_empty();
+    metadata.origin_anchor = config.origin_anchor;
     let has_pbr = mini_atlas_textures.iter().any(|(name, _)| {
         name.ends_with("_n.png")
             || name.ends_with("_normal.png")

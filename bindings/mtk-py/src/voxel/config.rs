@@ -3,7 +3,7 @@
 use crate::material::{PyBiomeResolver, PyVanillaColormaps};
 use crate::texture::PyBakedAtlas;
 use mtk_voxel::MesherConfig;
-use mtk_voxel_storage::CoordinateSystem;
+use mtk_voxel_storage::{CoordinateSystem, OriginAnchor};
 use pyo3::prelude::*;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -35,13 +35,13 @@ impl Default for PyMesherConfig {
 #[pymethods]
 impl PyMesherConfig {
     #[new]
-    #[pyo3(signature = (enable_ao=true, mesh_fluids=true, z_up_coordinates=true, origin_centered=true, weld_mode="manifold", num_threads=None, atlas=None, biome_resolver=None, custom_aliases=None, enable_alternate_blocks=true, enable_random_offsets=true, ctm_solver=None, enable_animated_textures=true, colormaps=None, unknown_block_strategy=None, smooth_biome_blend=true, coordinate_system=None, allow_network=true, enable_greedy_meshing=true, deduplicate_coplanar_faces=true))]
+    #[pyo3(signature = (enable_ao=true, mesh_fluids=true, z_up_coordinates=true, origin_anchor=None, weld_mode="manifold", num_threads=None, atlas=None, biome_resolver=None, custom_aliases=None, enable_alternate_blocks=true, enable_random_offsets=true, ctm_solver=None, enable_animated_textures=true, colormaps=None, unknown_block_strategy=None, smooth_biome_blend=true, coordinate_system=None, allow_network=true, enable_greedy_meshing=true, deduplicate_coplanar_faces=true))]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         enable_ao: bool,
         mesh_fluids: bool,
         z_up_coordinates: bool,
-        origin_centered: bool,
+        origin_anchor: Option<[f32; 3]>,
         weld_mode: &str,
         num_threads: Option<usize>,
         atlas: Option<&PyBakedAtlas>,
@@ -91,7 +91,7 @@ impl PyMesherConfig {
         let config = MesherConfig {
             enable_ao,
             mesh_fluids,
-            origin_centered,
+            origin_anchor: OriginAnchor::from_fixed_option(origin_anchor),
             weld_mode: parsed_weld_mode,
             coordinate_system: coord_sys,
             atlas_address_map: atlas.map(|a| Arc::new(a.inner.address_map.clone())),
@@ -137,9 +137,31 @@ impl PyMesherConfig {
         self.inner.mesh_fluids
     }
 
+    /// Returns the fixed world-space origin anchor `(x, y, z)`, or `None` when using dynamic
+    /// bounds bottom-center.
     #[getter]
-    pub fn origin_centered(&self) -> bool {
-        self.inner.origin_centered
+    pub fn origin_anchor(&self) -> Option<(f32, f32, f32)> {
+        self.inner
+            .origin_anchor
+            .fixed_world()
+            .map(|a| (a[0], a[1], a[2]))
+    }
+
+    #[setter]
+    pub fn set_origin_anchor(&mut self, value: Option<[f32; 3]>) {
+        self.inner.origin_anchor = OriginAnchor::from_fixed_option(value);
+    }
+
+    /// Resolves the active origin anchor in Minecraft world coordinates `(x, y, z)`.
+    /// Optional `bounds` is `(min_x, min_y, min_z, size_x, size_y, size_z)` used when
+    /// `origin_anchor` is `None` (bounds bottom-center).
+    #[pyo3(signature = (bounds=None))]
+    pub fn resolved_origin_anchor(&self, bounds: Option<[i32; 6]>) -> (f64, f64, f64) {
+        let sel = bounds
+            .map(|b| ([b[0], b[1], b[2]], [b[3], b[4], b[5]]))
+            .or(self.inner.selection_bounds);
+        let a = self.inner.origin_anchor.resolve(sel);
+        (a[0] as f64, a[1] as f64, a[2] as f64)
     }
 
     #[getter]
@@ -237,7 +259,7 @@ impl PyMesherConfig {
         self.allow_network = value;
     }
 
-    /// Transforms a 3D coordinate (e.g. entity world position) according to this config's coordinate system and centering.
+    /// Transforms a 3D coordinate in Minecraft world space to local target coordinates.
     pub fn transform_position(&self, x: f64, y: f64, z: f64) -> (f64, f64, f64) {
         let p = self
             .inner
@@ -245,9 +267,25 @@ impl PyMesherConfig {
         (p.x as f64, p.y as f64, p.z as f64)
     }
 
+    /// Transforms a 3D local target coordinate back to Minecraft world space.
+    pub fn inverse_transform_position(&self, x: f64, y: f64, z: f64) -> (f64, f64, f64) {
+        let p = self
+            .inner
+            .inverse_transform_position(glam::Vec3::new(x as f32, y as f32, z as f32));
+        (p.x as f64, p.y as f64, p.z as f64)
+    }
+
     /// Transforms a direction vector according to this config's coordinate system.
     pub fn transform_direction(&self, dx: f32, dy: f32, dz: f32) -> (f32, f32, f32) {
         let d = self.inner.transform_direction(glam::Vec3::new(dx, dy, dz));
+        (d.x, d.y, d.z)
+    }
+
+    /// Transforms a direction vector from local target space back to Minecraft space.
+    pub fn inverse_transform_direction(&self, dx: f32, dy: f32, dz: f32) -> (f32, f32, f32) {
+        let d = self
+            .inner
+            .inverse_transform_direction(glam::Vec3::new(dx, dy, dz));
         (d.x, d.y, d.z)
     }
 
@@ -258,10 +296,10 @@ impl PyMesherConfig {
 
     fn __repr__(&self) -> String {
         format!(
-            "<MesherConfig ao={} fluids={} centered={} weld_mode={} greedy={} ctm={} coord={:?} threads={:?}>",
+            "<MesherConfig ao={} fluids={} anchor={:?} weld_mode={} greedy={} ctm={} coord={:?} threads={:?}>",
             self.inner.enable_ao,
             self.inner.mesh_fluids,
-            self.inner.origin_centered,
+            self.inner.origin_anchor,
             self.inner.weld_mode.as_str(),
             self.inner.enable_greedy_meshing,
             self.inner.ctm_solver.is_some(),

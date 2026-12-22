@@ -187,7 +187,7 @@ impl ThemePalette {
 }
 
 /// Canonical per-container meshing & shading options shared 1:1 with `MoziToolKit/bridge/meshing_options.py`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MeshingOptions {
     /// Vertex welding strategy: `"manifold"` | `"per_vertex"` | `"none"`.
@@ -196,7 +196,11 @@ pub struct MeshingOptions {
     pub region_chunks: i32,
     pub enable_ao: bool,
     pub mesh_fluids: bool,
-    pub origin_centered: bool,
+    /// Creation-time origin mode: `"bottom_center"` | `"manual"` | `"world_origin"`.
+    pub origin_mode: String,
+    /// Explicit Minecraft world anchor `[x, y, z]` used when `origin_mode == "manual"` (or
+    /// displaying a locked existing container's `mtk:anchor_world`).
+    pub origin_anchor: [f32; 3],
     pub enable_ctm: bool,
     pub enable_animated_textures: bool,
     pub smooth_biome_blend: bool,
@@ -210,7 +214,8 @@ impl Default for MeshingOptions {
             region_chunks: 4,
             enable_ao: true,
             mesh_fluids: true,
-            origin_centered: true,
+            origin_mode: "bottom_center".to_string(),
+            origin_anchor: [0.0, 0.0, 0.0],
             enable_ctm: true,
             enable_animated_textures: true,
             smooth_biome_blend: true,
@@ -222,6 +227,7 @@ impl Default for MeshingOptions {
 impl MeshingOptions {
     pub const VALID_WELD_MODES: [&'static str; 3] = ["manifold", "per_vertex", "none"];
     pub const VALID_REGION_CHUNKS: [i32; 6] = [0, 1, 2, 4, 8, 16];
+    pub const VALID_ORIGIN_MODES: [&'static str; 3] = ["bottom_center", "manual", "world_origin"];
 
     /// Sanitizes enum-like fields to canonical values.
     pub fn normalized(mut self) -> Self {
@@ -230,6 +236,14 @@ impl MeshingOptions {
         }
         if !Self::VALID_REGION_CHUNKS.contains(&self.region_chunks) {
             self.region_chunks = 4;
+        }
+        if !Self::VALID_ORIGIN_MODES.contains(&self.origin_mode.as_str()) {
+            self.origin_mode = "bottom_center".to_string();
+        }
+        for c in &mut self.origin_anchor {
+            if !c.is_finite() {
+                *c = 0.0;
+            }
         }
         self
     }
@@ -253,7 +267,7 @@ impl MeshingOptions {
 }
 
 /// One Blender save-container target linked to the same Minecraft world.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TargetContainer {
     /// Immutable container UUID (`mozi_save_uuid` / `mtk:container_id`).
     pub id: String,
@@ -314,7 +328,7 @@ impl Default for SessionConfig {
 }
 
 /// Messages sent from `mtk-selector` to the host (e.g. Blender).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SelectorMessage {
     Apply {
@@ -339,7 +353,7 @@ pub enum SelectorMessage {
 }
 
 /// Optional status messages pushed from the host back to `mtk-selector`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum HostMessage {
     SyncStatus {
@@ -482,7 +496,8 @@ mod tests {
             region_chunks: 2,
             enable_ao: false,
             mesh_fluids: true,
-            origin_centered: false,
+            origin_mode: "manual".to_string(),
+            origin_anchor: [12.5, 64.0, -8.0],
             enable_ctm: false,
             enable_animated_textures: true,
             smooth_biome_blend: false,

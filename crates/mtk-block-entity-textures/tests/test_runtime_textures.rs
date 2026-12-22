@@ -550,7 +550,7 @@ fn test_filled_map_uses_dedicated_dynamic_map_atlas_separate_from_entities() {
 
     let config = MesherConfig {
         atlas_address_map: Some(std::sync::Arc::new(mtk_texture::AtlasAddressMap::new())),
-        origin_centered: false,
+        origin_anchor: mtk_voxel_storage::OriginAnchor::WORLD_ORIGIN,
         ..Default::default()
     };
     let mut world = VoxelWorld::new(Some(config), None, None);
@@ -688,7 +688,7 @@ fn inline_base64_png_skull_resolves_locally_while_external_url_falls_back_to_ste
 
     let cfg = MesherConfig {
         atlas_address_map: Some(Arc::new(atlas)),
-        origin_centered: false,
+        origin_anchor: mtk_voxel_storage::OriginAnchor::WORLD_ORIGIN,
         deduplicate_coplanar_faces: false,
         ..Default::default()
     };

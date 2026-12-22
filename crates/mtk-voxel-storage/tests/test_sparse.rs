@@ -115,7 +115,7 @@ fn test_to_point_cloud_origin_centered_auto_bounds() {
     );
 
     let config = VoxelTransform {
-        origin_centered: true,
+        origin_anchor: mtk_voxel_storage::OriginAnchor::BoundsBottomCenter,
         selection_bounds: None,
         coordinate_system: CoordinateSystem::Minecraft,
     };

@@ -262,13 +262,13 @@ fn test_verify_100_percent_match_against_blender_mozi_toolkit() {
     let culler = FaceCuller::default();
     let unwelded_config = MesherConfig {
         weld_mode: mtk_core::WeldMode::None,
-        origin_centered: false,
+        origin_anchor: mtk_voxel_storage::OriginAnchor::WORLD_ORIGIN,
         enable_greedy_meshing: false,
         ..Default::default()
     };
     let welded_config = MesherConfig {
         weld_mode: mtk_core::WeldMode::Manifold,
-        origin_centered: false,
+        origin_anchor: mtk_voxel_storage::OriginAnchor::WORLD_ORIGIN,
         enable_greedy_meshing: false,
         ..Default::default()
     };

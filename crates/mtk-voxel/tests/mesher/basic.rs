@@ -223,7 +223,7 @@ fn test_alternate_blocks_variant_sampling() {
     let padded = mtk_voxel::get_section_padded_array(&world, IVec3::new(0, 0, 0));
     let culler = FaceCuller::default();
     let config = MesherConfig {
-        origin_centered: false,
+        origin_anchor: mtk_voxel_storage::OriginAnchor::WORLD_ORIGIN,
         weld_mode: mtk_voxel_storage::WeldMode::None,
         enable_alternate_blocks: true,
         ..Default::default()
@@ -244,7 +244,7 @@ fn test_alternate_blocks_variant_sampling() {
 
     // When enable_alternate_blocks is FALSE, only primary variant (dirt_var_0) must be sampled
     let disabled_config = MesherConfig {
-        origin_centered: false,
+        origin_anchor: mtk_voxel_storage::OriginAnchor::WORLD_ORIGIN,
         weld_mode: mtk_voxel_storage::WeldMode::None,
         enable_alternate_blocks: false,
         ..Default::default()
@@ -278,7 +278,7 @@ fn test_plant_position_offsets() {
 
     // 1. With plant offsets enabled
     let config_enabled = MesherConfig {
-        origin_centered: false,
+        origin_anchor: mtk_voxel_storage::OriginAnchor::WORLD_ORIGIN,
         weld_mode: mtk_voxel_storage::WeldMode::None,
         enable_random_offsets: true,
         ..Default::default()
@@ -313,7 +313,7 @@ fn test_plant_position_offsets() {
 
     // 2. With plant offsets disabled
     let config_disabled = MesherConfig {
-        origin_centered: false,
+        origin_anchor: mtk_voxel_storage::OriginAnchor::WORLD_ORIGIN,
         weld_mode: mtk_voxel_storage::WeldMode::None,
         enable_random_offsets: false,
         ..Default::default()
@@ -383,7 +383,7 @@ fn test_meshing_time_coplanar_dedup_toggles_between_dcc_and_realtime_hosts() {
 
     // DCC mode (Blender): collapses opposing back faces -> 2 quads
     let dcc_cfg = MesherConfig {
-        origin_centered: false,
+        origin_anchor: mtk_voxel_storage::OriginAnchor::WORLD_ORIGIN,
         weld_mode: mtk_voxel_storage::WeldMode::None,
         enable_random_offsets: false,
         deduplicate_coplanar_faces: true,
@@ -478,7 +478,7 @@ fn test_realtime_meshing_strips_same_dir_emissive_overlay_while_keeping_backface
     // Realtime mode: strips coplanar same-direction _emissive overlay (2 faces), keeps both
     // opposing base faces (north + south = 2 quads).
     let rt_cfg = MesherConfig {
-        origin_centered: false,
+        origin_anchor: mtk_voxel_storage::OriginAnchor::WORLD_ORIGIN,
         weld_mode: mtk_voxel_storage::WeldMode::None,
         enable_random_offsets: false,
         deduplicate_coplanar_faces: false,

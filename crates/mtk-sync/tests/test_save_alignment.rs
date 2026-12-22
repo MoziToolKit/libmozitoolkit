@@ -467,7 +467,7 @@ fn tint_attributes(mesh: &mtk_core::MeshData) -> Vec<([i32; 3], [f32; 4])> {
 fn assert_mesh_tint_equal(expected: &VoxelStorage, actual: &VoxelStorage) {
     let config = MesherConfig {
         biome_resolver: Some(Arc::new(BiomeResolver::new())),
-        origin_centered: false,
+        origin_anchor: mtk_voxel_storage::OriginAnchor::WORLD_ORIGIN,
         ..Default::default()
     };
     let culler = FaceCuller::default();

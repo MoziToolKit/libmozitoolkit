@@ -231,6 +231,7 @@ pub struct SceneCacheExportOptions<'a> {
     pub dynamic_entity_slots: Option<&'a HashMap<String, (u16, u16)>>,
     pub ctm_rules: Option<&'a [mtk_ctm::CtmRule]>,
     pub enable_ctm: Option<bool>,
+    pub origin_anchor: Option<[f32; 3]>,
 }
 
 /// End-to-end export from a live `VoxelPointCloud` and an open `AssetCacheReader`.
@@ -261,6 +262,7 @@ pub fn export_scene_package_from_cache(
     let config = SceneExporterConfig {
         max_atlas_size: opts.max_atlas_size,
         mip_level: opts.mip_level,
+        origin_anchor: opts.origin_anchor,
     };
 
     export_scene_package(

@@ -89,7 +89,7 @@ pub struct SceneCapabilities {
 /// Every field beyond the identity triple is defaulted, so an asset cache writes the counts it
 /// knows and a scene package writes its voxel description without either one inventing values for
 /// the other.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct PackageManifest {
     /// Payload revision for the package's profile (see the two constants above).
     pub format_version: u32,
@@ -142,6 +142,10 @@ pub struct PackageManifest {
     /// Active feature and asset capabilities.
     #[serde(default)]
     pub capabilities: super::SceneCapabilities,
+    /// Optional locked world-space origin anchor `[x, y, z]` in Minecraft coordinates.
+    /// When `None` (including older v11 packages), importers default to bounds bottom-center.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_anchor: Option<[f32; 3]>,
     /// Custom key-value properties (title, author, tags, ...).
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     #[serde(serialize_with = "mtk_core::serialize_sorted_map")]
@@ -254,6 +258,7 @@ mod tests {
     fn manifest_round_trips_through_json() {
         let mut manifest = PackageManifest::new_scene([1, 2, 3, 4, 5, 6], 42);
         manifest.capabilities.has_ctm = true;
+        manifest.origin_anchor = Some([12.5, 64.0, -8.25]);
         manifest
             .extra_props
             .insert("title".to_string(), "scene".to_string());
@@ -261,5 +266,11 @@ mod tests {
         let json = serde_json::to_string(&manifest).expect("serializes");
         let parsed: PackageManifest = serde_json::from_str(&json).expect("parses");
         assert_eq!(parsed, manifest);
+        assert_eq!(parsed.origin_anchor, Some([12.5, 64.0, -8.25]));
+
+        // Legacy v11 JSON without `origin_anchor` deserializes cleanly as `None`.
+        let legacy_json = json.replace(r#","origin_anchor":[12.5,64.0,-8.25]"#, "");
+        let parsed_legacy: PackageManifest = serde_json::from_str(&legacy_json).expect("parses");
+        assert_eq!(parsed_legacy.origin_anchor, None);
     }
 }

@@ -139,7 +139,8 @@ _DEFAULT_MESHING_OPTIONS: dict[str, Any] = {
     "region_chunks": 4,
     "enable_ao": True,
     "mesh_fluids": True,
-    "origin_centered": True,
+    "origin_mode": "bottom_center",
+    "origin_anchor": [0.0, 0.0, 0.0],
     "enable_ctm": True,
     "enable_animated_textures": True,
     "smooth_biome_blend": True,
@@ -147,10 +148,23 @@ _DEFAULT_MESHING_OPTIONS: dict[str, Any] = {
 }
 _VALID_WELD_MODES = frozenset(("manifold", "per_vertex", "none"))
 _VALID_REGION_CHUNKS = frozenset((0, 1, 2, 4, 8, 16))
+_VALID_ORIGIN_MODES = frozenset(("bottom_center", "manual", "world_origin"))
+
+
+def _normalize_origin_anchor(raw: Any) -> list[float]:
+    if isinstance(raw, (list, tuple)) and len(raw) == 3:
+        try:
+            vals = [float(raw[0]), float(raw[1]), float(raw[2])]
+            if all(v == v and abs(v) != float("inf") for v in vals):
+                return vals
+        except (TypeError, ValueError):
+            pass
+    return [0.0, 0.0, 0.0]
 
 
 def _normalize_meshing_options(raw: Optional[dict[str, Any]]) -> dict[str, Any]:
     out = dict(_DEFAULT_MESHING_OPTIONS)
+    out["origin_anchor"] = list(_DEFAULT_MESHING_OPTIONS["origin_anchor"])
     if not isinstance(raw, dict):
         return out
     if "weld_mode" in raw:
@@ -164,10 +178,15 @@ def _normalize_meshing_options(raw: Optional[dict[str, Any]]) -> dict[str, Any]:
                 out["region_chunks"] = rc
         except (TypeError, ValueError):
             pass
+    if "origin_mode" in raw:
+        om = str(raw["origin_mode"]).strip().lower()
+        if om in _VALID_ORIGIN_MODES:
+            out["origin_mode"] = om
+    if "origin_anchor" in raw and raw["origin_anchor"] is not None:
+        out["origin_anchor"] = _normalize_origin_anchor(raw["origin_anchor"])
     for key in (
         "enable_ao",
         "mesh_fluids",
-        "origin_centered",
         "enable_ctm",
         "enable_animated_textures",
         "smooth_biome_blend",

@@ -104,7 +104,7 @@ fn assert_save_stream_parity(region_chunks: i32) {
 
     let cfg = MesherConfig {
         atlas_address_map: Some(atlas_map),
-        origin_centered: true,
+        origin_anchor: mtk_voxel_storage::OriginAnchor::BoundsBottomCenter,
         enable_ao: true,
         mesh_fluids: true,
         ..Default::default()

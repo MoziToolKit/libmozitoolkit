@@ -697,7 +697,11 @@ impl VoxelWorld {
 
         // Rolling windowed meshing path (section_mesh_cache was not prebuilt).
         let mut config = self.config.clone();
-        if config.origin_centered && config.selection_bounds.is_none() {
+        if matches!(
+            config.origin_anchor,
+            mtk_voxel_storage::OriginAnchor::BoundsBottomCenter
+        ) && config.selection_bounds.is_none()
+        {
             let (min_x, min_y, min_z, sz_x, sz_y, sz_z) = self.storage.get_bounds();
             if sz_x > 0 && sz_y > 0 && sz_z > 0 {
                 config.selection_bounds = Some(([min_x, min_y, min_z], [sz_x, sz_y, sz_z]));
@@ -1042,7 +1046,7 @@ mod tests {
         storage.set_block(64, 0, 0, "minecraft:dirt", None); // region (1, 0)
         storage.set_block(128, 0, 0, "minecraft:oak_planks", None); // region (2, 0)
         let cfg = MesherConfig {
-            origin_centered: false,
+            origin_anchor: mtk_voxel_storage::OriginAnchor::WORLD_ORIGIN,
             ..Default::default()
         };
         let mut world = VoxelWorld::from_storage(storage, Some(cfg), None, None);
@@ -1108,7 +1112,7 @@ mod tests {
             }
         }
         let cfg = MesherConfig {
-            origin_centered: true,
+            origin_anchor: mtk_voxel_storage::OriginAnchor::BoundsBottomCenter,
             ..Default::default()
         };
 

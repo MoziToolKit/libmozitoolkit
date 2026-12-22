@@ -989,7 +989,7 @@ fn test_save_and_cache_parity_with_testkit() {
         &storage,
         &mtk_voxel_storage::VoxelTransform {
             coordinate_system: mtk_voxel_storage::CoordinateSystem::Minecraft,
-            origin_centered: false,
+            origin_anchor: mtk_voxel_storage::OriginAnchor::WORLD_ORIGIN,
             selection_bounds: None,
         },
     )

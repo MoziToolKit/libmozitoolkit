@@ -201,7 +201,7 @@ pub trait VoxelSource {
 ```rust
 pub struct MesherConfig {
     pub coordinate_system: CoordinateSystem, // Minecraft / ZUpRightHanded / YUpRightHanded
-    pub origin_centered: bool,               // 是否将原点居中到底部中心
+    pub origin_anchor: OriginAnchor,         // 世界坐标锚点（BoundsBottomCenter / FixedWorld([x, y, z])）
     pub weld_mode: WeldMode,                 // 顶点焊接策略（Manifold / PerVertex / None）
     pub selection_bounds: Option<([i32; 3], [i32; 3])>,
     pub enable_ao: bool,                     // 是否计算 4 顶点 AO 遮蔽
@@ -319,7 +319,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 3. 配置网格化器
     let config = MesherConfig {
         coordinate_system: CoordinateSystem::ZUpRightHanded, // 转换为 Blender / Unreal Z-Up
-        origin_centered: true,                               // 底部中心对齐
+        origin_anchor: OriginAnchor::BoundsBottomCenter,     // 底部中心对齐（或 FixedWorld([x, y, z])）
         weld_mode: WeldMode::Manifold,                       // 空间流形顶点焊接
         enable_ao: true,                                     // 开启平滑 AO
         mesh_fluids: true,                                   // 生成流体曲面

@@ -14,7 +14,7 @@ use mtk_model::BlockEntityData;
 use serde::{Deserialize, Serialize};
 
 use crate::point_cloud::VoxelPointCloud;
-use crate::types::{VoxelError, VoxelTransform};
+use crate::types::{OriginAnchor, VoxelError, VoxelTransform};
 use crate::world::VoxelStorage;
 
 use compact::{
@@ -357,7 +357,9 @@ impl SparseVoxelPayload {
             self.bounds[5],
         );
         let has_bounds = sx > 0 && sy > 0 && sz > 0;
-        if eff_config.origin_centered && eff_config.selection_bounds.is_none() {
+        if matches!(eff_config.origin_anchor, OriginAnchor::BoundsBottomCenter)
+            && eff_config.selection_bounds.is_none()
+        {
             if has_bounds {
                 eff_config.selection_bounds = Some(([bx, by, bz], [sx, sy, sz]));
             } else if !self.columns.x.is_empty() {

@@ -12,7 +12,7 @@ use mtk_model::BakedModelDatabase;
 use mtk_package::{PackageManifest, ScenePackageReader};
 use mtk_texture::AtlasAddressMap;
 use mtk_voxel::{MesherConfig, VoxelWorld};
-use mtk_voxel_storage::{CoordinateSystem, VoxelPointCloud, VoxelStorage};
+use mtk_voxel_storage::{CoordinateSystem, OriginAnchor, VoxelPointCloud, VoxelStorage};
 
 use crate::MtkError;
 
@@ -31,7 +31,9 @@ pub struct SceneLoadOptions<'a> {
     pub force: bool,
     pub sections_only: bool,
     pub num_threads: Option<usize>,
-    pub origin_centered: bool,
+    /// Explicit origin anchor override. When `None`, falls back to the package's persisted
+    /// `metadata.origin_anchor`, or `config.origin_anchor` / `OriginAnchor::BoundsBottomCenter`.
+    pub origin_anchor: Option<OriginAnchor>,
     pub z_up: bool,
 }
 
@@ -51,7 +53,7 @@ impl Default for SceneLoadOptions<'_> {
             force: false,
             sections_only: false,
             num_threads: None,
-            origin_centered: true,
+            origin_anchor: None,
             z_up: true,
         }
     }
@@ -77,6 +79,7 @@ pub struct LoadedScene {
     pub pkg_dynamic_entity_slots: Option<HashMap<String, (u16, u16)>>,
     pub degraded: bool,
     pub mesher_ms: f64,
+    pub resolved_origin_anchor: [f32; 3],
 }
 
 /// Unpacks a `.mtkscene` package, validates completeness and unknown blocks, and meshes it.
@@ -104,7 +107,15 @@ pub fn load_and_mesh_scene_package(
     }
 
     let mut cfg = opts.config.unwrap_or_default();
-    cfg.origin_centered = opts.origin_centered;
+    cfg.origin_anchor = if let Some(explicit) = opts.origin_anchor {
+        explicit
+    } else if cfg.origin_anchor.is_fixed() {
+        cfg.origin_anchor
+    } else if let Some(pkg_anchor) = bundle.metadata.origin_anchor {
+        OriginAnchor::FixedWorld(pkg_anchor)
+    } else {
+        OriginAnchor::BoundsBottomCenter
+    };
     cfg.coordinate_system = if opts.z_up {
         CoordinateSystem::ZUpRightHanded
     } else {
@@ -189,6 +200,7 @@ pub fn load_and_mesh_scene_package(
     let mesh_profiler = ExecutionProfiler::start();
     let mut world = VoxelWorld::from_storage(storage, Some(cfg), opts.culler, eff_models.clone());
     world.num_threads = opts.num_threads;
+    let resolved_origin_anchor = world.resolved_origin_anchor();
 
     let (
         mesh,
@@ -248,5 +260,6 @@ pub fn load_and_mesh_scene_package(
         pkg_dynamic_entity_slots: bundle.dynamic_entity_slots,
         degraded,
         mesher_ms,
+        resolved_origin_anchor,
     })
 }

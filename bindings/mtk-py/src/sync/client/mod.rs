@@ -207,6 +207,29 @@ impl PyLiveSyncSession {
             .set_skin_cache_dir(cache_dir.map(std::path::PathBuf::from));
     }
 
+    /// Returns the configured fixed world-space origin anchor `(x, y, z)`, or `None` for
+    /// dynamic bounds bottom-center.
+    #[getter]
+    pub fn origin_anchor(&self) -> Option<(f32, f32, f32)> {
+        self.inner
+            .origin_anchor()
+            .fixed_world()
+            .map(|a| (a[0], a[1], a[2]))
+    }
+
+    /// Updates the session world's origin anchor (`None` = bounds bottom-center, `(x, y, z)` =
+    /// fixed MC world coordinate). Returns `True` if the resolved anchor coordinate changed.
+    pub fn set_origin_anchor(&self, anchor: Option<[f32; 3]>) -> bool {
+        self.inner
+            .set_origin_anchor(mtk_voxel_storage::OriginAnchor::from_fixed_option(anchor))
+    }
+
+    /// Resolves the active origin anchor in Minecraft world coordinates `(x, y, z)`.
+    pub fn resolved_origin_anchor(&self) -> (f64, f64, f64) {
+        let a = self.inner.resolved_origin_anchor();
+        (a[0] as f64, a[1] as f64, a[2] as f64)
+    }
+
     /// Starts the background sync client thread connecting to Minecraft at `url`
     /// (`ws://...`, `wss://...`, or `ipc://...`), authenticating the HELLO with
     /// the shared session token (RFC v3.1 §4.1).

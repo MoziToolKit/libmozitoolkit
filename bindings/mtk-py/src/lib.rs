@@ -54,7 +54,12 @@ use pyo3::prelude::*;
 /// v12: added `get_dynamic_entity_slots()` on `VoxelWorld` and `LiveSyncSession`.
 /// v13: added `MesherConfig.deduplicate_coplanar_faces` (default `True` for DCC hosts) after
 ///      moving coplanar/zero-thickness face deduplication from prebake to meshing time.
-pub const API_VERSION: u32 = 13;
+/// v14: replaced `origin_centered: bool` with explicit `origin_anchor: Optional[tuple[float, float, float]]`
+///      (`None` = bounds bottom-center, `(x, y, z)` = fixed Minecraft world coordinate) across
+///      `MesherConfig`, `VoxelWorld`, `ScenePackageReader`, `load_and_mesh_scene_package`,
+///      `export_scene_package`, and `SceneMetadata`; added `inverse_transform_position`,
+///      `inverse_transform_direction`, `resolved_origin_anchor`, and `VoxelWorld.set_origin_anchor`.
+pub const API_VERSION: u32 = 14;
 
 pub(crate) use ctm::PyCtmSolver;
 pub(crate) use material::{

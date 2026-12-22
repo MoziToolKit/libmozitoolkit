@@ -44,6 +44,7 @@ pub struct SaveMeshResult {
     pub profile: ExecutionProfile,
     pub dynamic_entity_atlases: Option<HashMap<u16, Vec<u8>>>,
     pub dynamic_entity_slots: Option<HashMap<String, (u16, u16)>>,
+    pub resolved_origin_anchor: [f32; 3],
 }
 
 /// Handle returned by [`start_save_region_stream`] for progressive, rolling-context save import.
@@ -51,6 +52,7 @@ pub struct SaveRegionStream {
     pub level_data: LevelData,
     pub dimensions: Vec<String>,
     pub selection_bounds: [i32; 6],
+    pub resolved_origin_anchor: [f32; 3],
     pub task: RegionStreamTask,
 }
 
@@ -176,6 +178,7 @@ pub fn load_and_mesh_save(req: SaveMeshRequest<'_>) -> Result<SaveMeshResult, Mt
             Ok((mesh, dyn_atlases, dyn_slots))
         })?;
 
+    let resolved_origin_anchor = world.resolved_origin_anchor();
     let storage = world.storage;
     let profile = profiler.finish();
 
@@ -187,6 +190,7 @@ pub fn load_and_mesh_save(req: SaveMeshRequest<'_>) -> Result<SaveMeshResult, Mt
         profile,
         dynamic_entity_atlases,
         dynamic_entity_slots,
+        resolved_origin_anchor,
     })
 }
 
@@ -265,6 +269,7 @@ pub fn start_save_region_stream(
         cache_reader.as_ref(),
     );
     world.set_bounds(min_x, min_y, min_z, size_x, size_y, size_z);
+    let resolved_origin_anchor = world.resolved_origin_anchor();
 
     let force = req.force;
     let total_regions = region_coords.len();
@@ -495,6 +500,7 @@ pub fn start_save_region_stream(
         level_data,
         dimensions,
         selection_bounds: [min_x, min_y, min_z, size_x, size_y, size_z],
+        resolved_origin_anchor,
         task,
     })
 }

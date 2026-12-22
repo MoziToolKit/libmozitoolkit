@@ -29,7 +29,7 @@ fn assert_no_duplicate_positions(mesh: &mtk_core::MeshData) {
 fn test_live_delta_remesh_keeps_cross_section_seams_welded() {
     let config = MesherConfig {
         weld_mode: WeldMode::Manifold,
-        origin_centered: true,
+        origin_anchor: mtk_voxel_storage::OriginAnchor::BoundsBottomCenter,
         ..Default::default()
     };
 

@@ -639,7 +639,7 @@ fn test_wss_url_tls_support() {
 #[test]
 fn test_rolling_region_baseline_omits_section_cache_and_supports_delta_rebuild() {
     let cfg = MesherConfig {
-        origin_centered: false,
+        origin_anchor: mtk_voxel_storage::OriginAnchor::WORLD_ORIGIN,
         ..Default::default()
     };
     let session = LiveSyncSession::new(Some(cfg), None, None);

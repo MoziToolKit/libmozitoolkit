@@ -406,7 +406,7 @@ fn test_submerged_seagrass_and_kelp_seamless_meshing() {
     let padded = mtk_voxel::get_section_padded_array(&world, IVec3::new(0, 0, 0));
     let culler = FaceCuller::default();
     let config = MesherConfig {
-        origin_centered: false,
+        origin_anchor: mtk_voxel_storage::OriginAnchor::WORLD_ORIGIN,
         weld_mode: mtk_voxel_storage::WeldMode::None,
         mesh_fluids: true,
         ..Default::default()

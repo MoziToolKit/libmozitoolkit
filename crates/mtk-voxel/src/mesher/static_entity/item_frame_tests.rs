@@ -100,7 +100,7 @@ fn item_frame_with_player_head_emits_skull_geometry_through_voxel_pipeline() {
 
     let culler = FaceCuller::default();
     let config = MesherConfig {
-        origin_centered: false,
+        origin_anchor: mtk_voxel_storage::OriginAnchor::WORLD_ORIGIN,
         ..Default::default()
     };
     let mesh = SectionMesher::mesh_section(&padded, &culler, |_| ModelSource::None, &config);
@@ -145,7 +145,7 @@ fn item_frame_copper_golem_statue_preserves_block_state_pose() {
         };
         let culler = FaceCuller::default();
         let config = MesherConfig {
-            origin_centered: false,
+            origin_anchor: mtk_voxel_storage::OriginAnchor::WORLD_ORIGIN,
             ..Default::default()
         };
         SectionMesher::mesh_section(&padded, &culler, |_| ModelSource::None, &config)
@@ -230,7 +230,7 @@ fn item_frame_filled_map_overrides_with_zero_overlap_dedicated_model() {
             }],
         };
         let config = MesherConfig {
-            origin_centered: false,
+            origin_anchor: mtk_voxel_storage::OriginAnchor::WORLD_ORIGIN,
             atlas_address_map: Some(Arc::new(atlas.clone())),
             ..Default::default()
         };

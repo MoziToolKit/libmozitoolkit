@@ -64,6 +64,11 @@ impl PySceneMetadata {
         self.inner.created_at_epoch_secs
     }
 
+    #[getter]
+    pub fn origin_anchor(&self) -> Option<(f32, f32, f32)> {
+        self.inner.origin_anchor.map(|a| (a[0], a[1], a[2]))
+    }
+
     /// Converts metadata into a Python dictionary.
     pub fn to_dict<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let dict = PyDict::new(py);
@@ -77,6 +82,10 @@ impl PySceneMetadata {
         dict.set_item("has_animated_atlas", self.inner.has_animated_atlas)?;
         dict.set_item("generator", &self.inner.generator)?;
         dict.set_item("created_at_epoch_secs", self.inner.created_at_epoch_secs)?;
+        dict.set_item(
+            "origin_anchor",
+            self.inner.origin_anchor.map(|a| (a[0], a[1], a[2])),
+        )?;
 
         let cap_dict = PyDict::new(py);
         cap_dict.set_item("has_colormaps", self.inner.capabilities.has_colormaps)?;

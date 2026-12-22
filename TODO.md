@@ -11,7 +11,7 @@
 | 版本 | 阶段定位 | 核心主题与边界 | 状态 |
 | :--- | :--- | :--- | :--- |
 | **v2.0 基础发版** | **核心计算内核** | **通用 3D/体素世界几何、双图集烘焙与材质渲染基石 (Production Core)**<br>Anvil 存档解析、BlockState 烘焙、真实 3D Quart Biome 平滑采样、CTM 求解、静态+动态双图集 (Dual-Atlas) 与直接指针直写。 | ✅ **完成交付 (2026-10-18)** |
-| **v2.0 架构淬炼与公测演进** | **纯净化与原生工具链里程碑 (`v2.0.0-beta.2`)** | **B0–B7 架构收敛、预解码 PBR、原生 3D 选区器 (`mtk-selector`)、高级静态/方块实体与 6 平台 Wheels**<br>完成 B0–B7 架构收敛、预解码 PBR 与 `mtk-profile`；落地独立 `libmtk_selector` 原生 3D 存档选区器；打通铜像、艺术画、物品展示框、填充地图、多层旗帜烘焙与分层 HD/Mod 图集；兼容 MC 26.3/26.4 紧凑存档。 | 🚧 **公测收口中（下一项：世界坐标锚点）** |
+| **v2.0 架构淬炼与公测演进** | **纯净化与原生工具链里程碑 (`v2.0.0-beta.2`)** | **B0–B7 架构收敛、预解码 PBR、原生 3D 选区器 (`mtk-selector`)、世界坐标锚点、高级静态/方块实体与 6 平台 Wheels**<br>完成 B0–B7 架构收敛、预解码 PBR 与 `mtk-profile`；落地独立 `libmtk_selector` 原生 3D 存档选区器；落地世界坐标锚点 (`OriginAnchor`) 与固定锚点区块缓存复用；打通铜像、艺术画、物品展示框、填充地图、多层旗帜烘焙与分层 HD/Mod 图集；兼容 MC 26.3/26.4 紧凑存档。 | 🚧 **公测收口中** |
 | **v2.1** | **次级大版本** | **Mine-imator 动作重定向与剩余高级实体 (Animation & Remaining Entities)**<br>骨骼动画与曲线重定向数学库 (`mtk-anim`)、告示牌文字、盔甲架与铰链分体导出（铜像/悬挂实体/旗帜/场景交换包已提前交付）。 | 📋 **部分提前完成，持续推进** |
 | **v2.2** | **通用面部与格式** | **面部捕捉网络流、平滑滤波与蓝图全覆盖 (Facial Stream & Blueprint Expansion)**<br>Rust 原生高性能 LiveLinkFace UDP (11111) 与 WebSocket 异步接收、One Euro Filter 平滑滤波、ARKit 52 向量化解算；`.litematic` 蓝图解析；2D 俯视小地图切片渲染。 | 📋 **规划排期中** |
 | **v2.3+** | **万能生态扩展** | **全格式与全场景覆盖 (Multi-format & Ecosystem Expansion)**<br>基岩版 LevelDB 存储与模组世界扩展、体素反向逆向推算器 (Voxel Guesser)。 | 🔮 **远景规划** |
@@ -67,19 +67,19 @@
 
 ---
 
-## 🎯 当前高优任务 (Next Up — 世界坐标锚点系统 / P0)
+## 🎯 世界坐标锚点系统 (World Coordinate Anchor — ✅ 全部完成)
 
 > **目标**：彻底取代依赖当前选区动态计算的 `origin_centered` 底部中心机制，引入锁定在 Minecraft 世界坐标系下的显式锚点（World Anchor），统一服务 **Live Sync**、**存档导入/刷新**、**`.mtkscene` 场景交换** 与 **3D 选区器**，彻底消除选区扩缩导致的网格漂移，并解锁未变更区块缓存复用。
 
-- [ ] **核心锚点模型重构 (`mtk-voxel-storage`, `mtk-voxel`, `libmtk`)**
-  - [ ] 重构 `VoxelTransform` 与 `MesherConfig`，用单一规范锚点表达（`OriginAnchor::BoundsBottomCenter` / `OriginAnchor::FixedWorld([f32; 3])`，其中 `[0, 0, 0]` 等价 MC 世界原点）物理替代 `origin_centered: bool`；
-  - [ ] 提供 MC 世界坐标 ↔ 目标坐标系局部坐标的权威正逆变换与默认底部中心求解接口（SSOT），消除前后端坐标换算分叉；
-  - [ ] 优化 `VoxelWorld::set_bounds` 缓存失效逻辑：在固定世界锚点模式下，选区边界扩缩不再触发全量 `section_mesh_cache` 清空，未变更区块直接复用缓存；
-- [ ] **跨语言绑定、场景包与 3D 选区器同步 (`mtk-py`, `mtk-wasm`, `mtk-package`, `mtk-selector`)**
-  - [ ] 更新 `bindings/mtk-py` 与 `bindings/mtk-wasm` 的配置与世界接口，物理移除旧 `origin_centered` 参数并同步递增 `API_VERSION`；
-  - [ ] 扩展 `.mtkscene` 场景包元数据（新增带 `#[serde(default)]` 的可选锚点字段），持久化固定锚点且保持公测只读向下兼容；
-  - [ ] 更新 `mtk-selector` 协议与每容器配置，支持透传初始原点模式（底部中心 / 手动世界坐标 / MC 世界原点）；
-  - [ ] 补齐锚点正逆变换、扩缩选区缓存命中、`.mtkscene` 锚点持久化及 Python 绑定测试。
+- [x] **核心锚点模型重构 (`mtk-voxel-storage`, `mtk-voxel`, `libmtk`)**
+  - [x] 重构 `VoxelTransform` 与 `MesherConfig`，用单一规范锚点表达（`OriginAnchor::BoundsBottomCenter` / `OriginAnchor::FixedWorld([f32; 3])`，其中 `[0, 0, 0]` 等价 MC 世界原点）物理替代 `origin_centered: bool`；
+  - [x] 提供 MC 世界坐标 ↔ 目标坐标系局部坐标的权威正逆变换与默认底部中心求解接口（SSOT），消除前后端坐标换算分叉；
+  - [x] 优化 `VoxelWorld::set_bounds` 与 `VoxelStorage::set_bounds` 缓存失效逻辑：在固定世界锚点模式下，选区边界扩缩不再触发全量 `section_mesh_cache` 清空，未变更区块直接复用缓存；
+- [x] **跨语言绑定、场景包与 3D 选区器同步 (`mtk-py`, `mtk-wasm`, `mtk-package`, `mtk-selector`)**
+  - [x] 更新 `bindings/mtk-py` 与 `bindings/mtk-wasm` 的配置与世界接口，物理移除旧 `origin_centered` 参数并同步递增 `API_VERSION`；
+  - [x] 扩展 `.mtkscene` 场景包元数据（新增带 `#[serde(default)]` 的可选锚点字段），持久化固定锚点且保持公测只读向下兼容；
+  - [x] 更新 `mtk-selector` 协议与每容器配置，支持透传初始原点模式（底部中心 / 手动世界坐标 / MC 世界原点）；
+  - [x] 补齐锚点正逆变换、扩缩选区缓存命中、`.mtkscene` 锚点持久化及 Python 绑定测试。
 
 ---
 

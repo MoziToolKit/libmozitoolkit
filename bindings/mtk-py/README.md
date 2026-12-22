@@ -149,7 +149,7 @@ Python 模块名：`libmtk_py`
 ### 2.10 场景交换包与 Mini-Atlas (`scene`)
 - **`ScenePackageReader`**：`.mtkscene` 单文件中间交换容器读取器（只读无副作用设计，构造时不污染全局进程状态）。
   - `open(path)`：快速打开并校验场景元数据；
-  - `unpack(origin_centered=True, z_up=True) -> dict`：**高阶解包门面**，单次调用原生解码并交付全部核心组件（`metadata`, `point_cloud`, `models`, `atlas`, `atlas_mapping_json`, `texture_names`, `biome_resolver`, `colormaps`, `dynamic_entity_slots`, `ctm_solver`）；
+  - `unpack(origin_anchor=None, z_up=True) -> dict`：**高阶解包门面**，单次调用原生解码并交付全部核心组件（`metadata`, `point_cloud`, `models`, `atlas`, `atlas_mapping_json`, `texture_names`, `biome_resolver`, `colormaps`, `dynamic_entity_slots`, `ctm_solver`）；
   - `metadata -> SceneMetadata`：获取场景元数据对象；
   - `read_texture_rgba(chunk_id, flip_v=False) -> (width, height, memoryview)`：直接解压缩并读取单张图集切片为连续 RGBA 内存视图；
   - `read_texture_f32(chunk_id, flip_v=False) -> (width, height, memoryview)`：直接解压缩并读取单张图集切片为 [0.0, 1.0] 浮点连续缓冲。

@@ -5,7 +5,7 @@ use mtk_voxel_storage::WeldMode;
 fn test_voxel_world_lifecycle_and_used_chunks() {
     let config = MesherConfig {
         weld_mode: WeldMode::Manifold,
-        origin_centered: true,
+        origin_anchor: mtk_voxel_storage::OriginAnchor::BoundsBottomCenter,
         ..Default::default()
     };
 
@@ -156,7 +156,7 @@ fn assert_no_duplicate_vertex_positions(mesh: &mtk_core::MeshData) {
 fn test_incremental_rebuild_preserves_cross_section_seam_welding() {
     let config = MesherConfig {
         weld_mode: WeldMode::Manifold,
-        origin_centered: true,
+        origin_anchor: mtk_voxel_storage::OriginAnchor::BoundsBottomCenter,
         ..Default::default()
     };
 
@@ -199,7 +199,7 @@ fn test_incremental_rebuild_preserves_cross_section_seam_welding() {
 fn test_incremental_seam_welding_with_unaligned_selection_bounds() {
     let config = MesherConfig {
         weld_mode: WeldMode::Manifold,
-        origin_centered: true,
+        origin_anchor: mtk_voxel_storage::OriginAnchor::BoundsBottomCenter,
         ..Default::default()
     };
 
@@ -365,7 +365,7 @@ fn test_per_vertex_weld_mode_preserves_normals_and_welds_coplanar_seams() {
 
     let config = MesherConfig {
         weld_mode: WeldMode::PerVertex,
-        origin_centered: false,
+        origin_anchor: mtk_voxel_storage::OriginAnchor::WORLD_ORIGIN,
         ..Default::default()
     };
 
@@ -394,4 +394,87 @@ fn test_per_vertex_weld_mode_preserves_normals_and_welds_coplanar_seams() {
             );
         }
     }
+}
+
+#[test]
+fn test_fixed_world_anchor_preserves_section_cache_on_bounds_resize() {
+    use glam::IVec3;
+    use mtk_voxel_storage::OriginAnchor;
+    use std::sync::Arc;
+
+    let anchor = [10.0, 64.0, 20.0];
+    let config = MesherConfig {
+        origin_anchor: OriginAnchor::FixedWorld(anchor),
+        ..Default::default()
+    };
+
+    let mut world = VoxelWorld::new(Some(config), None, None);
+    world.set_bounds(0, 64, 0, 48, 16, 16);
+    world.set_block(2, 64, 2, "minecraft:stone", None); // section (0, 4, 0)
+    world.set_block(20, 64, 2, "minecraft:stone", None); // section (1, 4, 0)
+    world.set_block(36, 64, 2, "minecraft:stone", None); // section (2, 4, 0)
+
+    world.rebuild_all().unwrap();
+    assert_eq!(world.resolved_origin_anchor(), anchor);
+    assert_eq!(world.get_section_cache().len(), 3);
+
+    let sec0_before = Arc::clone(world.get_section_cache().get(&IVec3::new(0, 4, 0)).unwrap());
+    let sec1_before = Arc::clone(world.get_section_cache().get(&IVec3::new(1, 4, 0)).unwrap());
+    let sec2_before = Arc::clone(world.get_section_cache().get(&IVec3::new(2, 4, 0)).unwrap());
+
+    // 1. Expanding +X with a fixed anchor must preserve all cached sections with zero dirtying.
+    assert!(world.set_bounds(0, 64, 0, 64, 16, 16));
+    assert!(
+        world.storage.dirty_sections.is_empty(),
+        "Pure expansion under FixedWorld should not dirty existing sections: {:?}",
+        world.storage.dirty_sections
+    );
+    assert!(Arc::ptr_eq(
+        &sec0_before,
+        world.get_section_cache().get(&IVec3::new(0, 4, 0)).unwrap()
+    ));
+    assert!(Arc::ptr_eq(
+        &sec1_before,
+        world.get_section_cache().get(&IVec3::new(1, 4, 0)).unwrap()
+    ));
+    assert!(Arc::ptr_eq(
+        &sec2_before,
+        world.get_section_cache().get(&IVec3::new(2, 4, 0)).unwrap()
+    ));
+
+    // 2. Shrinking +X to drop section (2, 4, 0) must keep interior section (0, 4, 0) cached
+    //    and report region (2, 0) as removed (None) on incremental region rebuild.
+    assert!(world.set_bounds(0, 64, 0, 32, 16, 16));
+    assert!(
+        !world.storage.dirty_sections.contains(&IVec3::new(0, 4, 0)),
+        "Interior section (0, 4, 0) must stay clean when only +X shrinks"
+    );
+    assert!(
+        world.storage.dirty_sections.contains(&IVec3::new(2, 4, 0)),
+        "Pruned section (2, 4, 0) must be marked dirty so region rebuild evicts it"
+    );
+
+    let updated = world.rebuild_dirty_regions(1).unwrap();
+    assert!(
+        updated
+            .iter()
+            .any(|((rx, rz), mesh)| *rx == 2 && *rz == 0 && mesh.is_none()),
+        "Pruned region (2, 0) must emit None: {:?}",
+        updated
+            .iter()
+            .map(|(k, v)| (*k, v.is_some()))
+            .collect::<Vec<_>>()
+    );
+    assert!(Arc::ptr_eq(
+        &sec0_before,
+        world.get_section_cache().get(&IVec3::new(0, 4, 0)).unwrap()
+    ));
+    assert!(!world.get_section_cache().contains_key(&IVec3::new(2, 4, 0)));
+
+    // 3. Updating to a different anchor invalidates the cache; setting the same anchor is a no-op.
+    assert!(!world.set_origin_anchor(OriginAnchor::FixedWorld(anchor)));
+    assert_eq!(world.get_section_cache().len(), 2);
+    assert!(world.set_origin_anchor(OriginAnchor::WORLD_ORIGIN));
+    assert!(world.get_section_cache().is_empty());
+    assert_eq!(world.resolved_origin_anchor(), [0.0, 0.0, 0.0]);
 }

@@ -220,9 +220,9 @@ impl VoxelWorld {
         };
 
         profiler.measure("prep", "mesh", |_| {
-            let prev_bounds = self.config.selection_bounds;
+            let prev_anchor = self.config.resolved_anchor();
             self.sync_selection_bounds();
-            if self.config.selection_bounds != prev_bounds {
+            if self.config.resolved_anchor() != prev_anchor {
                 affected_regions.extend(known_regions_before);
                 affected_regions.extend(
                     self.storage

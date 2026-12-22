@@ -22,7 +22,8 @@ use crate::resource::PyAssetCache;
     dynamic_entity_atlases=None,
     dynamic_entity_slots=None,
     ctm_solver=None,
-    enable_ctm=None
+    enable_ctm=None,
+    origin_anchor=None
 ))]
 pub fn export_scene_package<'py>(
     py: Python<'py>,
@@ -35,6 +36,7 @@ pub fn export_scene_package<'py>(
     dynamic_entity_slots: Option<HashMap<String, (u16, u16)>>,
     ctm_solver: Option<&crate::ctm::PyCtmSolver>,
     enable_ctm: Option<bool>,
+    origin_anchor: Option<[f32; 3]>,
 ) -> PyResult<PySceneMetadata> {
     let owned_atlases: Option<HashMap<u16, Vec<u8>>> = dynamic_entity_atlases.map(|map| {
         map.into_iter()
@@ -58,6 +60,7 @@ pub fn export_scene_package<'py>(
                     dynamic_entity_slots: dynamic_entity_slots.as_ref(),
                     ctm_rules: ctm_rules_owned.as_deref(),
                     enable_ctm,
+                    origin_anchor,
                 },
             )
         })

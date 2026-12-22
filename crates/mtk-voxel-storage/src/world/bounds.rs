@@ -114,9 +114,23 @@ impl VoxelStorage {
             return true;
         }
 
+        let old_min_x = self.min_x;
+        let old_max_x = self.min_x + self.size_x - 1;
+        let old_min_y = self.min_y;
+        let old_max_y = self.min_y + self.size_y - 1;
+        let old_min_z = self.min_z;
+        let old_max_z = self.min_z + self.size_z - 1;
+
         let new_max_x = min_x + size_x - 1;
         let new_max_y = min_y + size_y - 1;
         let new_max_z = min_z + size_z - 1;
+
+        let shrank_min_x = min_x > old_min_x;
+        let shrank_max_x = new_max_x < old_max_x;
+        let shrank_min_y = min_y > old_min_y;
+        let shrank_max_y = new_max_y < old_max_y;
+        let shrank_min_z = min_z > old_min_z;
+        let shrank_max_z = new_max_z < old_max_z;
 
         let new_min_sec_x = min_x >> 4;
         let new_max_sec_x = new_max_x >> 4;
@@ -158,33 +172,42 @@ impl VoxelStorage {
         self.has_explicit_bounds = true;
         self.advance_generation();
 
-        // Clear out-of-bounds voxels in boundary sections and mark dirty
-        for (&coord, sec) in self.sections.iter_mut() {
-            let is_boundary = coord.x == new_min_sec_x
-                || coord.x == new_max_sec_x
-                || coord.y == new_min_sec_y
-                || coord.y == new_max_sec_y
-                || coord.z == new_min_sec_z
-                || coord.z == new_max_sec_z;
-            if is_boundary {
-                self.dirty_sections.insert(coord);
-                let base_x = coord.x << 4;
-                let base_y = coord.y << 4;
-                let base_z = coord.z << 4;
-                for lx in 0..16 {
-                    let wx = base_x + lx as i32;
-                    for ly in 0..16 {
-                        let wy = base_y + ly as i32;
-                        for lz in 0..16 {
-                            let wz = base_z + lz as i32;
-                            if wx < min_x
-                                || wx > new_max_x
-                                || wy < min_y
-                                || wy > new_max_y
-                                || wz < min_z
-                                || wz > new_max_z
-                            {
-                                sec.set_local(lx, ly, lz, "minecraft:air");
+        // Only boundary sections along faces that moved inward (shrank) can have voxels clipped
+        // or newly exposed boundary faces; unchanged or expanded faces stay clean and cached.
+        if shrank_min_x
+            || shrank_max_x
+            || shrank_min_y
+            || shrank_max_y
+            || shrank_min_z
+            || shrank_max_z
+        {
+            for (&coord, sec) in self.sections.iter_mut() {
+                let is_shrunk_boundary = (shrank_min_x && coord.x == new_min_sec_x)
+                    || (shrank_max_x && coord.x == new_max_sec_x)
+                    || (shrank_min_y && coord.y == new_min_sec_y)
+                    || (shrank_max_y && coord.y == new_max_sec_y)
+                    || (shrank_min_z && coord.z == new_min_sec_z)
+                    || (shrank_max_z && coord.z == new_max_sec_z);
+                if is_shrunk_boundary {
+                    self.dirty_sections.insert(coord);
+                    let base_x = coord.x << 4;
+                    let base_y = coord.y << 4;
+                    let base_z = coord.z << 4;
+                    for lx in 0..16 {
+                        let wx = base_x + lx as i32;
+                        for ly in 0..16 {
+                            let wy = base_y + ly as i32;
+                            for lz in 0..16 {
+                                let wz = base_z + lz as i32;
+                                if wx < min_x
+                                    || wx > new_max_x
+                                    || wy < min_y
+                                    || wy > new_max_y
+                                    || wz < min_z
+                                    || wz > new_max_z
+                                {
+                                    sec.set_local(lx, ly, lz, "minecraft:air");
+                                }
                             }
                         }
                     }

@@ -4,7 +4,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyMemoryView};
 
 use mtk_package::ScenePackageReader;
-use mtk_voxel_storage::{CoordinateSystem, VoxelTransform};
+use mtk_voxel_storage::{CoordinateSystem, OriginAnchor, VoxelTransform};
 
 use super::metadata::PySceneMetadata;
 use crate::model::PyBakedModelDatabase;
@@ -40,11 +40,11 @@ impl PyScenePackageReader {
     }
 
     /// Unpacks all major scene components into a high-level dictionary in a single pass.
-    #[pyo3(signature = (origin_centered=true, z_up=true))]
+    #[pyo3(signature = (origin_anchor=None, z_up=true))]
     pub fn unpack<'py>(
         &self,
         py: Python<'py>,
-        origin_centered: bool,
+        origin_anchor: Option<[f32; 3]>,
         z_up: bool,
     ) -> PyResult<Bound<'py, PyDict>> {
         let bundle = self
@@ -54,13 +54,14 @@ impl PyScenePackageReader {
 
         let dict = PyDict::new(py);
 
+        let pkg_anchor = bundle.metadata.origin_anchor;
         let meta_obj = PySceneMetadata {
             inner: bundle.metadata,
         };
         dict.set_item("metadata", meta_obj.to_dict(py)?)?;
 
         let transform = VoxelTransform {
-            origin_centered,
+            origin_anchor: OriginAnchor::from_fixed_option(origin_anchor.or(pkg_anchor)),
             coordinate_system: if z_up {
                 CoordinateSystem::ZUpRightHanded
             } else {
@@ -183,7 +184,7 @@ impl PyScenePackageReader {
     force=false,
     sections_only=false,
     num_threads=None,
-    origin_centered=true,
+    origin_anchor=None,
     z_up=true
 ))]
 #[allow(clippy::too_many_arguments)]
@@ -201,7 +202,7 @@ pub fn load_and_mesh_scene_package<'py>(
     force: bool,
     sections_only: bool,
     num_threads: Option<usize>,
-    origin_centered: bool,
+    origin_anchor: Option<[f32; 3]>,
     z_up: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     let opts = libmtk::SceneLoadOptions {
@@ -218,7 +219,7 @@ pub fn load_and_mesh_scene_package<'py>(
         force,
         sections_only,
         num_threads: num_threads.or_else(|| config.and_then(|c| c.num_threads)),
-        origin_centered,
+        origin_anchor: origin_anchor.map(OriginAnchor::FixedWorld),
         z_up,
     };
 
@@ -312,5 +313,13 @@ pub fn load_and_mesh_scene_package<'py>(
     )?;
     dict.set_item("degraded", loaded.degraded)?;
     dict.set_item("mesher_ms", loaded.mesher_ms)?;
+    dict.set_item(
+        "resolved_origin_anchor",
+        (
+            loaded.resolved_origin_anchor[0] as f64,
+            loaded.resolved_origin_anchor[1] as f64,
+            loaded.resolved_origin_anchor[2] as f64,
+        ),
+    )?;
     Ok(dict)
 }

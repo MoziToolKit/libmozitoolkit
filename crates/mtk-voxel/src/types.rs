@@ -2,7 +2,7 @@ use glam::Vec3;
 use mtk_core::{CoordinateSystem, WeldMode};
 use mtk_ctm::CtmSolver;
 use mtk_texture::AtlasAddressMap;
-use mtk_voxel_storage::VoxelTransform;
+use mtk_voxel_storage::{OriginAnchor, VoxelTransform};
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -24,8 +24,8 @@ pub enum UnknownBlockStrategy {
 pub struct MesherConfig {
     /// Target coordinate system transformation.
     pub coordinate_system: CoordinateSystem,
-    /// Whether to center local geometry relative to active selection origin (bottom center).
-    pub origin_centered: bool,
+    /// Origin anchor defining what Minecraft world position maps to local `(0, 0, 0)`.
+    pub origin_anchor: OriginAnchor,
     /// Vertex welding strategy applied during section meshing and world assembly.
     pub weld_mode: WeldMode,
     /// Optional selection bounds `(min_pos, size)`: `([min_x, min_y, min_z], [size_x, size_y, size_z])`.
@@ -75,7 +75,7 @@ impl Default for MesherConfig {
     fn default() -> Self {
         Self {
             coordinate_system: CoordinateSystem::Minecraft,
-            origin_centered: true,
+            origin_anchor: OriginAnchor::BoundsBottomCenter,
             weld_mode: WeldMode::Manifold,
             selection_bounds: None,
             enable_ao: true,
@@ -98,21 +98,34 @@ impl Default for MesherConfig {
 }
 
 impl MesherConfig {
-    /// Extracts the coordinate-system and origin-centering transform used by storage/point-cloud conversion.
+    /// Extracts the coordinate-system and origin-anchor transform used by storage/point-cloud conversion.
     #[inline]
     pub fn to_transform(&self) -> VoxelTransform {
         VoxelTransform {
             coordinate_system: self.coordinate_system,
-            origin_centered: self.origin_centered,
+            origin_anchor: self.origin_anchor,
             selection_bounds: self.selection_bounds,
         }
     }
 
+    /// Resolves the active origin anchor in Minecraft world coordinates `[x, y, z]`.
+    #[inline]
+    pub fn resolved_anchor(&self) -> [f32; 3] {
+        self.to_transform().resolved_anchor()
+    }
+
     /// Converts a 3D vertex position in Minecraft coordinates `(x, y, z)`
-    /// to the configured target coordinate system, taking into account origin centering.
+    /// to the configured target coordinate system, relative to the resolved origin anchor.
     #[inline]
     pub fn transform_position(&self, pos: Vec3) -> Vec3 {
         self.to_transform().transform_position(pos)
+    }
+
+    /// Converts a 3D local position in the configured target coordinate system back to
+    /// Minecraft world coordinates `(x, y, z)`.
+    #[inline]
+    pub fn inverse_transform_position(&self, local_pos: Vec3) -> Vec3 {
+        self.to_transform().inverse_transform_position(local_pos)
     }
 
     /// Converts a direction vector (normal) to the configured target coordinate system.
@@ -122,13 +135,20 @@ impl MesherConfig {
         self.to_transform().transform_direction(dir)
     }
 
+    /// Converts a direction vector from the configured target coordinate system back to
+    /// Minecraft coordinates.
+    #[inline]
+    pub fn inverse_transform_direction(&self, dir: Vec3) -> Vec3 {
+        self.to_transform().inverse_transform_direction(dir)
+    }
+
     /// Returns `true` when all geometry- and shading-affecting meshing options match `other`.
     ///
     /// Ignores runtime `selection_bounds` and heavy asset-table pointers, serving as the SSOT
     /// predicate for whether cached section meshes can be reused by incremental region rebuilds.
     pub fn meshing_options_equal(&self, other: &Self) -> bool {
         self.coordinate_system == other.coordinate_system
-            && self.origin_centered == other.origin_centered
+            && self.origin_anchor == other.origin_anchor
             && self.weld_mode == other.weld_mode
             && self.enable_ao == other.enable_ao
             && self.deduplicate_coplanar_faces == other.deduplicate_coplanar_faces
@@ -149,7 +169,7 @@ mod tests {
     fn cfg(system: CoordinateSystem) -> MesherConfig {
         MesherConfig {
             coordinate_system: system,
-            origin_centered: false,
+            origin_anchor: OriginAnchor::WORLD_ORIGIN,
             ..Default::default()
         }
     }
@@ -195,13 +215,34 @@ mod tests {
     }
 
     #[test]
-    fn test_origin_centered_uses_selection_bounds() {
+    fn test_bounds_bottom_center_uses_selection_bounds() {
         let mut c = cfg(CoordinateSystem::Minecraft);
-        c.origin_centered = true;
+        c.origin_anchor = OriginAnchor::BoundsBottomCenter;
         c.selection_bounds = Some(([0, 64, 0], [16, 16, 16]));
+        assert_eq!(c.resolved_anchor(), [8.0, 64.0, 8.0]);
         assert_eq!(
             c.transform_position(Vec3::new(8.0, 70.0, 8.0)),
             Vec3::new(0.0, 6.0, 0.0)
         );
+        assert_eq!(
+            c.inverse_transform_position(Vec3::new(0.0, 6.0, 0.0)),
+            Vec3::new(8.0, 70.0, 8.0)
+        );
+    }
+
+    #[test]
+    fn test_fixed_world_anchor_roundtrip_z_up() {
+        let mut c = cfg(CoordinateSystem::ZUpRightHanded);
+        c.origin_anchor = OriginAnchor::FixedWorld([100.5, 64.0, -20.0]);
+        c.selection_bounds = Some(([0, 0, 0], [16, 16, 16]));
+        assert_eq!(c.resolved_anchor(), [100.5, 64.0, -20.0]);
+
+        let mc_pos = Vec3::new(105.5, 70.0, -16.0);
+        let local = c.transform_position(mc_pos);
+        // dx=+5, dy=+6, dz=+4 -> Z-up (dx, -dz, dy) = (5, -4, 6)
+        assert_eq!(local, Vec3::new(5.0, -4.0, 6.0));
+        assert!(c
+            .inverse_transform_position(local)
+            .abs_diff_eq(mc_pos, 1e-5));
     }
 }

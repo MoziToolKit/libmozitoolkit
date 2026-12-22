@@ -170,7 +170,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 1. 配置网格化参数
     let config = MesherConfig {
         coordinate_system: CoordinateSystem::ZUpRightHanded,
-        origin_centered: true,
+        origin_anchor: OriginAnchor::BoundsBottomCenter,
         weld_mode: WeldMode::Manifold,
         ..Default::default()
     };

@@ -8,12 +8,12 @@ use mtk_cull::{FaceCuller, GlassCullMode, LeavesCullMode};
 use mtk_material::{BiomeResolver, VanillaColormaps};
 use mtk_texture::AtlasAddressMap;
 use mtk_voxel::{MesherConfig, UnknownBlockStrategy};
-use mtk_voxel_storage::CoordinateSystem;
+use mtk_voxel_storage::{CoordinateSystem, OriginAnchor};
 use wasm_bindgen::prelude::*;
 
 /// Explicit meshing and culling configuration for `WasmScenePackage` and `WasmSaveWorld`.
 #[wasm_bindgen]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct WasmMesherConfig {
     enable_ao: bool,
     mesh_fluids: bool,
@@ -21,7 +21,7 @@ pub struct WasmMesherConfig {
     enable_animated_textures: bool,
     smooth_biome_blend: bool,
     enable_greedy_meshing: bool,
-    origin_centered: bool,
+    origin_anchor: OriginAnchor,
     weld_mode: WeldMode,
     deduplicate_coplanar_faces: bool,
     enable_alternate_blocks: bool,
@@ -41,7 +41,7 @@ impl Default for WasmMesherConfig {
             enable_animated_textures: true,
             smooth_biome_blend: true,
             enable_greedy_meshing: true,
-            origin_centered: true,
+            origin_anchor: OriginAnchor::BoundsBottomCenter,
             weld_mode: WeldMode::PerVertex,
             deduplicate_coplanar_faces: false,
             enable_alternate_blocks: true,
@@ -116,13 +116,29 @@ impl WasmMesherConfig {
         self.enable_greedy_meshing = value;
     }
 
+    /// Fixed world-space origin anchor `[x, y, z]`, or `undefined` when using bounds bottom-center.
     #[wasm_bindgen(getter)]
-    pub fn origin_centered(&self) -> bool {
-        self.origin_centered
+    pub fn origin_anchor(&self) -> Option<Vec<f32>> {
+        self.origin_anchor.fixed_world().map(|a| a.to_vec())
     }
+    /// Sets a fixed world-space origin anchor `[x, y, z]`, or clears back to bounds bottom-center
+    /// when passed `undefined`/`null`.
     #[wasm_bindgen(setter)]
-    pub fn set_origin_centered(&mut self, value: bool) {
-        self.origin_centered = value;
+    pub fn set_origin_anchor(&mut self, value: Option<Vec<f32>>) -> Result<(), JsValue> {
+        match value {
+            None => {
+                self.origin_anchor = OriginAnchor::BoundsBottomCenter;
+                Ok(())
+            }
+            Some(v) if v.len() == 3 => {
+                self.origin_anchor = OriginAnchor::FixedWorld([v[0], v[1], v[2]]);
+                Ok(())
+            }
+            Some(v) => Err(JsValue::from_str(&format!(
+                "Invalid origin_anchor length {}, expected 3 floats [x, y, z] or null",
+                v.len()
+            ))),
+        }
     }
 
     /// Vertex welding mode for Web/Three.js: `"per_vertex"` (default) or `"none"`.
@@ -284,7 +300,7 @@ impl WasmMesherConfig {
     ) -> MesherConfig {
         MesherConfig {
             coordinate_system: self.coordinate_system,
-            origin_centered: self.origin_centered,
+            origin_anchor: self.origin_anchor,
             weld_mode: self.weld_mode,
             selection_bounds: None,
             enable_ao: self.enable_ao,

@@ -281,7 +281,7 @@ mod tests {
         let culler = FaceCuller::default();
         let config = MesherConfig {
             coordinate_system: CoordinateSystem::Minecraft,
-            origin_centered: false,
+            origin_anchor: mtk_voxel_storage::OriginAnchor::WORLD_ORIGIN,
             ..Default::default()
         };
 

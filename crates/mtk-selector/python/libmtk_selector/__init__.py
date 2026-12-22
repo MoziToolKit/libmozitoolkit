@@ -16,7 +16,9 @@ from ._version import __version__
 #     `send_targets`, and `target_id` on `apply` / `apply_and_close` events).
 # v5: replaced `enable_animated_textures` with full per-container `meshing_options` across
 #     `open_session`, `targets`, and `apply` / `apply_and_close` events.
-_API_VERSION = 5
+# v6: replaced `origin_centered` in `meshing_options` with explicit `origin_mode`
+#     ("bottom_center" | "manual" | "world_origin") and `origin_anchor` ([x, y, z]).
+_API_VERSION = 6
 
 
 def api_version() -> int:

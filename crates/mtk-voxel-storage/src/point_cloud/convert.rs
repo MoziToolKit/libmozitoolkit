@@ -6,7 +6,7 @@ use glam::{IVec3, Vec3};
 
 use crate::biome::SectionBiomes;
 use crate::section::SectionStorage;
-use crate::types::VoxelTransform;
+use crate::types::{OriginAnchor, VoxelTransform};
 use crate::world::VoxelStorage;
 
 use super::{palette_index, VoxelPointCloud};
@@ -157,8 +157,10 @@ impl VoxelPointCloud {
         let mut effective_config = *config;
         let (bx, by, bz, sx, sy, sz) = storage.get_bounds();
         let has_bounds = sx > 0 && sy > 0 && sz > 0;
-        if effective_config.origin_centered
-            && effective_config.selection_bounds.is_none()
+        if matches!(
+            effective_config.origin_anchor,
+            OriginAnchor::BoundsBottomCenter
+        ) && effective_config.selection_bounds.is_none()
             && has_bounds
         {
             effective_config.selection_bounds = Some(([bx, by, bz], [sx, sy, sz]));

@@ -160,7 +160,7 @@ fn test_point_cloud_origin_centered_alignment() {
     storage.set_block(9, 9, 9, "minecraft:stone", None);
 
     let config = VoxelTransform {
-        origin_centered: true,
+        origin_anchor: mtk_voxel_storage::OriginAnchor::BoundsBottomCenter,
         coordinate_system: CoordinateSystem::ZUpRightHanded,
         ..Default::default()
     };
@@ -383,7 +383,7 @@ fn test_point_cloud_and_sparse_payload_static_entity_roundtrip() {
     world.add_static_entity(frame.clone());
 
     let config = VoxelTransform {
-        origin_centered: false,
+        origin_anchor: mtk_voxel_storage::OriginAnchor::WORLD_ORIGIN,
         ..Default::default()
     };
     let cloud = world.to_point_cloud(&config);

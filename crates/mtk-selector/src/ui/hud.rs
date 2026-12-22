@@ -730,6 +730,28 @@ fn draw_meshing_options_section(ui: &mut Ui, state: &mut SelectorState) {
 
             ui.add_space(4.0);
 
+            // 2b. Origin Mode & Manual Anchor (creation-time / container origin)
+            ui.small(state.tr.get("panel.origin_mode", "Origin Mode"));
+            let origin_label = origin_mode_label(state, &state.meshing_options.origin_mode);
+            egui::ComboBox::from_id_salt("meshing_origin_mode_combo")
+                .selected_text(origin_label)
+                .width(combo_w)
+                .show_ui(ui, |ui| {
+                    for mode in crate::protocol::MeshingOptions::VALID_ORIGIN_MODES {
+                        let lbl = origin_mode_label(state, mode);
+                        ui.selectable_value(
+                            &mut state.meshing_options.origin_mode,
+                            mode.to_string(),
+                            lbl,
+                        );
+                    }
+                });
+            if state.meshing_options.origin_mode == "manual" {
+                draw_anchor_xyz_row(ui, &mut state.meshing_options.origin_anchor, &state.config.theme);
+            }
+
+            ui.add_space(4.0);
+
             // 3. Boolean toggles (visual options update the 3D viewport live)
             ui.checkbox(
                 &mut state.meshing_options.enable_ao,
@@ -747,15 +769,6 @@ fn draw_meshing_options_section(ui: &mut Ui, state: &mut SelectorState) {
             .on_hover_text(state.tr.get(
                 "panel.mesh_fluids_tip",
                 "Mesh physically accurate water & lava fluid surfaces (live preview)",
-            ));
-
-            ui.checkbox(
-                &mut state.meshing_options.origin_centered,
-                state.tr.get("panel.origin_centered", "Origin Centered"),
-            )
-            .on_hover_text(state.tr.get(
-                "panel.origin_centered_tip",
-                "Center imported world geometry at Blender scene origin [0, 0, 0]",
             ));
 
             ui.checkbox(
@@ -842,6 +855,54 @@ fn region_chunks_label(state: &SelectorState, rc: i32) -> String {
             .to_string(),
         other => format!("{other}×{other} Chunks"),
     }
+}
+
+fn origin_mode_label(state: &SelectorState, mode: &str) -> String {
+    match mode {
+        "bottom_center" => state
+            .tr
+            .get("panel.origin_bottom_center", "Bottom Center (Default)")
+            .to_string(),
+        "manual" => state
+            .tr
+            .get("panel.origin_manual", "Manual World Coords")
+            .to_string(),
+        "world_origin" => state
+            .tr
+            .get(
+                "panel.origin_world_origin",
+                "Minecraft World Origin [0, 0, 0]",
+            )
+            .to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn draw_anchor_xyz_row(ui: &mut Ui, coords: &mut [f32; 3], theme: &crate::protocol::ThemePalette) {
+    let labels = [
+        (
+            "X",
+            rgba_to_color32(theme.axis_x),
+            -30_000_000.0..=30_000_000.0,
+        ),
+        ("Y", rgba_to_color32(theme.axis_y), -4096.0..=4096.0),
+        (
+            "Z",
+            rgba_to_color32(theme.axis_z),
+            -30_000_000.0..=30_000_000.0,
+        ),
+    ];
+    ui.horizontal(|ui| {
+        for (i, (label, col, range)) in labels.into_iter().enumerate() {
+            ui.label(RichText::new(label).strong().color(col));
+            ui.add(
+                egui::DragValue::new(&mut coords[i])
+                    .range(range)
+                    .speed(0.5)
+                    .fixed_decimals(2),
+            );
+        }
+    });
 }
 
 fn draw_xyz_row(ui: &mut Ui, coords: &mut [i32; 3], theme: &crate::protocol::ThemePalette) -> bool {
