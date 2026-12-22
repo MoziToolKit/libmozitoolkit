@@ -1,11 +1,8 @@
-//! Launch session configuration, Blender theme palette, and JSONL IPC protocol.
+//! Launch session configuration, Blender theme palette, and zero-network local IPC protocol.
 
-use std::io::{BufRead, BufReader, Write};
-use std::net::TcpStream;
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread;
 
+use mtk_ipc::LocalIpcClient;
 use serde::{Deserialize, Serialize};
 
 /// Inclusive 3D block selection bounds in Minecraft world coordinates.
@@ -266,6 +263,54 @@ impl MeshingOptions {
     }
 }
 
+/// Live world-anchor state synced bidirectionally between host (Blender) and `mtk-selector`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AnchorSyncState {
+    /// Locked container world anchor (`mtk:anchor_world`), if already committed on the host.
+    pub locked_anchor: Option<[f32; 3]>,
+    /// True while interactive anchor edit preview mode (e.g. Blender `[MTK Anchor]` Empty) is active.
+    pub editing: bool,
+    /// Live preview anchor coordinates in Minecraft world space while editing.
+    pub preview_anchor: Option<[f32; 3]>,
+    /// Active grid snap step (`0.0` = free, `0.5`, `1.0`).
+    pub snap_step: f32,
+}
+
+impl Default for AnchorSyncState {
+    fn default() -> Self {
+        Self {
+            locked_anchor: None,
+            editing: false,
+            preview_anchor: None,
+            snap_step: 1.0,
+        }
+    }
+}
+
+impl AnchorSyncState {
+    pub fn normalized(mut self) -> Self {
+        if let Some(ref mut a) = self.locked_anchor {
+            for c in a {
+                if !c.is_finite() {
+                    *c = 0.0;
+                }
+            }
+        }
+        if let Some(ref mut a) = self.preview_anchor {
+            for c in a {
+                if !c.is_finite() {
+                    *c = 0.0;
+                }
+            }
+        }
+        if !self.snap_step.is_finite() || self.snap_step < 0.0 {
+            self.snap_step = 1.0;
+        }
+        self
+    }
+}
+
 /// One Blender save-container target linked to the same Minecraft world.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TargetContainer {
@@ -273,15 +318,18 @@ pub struct TargetContainer {
     pub id: String,
     /// Current Blender object display name (`obj.name`).
     pub name: String,
-    /// Last synced dimension (`overworld`, `the_nether`, `the_end`, ...).
+    /// Active dimension (`overworld`, `the_nether`, `the_end`, ...).
     pub dimension: String,
-    /// Last synced inclusive min block coordinates.
+    /// Active inclusive min block coordinates.
     pub min: [i32; 3],
-    /// Last synced inclusive max block coordinates.
+    /// Active inclusive max block coordinates.
     pub max: [i32; 3],
     /// Per-container meshing & shading configuration stored on this Blender container.
     #[serde(default)]
     pub meshing_options: MeshingOptions,
+    /// Live world-anchor state (locked `mtk:anchor_world` + active helper preview).
+    #[serde(default)]
+    pub anchor: AnchorSyncState,
 }
 
 /// Launch session payload passed via `--session-stdin`, `--session-file`, or CLI flags.
@@ -293,7 +341,8 @@ pub struct SessionConfig {
     pub skin_cache_dir: Option<PathBuf>,
     pub dimension: Option<String>,
     pub initial_selection: Option<[i32; 6]>,
-    pub ipc_addr: Option<String>,
+    /// Local OS IPC endpoint URL (`ipc://...`, UDS on macOS/Linux, Named Pipe on Windows).
+    pub ipc_url: Option<String>,
     pub window_title: Option<String>,
     /// Optional path to an external JSON translation catalog supplied by the host.
     pub translation_file: Option<PathBuf>,
@@ -315,7 +364,7 @@ impl Default for SessionConfig {
             skin_cache_dir: None,
             dimension: None,
             initial_selection: None,
-            ipc_addr: None,
+            ipc_url: None,
             window_title: None,
             translation_file: None,
             ui_scale: 1.0,
@@ -327,10 +376,31 @@ impl Default for SessionConfig {
     }
 }
 
-/// Messages sent from `mtk-selector` to the host (e.g. Blender).
+/// Control-plane messages sent from `mtk-selector` to the host (e.g. Blender).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SelectorMessage {
+    /// Live bidirectional control-plane draft sync (does NOT trigger expensive `.mca` remeshing).
+    DraftUpdated {
+        revision: u64,
+        #[serde(default)]
+        target_id: Option<String>,
+        dimension: String,
+        #[serde(default)]
+        min: Option<[i32; 3]>,
+        #[serde(default)]
+        max: Option<[i32; 3]>,
+        #[serde(default)]
+        meshing_options: MeshingOptions,
+        #[serde(default)]
+        anchor: AnchorSyncState,
+    },
+    /// User switched the active Target Container binding in `mtk-selector`.
+    TargetSelected {
+        #[serde(default)]
+        target_id: Option<String>,
+    },
+    /// Explicit heavy commit: import/refresh target container geometry and keep selector open.
     Apply {
         #[serde(default)]
         target_id: Option<String>,
@@ -340,6 +410,7 @@ pub enum SelectorMessage {
         #[serde(default)]
         meshing_options: MeshingOptions,
     },
+    /// Explicit heavy commit: import/refresh target container geometry and exit selector.
     ApplyAndClose {
         #[serde(default)]
         target_id: Option<String>,
@@ -352,7 +423,7 @@ pub enum SelectorMessage {
     Cancel,
 }
 
-/// Optional status messages pushed from the host back to `mtk-selector`.
+/// Control-plane messages pushed from the host back to `mtk-selector`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum HostMessage {
@@ -360,7 +431,10 @@ pub enum HostMessage {
         busy: bool,
         message: String,
     },
-    TargetsUpdated {
+    /// Authoritative real-time state sync pushed from host (targets, meshing options, draft bounds, anchor).
+    StateSync {
+        #[serde(default)]
+        revision: u64,
         targets: Vec<TargetContainer>,
         #[serde(default)]
         active_target_id: Option<String>,
@@ -368,89 +442,47 @@ pub enum HostMessage {
     Close,
 }
 
-/// Non-blocking JSONL-over-TCP IPC bridge to the host process.
+/// Non-blocking zero-network local IPC bridge backed by `mtk_ipc::LocalIpcClient`.
 pub struct IpcBridge {
-    tx_out: Sender<SelectorMessage>,
-    rx_in: Receiver<HostMessage>,
+    client: LocalIpcClient,
 }
 
 impl IpcBridge {
-    /// Connects to a host loopback TCP IPC endpoint (`127.0.0.1:<port>`).
-    pub fn connect(addr: &str) -> Result<Self, String> {
-        let stream =
-            TcpStream::connect(addr).map_err(|e| format!("Failed connecting IPC {addr}: {e}"))?;
-        let _ = stream.set_nodelay(true);
-        let read_stream = stream
-            .try_clone()
-            .map_err(|e| format!("Failed cloning IPC stream: {e}"))?;
-
-        let (tx_out, rx_out) = mpsc::channel::<SelectorMessage>();
-        let (tx_in, rx_in) = mpsc::channel::<HostMessage>();
-
-        // Writer thread: flushes outgoing JSONL events cleanly without stalling UI.
-        thread::Builder::new()
-            .name("mtk-selector-ipc-tx".to_string())
-            .spawn(move || {
-                let mut writer = stream;
-                while let Ok(msg) = rx_out.recv() {
-                    if let Ok(mut line) = serde_json::to_string(&msg) {
-                        line.push('\n');
-                        if writer.write_all(line.as_bytes()).is_err() {
-                            break;
-                        }
-                        let _ = writer.flush();
-                    }
-                    if matches!(
-                        msg,
-                        SelectorMessage::ApplyAndClose { .. } | SelectorMessage::Cancel
-                    ) {
-                        break;
-                    }
-                }
-            })
-            .map_err(|e| format!("Failed spawning IPC writer thread: {e}"))?;
-
-        // Reader thread: receives optional sync status messages from Blender.
-        thread::Builder::new()
-            .name("mtk-selector-ipc-rx".to_string())
-            .spawn(move || {
-                let reader = BufReader::new(read_stream);
-                for line in reader.lines().map_while(Result::ok) {
-                    let trimmed = line.trim();
-                    if trimmed.is_empty() {
-                        continue;
-                    }
-                    if let Ok(msg) = serde_json::from_str::<HostMessage>(trimmed) {
-                        if tx_in.send(msg).is_err() {
-                            break;
-                        }
-                    }
-                }
-            })
-            .map_err(|e| format!("Failed spawning IPC reader thread: {e}"))?;
-
-        Ok(Self { tx_out, rx_in })
+    /// Connects to a host OS local IPC endpoint (`ipc://...`).
+    pub fn connect(ipc_url: &str) -> Result<Self, String> {
+        let client = LocalIpcClient::connect(ipc_url)?;
+        Ok(Self { client })
     }
 
-    /// Sends a message to the host (non-blocking).
+    /// Sends a typed control message to the host (non-blocking).
     pub fn send(&self, msg: SelectorMessage) {
-        let _ = self.tx_out.send(msg);
+        if let Ok(bytes) = serde_json::to_vec(&msg) {
+            let _ = self.client.send_bytes(bytes);
+        }
     }
 
-    /// Drains any pending host status messages.
+    /// Drains any pending host control messages.
     pub fn poll_messages(&self) -> Vec<HostMessage> {
         let mut out = Vec::new();
-        while let Ok(msg) = self.rx_in.try_recv() {
-            out.push(msg);
+        for frame in self.client.poll_bytes() {
+            if let Ok(msg) = serde_json::from_slice::<HostMessage>(&frame) {
+                out.push(msg);
+            }
         }
         out
+    }
+
+    /// Flushes queued outbound frames and closes the local IPC channel cleanly.
+    pub fn close(&self) {
+        self.client.close();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::TcpListener;
+    use mtk_ipc::LocalIpcServer;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn selection_box_normalizes_and_computes_volume() {
@@ -461,19 +493,16 @@ mod tests {
         assert_eq!(b.volume(), 2730);
         assert!(!b.is_oversized());
 
-        // Default preset matches initial world open: 49x49x49 anchored [-24..+24, -8..+40, -24..+24].
         let p = SelectionBox::preset_default("overworld", [100, 64, -50]);
         assert_eq!(p.min, [76, 56, -74]);
         assert_eq!(p.max, [124, 104, -26]);
         assert_eq!(p.size(), [49, 49, 49]);
 
-        // Even near world ceiling (Y=318), preset keeps full 49-block height instead of flattening.
         let top = SelectionBox::preset_default("overworld", [0, 318, 0]);
         assert_eq!(top.min[1], 272);
         assert_eq!(top.max[1], 320);
         assert_eq!(top.size(), [49, 49, 49]);
 
-        // Region grid counting matches `mtk-save::region_range`.
         let opts = MeshingOptions {
             region_chunks: 4,
             ..Default::default()
@@ -503,13 +532,19 @@ mod tests {
             smooth_biome_blend: false,
             enable_greedy_meshing: true,
         };
+        let custom_anchor = AnchorSyncState {
+            locked_anchor: Some([12.5, 64.0, -8.0]),
+            editing: true,
+            preview_anchor: Some([14.0, 65.0, -6.0]),
+            snap_step: 0.5,
+        };
         let cfg = SessionConfig {
             world_dir: PathBuf::from("/tmp/world"),
             cache_path: Some(PathBuf::from("/tmp/cache.mtkcache")),
             skin_cache_dir: Some(PathBuf::from("/tmp/skins")),
             dimension: Some("the_nether".to_string()),
             initial_selection: Some([-16, 32, -16, 16, 96, 16]),
-            ipc_addr: Some("127.0.0.1:12345".to_string()),
+            ipc_url: Some("ipc:///tmp/mtk-selector-test.sock".to_string()),
             window_title: Some("MTK Selector".to_string()),
             translation_file: Some(PathBuf::from("/tmp/zh_HANS.json")),
             ui_scale: 1.25,
@@ -522,12 +557,17 @@ mod tests {
                 min: [-16, 32, -16],
                 max: [16, 96, 16],
                 meshing_options: custom_opts.clone(),
+                anchor: custom_anchor.clone(),
             }],
             active_target_id: Some("save-uuid-1".to_string()),
         };
         let raw = serde_json::to_string(&cfg).expect("serialize");
         let parsed: SessionConfig = serde_json::from_str(&raw).expect("deserialize");
         assert_eq!(parsed.dimension.as_deref(), Some("the_nether"));
+        assert_eq!(
+            parsed.ipc_url.as_deref(),
+            Some("ipc:///tmp/mtk-selector-test.sock")
+        );
         assert_eq!(parsed.skin_cache_dir, Some(PathBuf::from("/tmp/skins")));
         assert_eq!(parsed.meshing_options, custom_opts);
         assert_eq!(parsed.initial_selection, Some([-16, 32, -16, 16, 96, 16]));
@@ -537,62 +577,68 @@ mod tests {
         );
         assert_eq!(parsed.targets.len(), 1);
         assert_eq!(parsed.targets[0].meshing_options, custom_opts);
+        assert_eq!(parsed.targets[0].anchor, custom_anchor);
         assert_eq!(parsed.active_target_id.as_deref(), Some("save-uuid-1"));
         assert_eq!(parsed.theme, ThemePalette::default());
     }
 
     #[test]
-    fn ipc_bridge_exchanges_jsonl_messages() {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-        let addr = listener.local_addr().expect("addr").to_string();
+    fn ipc_bridge_exchanges_framed_local_ipc_messages() {
+        let server = LocalIpcServer::bind("selector-proto", None).expect("bind server");
+        let bridge = IpcBridge::connect(server.url()).expect("connect");
 
         let expected_opts = MeshingOptions {
             region_chunks: 8,
             enable_ctm: false,
             ..Default::default()
         };
-        let server_opts = expected_opts.clone();
-        let server = thread::spawn(move || {
-            let (mut sock, _) = listener.accept().expect("accept");
-            let mut reader = BufReader::new(sock.try_clone().expect("clone"));
-            let mut line = String::new();
-            reader.read_line(&mut line).expect("read");
-            let msg: SelectorMessage = serde_json::from_str(line.trim()).expect("parse");
-            assert_eq!(
-                msg,
-                SelectorMessage::Apply {
-                    target_id: Some("save-uuid-1".to_string()),
-                    dimension: "overworld".to_string(),
-                    min: [0, 60, 0],
-                    max: [15, 75, 15],
-                    meshing_options: server_opts,
-                }
-            );
-            let reply = serde_json::to_string(&HostMessage::SyncStatus {
-                busy: false,
-                message: "Synced".to_string(),
-            })
-            .expect("reply");
-            writeln!(sock, "{reply}").expect("write");
-            sock.flush().expect("flush");
-        });
-
-        let bridge = IpcBridge::connect(&addr).expect("connect");
-        bridge.send(SelectorMessage::Apply {
+        bridge.send(SelectorMessage::DraftUpdated {
+            revision: 3,
             target_id: Some("save-uuid-1".to_string()),
             dimension: "overworld".to_string(),
-            min: [0, 60, 0],
-            max: [15, 75, 15],
-            meshing_options: expected_opts,
+            min: Some([0, 60, 0]),
+            max: Some([15, 75, 15]),
+            meshing_options: expected_opts.clone(),
+            anchor: AnchorSyncState::default(),
         });
 
-        let mut received = Vec::new();
-        for _ in 0..50 {
-            received.extend(bridge.poll_messages());
-            if !received.is_empty() {
-                break;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut from_selector = Vec::new();
+        while Instant::now() < deadline && from_selector.is_empty() {
+            from_selector = server.poll_bytes();
+            if from_selector.is_empty() {
+                std::thread::sleep(Duration::from_millis(5));
             }
-            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(from_selector.len(), 1);
+        let parsed: SelectorMessage =
+            serde_json::from_slice(&from_selector[0]).expect("parse selector msg");
+        assert_eq!(
+            parsed,
+            SelectorMessage::DraftUpdated {
+                revision: 3,
+                target_id: Some("save-uuid-1".to_string()),
+                dimension: "overworld".to_string(),
+                min: Some([0, 60, 0]),
+                max: Some([15, 75, 15]),
+                meshing_options: expected_opts,
+                anchor: AnchorSyncState::default(),
+            }
+        );
+
+        let reply = serde_json::to_vec(&HostMessage::SyncStatus {
+            busy: false,
+            message: "Synced".to_string(),
+        })
+        .expect("serialize reply");
+        assert!(server.send_bytes(reply));
+
+        let mut received = Vec::new();
+        while Instant::now() < deadline && received.is_empty() {
+            received = bridge.poll_messages();
+            if received.is_empty() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
         }
         assert_eq!(
             received,
@@ -601,6 +647,8 @@ mod tests {
                 message: "Synced".to_string(),
             }]
         );
-        server.join().expect("server join");
+
+        bridge.close();
+        server.close();
     }
 }

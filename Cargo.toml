@@ -7,6 +7,7 @@ members = [
     "crates/mtk-voxel-storage",
     "crates/mtk-voxel",
     "crates/mtk-block-entity-textures",
+    "crates/mtk-ipc",
     "crates/mtk-sync",
     "crates/mtk-resource",
     "crates/mtk-ctm",
@@ -75,6 +76,7 @@ mtk-model = { path = "crates/mtk-model", version = "2.0.0" }
 mtk-voxel-storage = { path = "crates/mtk-voxel-storage", version = "2.0.0" }
 mtk-voxel = { path = "crates/mtk-voxel", version = "2.0.0" }
 mtk-block-entity-textures = { path = "crates/mtk-block-entity-textures", version = "2.0.0" }
+mtk-ipc = { path = "crates/mtk-ipc", version = "2.0.0" }
 mtk-sync = { path = "crates/mtk-sync", version = "2.0.0" }
 mtk-resource = { path = "crates/mtk-resource", version = "2.0.0" }
 mtk-ctm = { path = "crates/mtk-ctm", version = "2.0.0" }
@@ -151,6 +153,8 @@ opt-level = 2
 [profile.dev.package.mtk-package]
 opt-level = 2
 [profile.dev.package.mtk-block-entity-textures]
+opt-level = 2
+[profile.dev.package.mtk-ipc]
 opt-level = 2
 [profile.dev.package.libmtk]
 opt-level = 2

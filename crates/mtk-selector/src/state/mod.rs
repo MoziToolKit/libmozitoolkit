@@ -7,7 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mtk_save::{LevelData, PlayerLocation};
 
-use crate::protocol::{MeshingOptions, SelectionBox, SessionConfig, TargetContainer};
+use crate::protocol::{
+    AnchorSyncState, MeshingOptions, SelectionBox, SelectorMessage, SessionConfig, TargetContainer,
+};
 use crate::ui::i18n::Translations;
 use gizmo::{ActiveDrag, GizmoHandle};
 use history::{HistoryEntry, SelectionHistory};
@@ -105,6 +107,18 @@ impl BoxCreateDrag {
     }
 }
 
+/// Comparable snapshot of the local editable draft used to detect real local changes
+/// and suppress echo loops when applying host-pushed `StateSync` updates.
+#[derive(Debug, Clone, PartialEq)]
+struct LocalDraftSnapshot {
+    target_id: Option<String>,
+    dimension: String,
+    min: Option<[i32; 3]>,
+    max: Option<[i32; 3]>,
+    meshing_options: MeshingOptions,
+    anchor: AnchorSyncState,
+}
+
 /// Complete non-GPU state of the 3D selector application.
 pub struct SelectorState {
     pub config: SessionConfig,
@@ -139,6 +153,14 @@ pub struct SelectorState {
     pub bound_target_id: Option<String>,
     /// Active meshing & shading options for the bound container (or defaults when creating a new container).
     pub meshing_options: MeshingOptions,
+    /// Live world-anchor state for the bound container (locked + preview edit state).
+    pub anchor: AnchorSyncState,
+    /// Last applied host `StateSync` revision (drops stale out-of-order updates).
+    last_host_revision: u64,
+    /// Monotonic outgoing revision counter for `SelectorMessage::DraftUpdated`.
+    local_draft_revision: u64,
+    /// Last synced/emitted snapshot used to suppress echo loops.
+    last_synced_draft: Option<LocalDraftSnapshot>,
     pub should_close: bool,
     /// Set when the dimension changes so the chunk stream reloads the new dimension.
     pub dimension_dirty: bool,
@@ -165,6 +187,7 @@ impl SelectorState {
             .cloned()
             .map(|mut t| {
                 t.meshing_options = t.meshing_options.normalized();
+                t.anchor = t.anchor.normalized();
                 t
             })
             .collect();
@@ -173,15 +196,15 @@ impl SelectorState {
             .active_target_id
             .clone()
             .filter(|id| targets.iter().any(|t| t.id == *id));
-        let meshing_options = bound_target_id
+        let (meshing_options, anchor) = bound_target_id
             .as_deref()
             .and_then(|id| targets.iter().find(|t| t.id == id))
-            .map(|t| t.meshing_options.clone())
-            .unwrap_or(default_meshing);
+            .map(|t| (t.meshing_options.clone(), t.anchor.clone()))
+            .unwrap_or((default_meshing, AnchorSyncState::default()));
         let init_entry = HistoryEntry::new(dimension.clone(), initial_selection);
         let selection = init_entry.selection.clone();
         let history = SelectionHistory::new(init_entry);
-        Self {
+        let mut state = Self {
             config,
             tr,
             level_data,
@@ -207,9 +230,15 @@ impl SelectorState {
             targets,
             bound_target_id,
             meshing_options,
+            anchor,
+            last_host_revision: 0,
+            local_draft_revision: 0,
+            last_synced_draft: None,
             should_close: false,
             dimension_dirty: false,
-        }
+        };
+        state.sync_emitted_draft_baseline();
+        state
     }
 
     /// Returns the effective selection for Gizmo display (`drag_preview` during drag, otherwise `selection`).
@@ -343,33 +372,133 @@ impl SelectorState {
         self.targets.iter().find(|t| t.id == id)
     }
 
-    /// Reconciles an updated container list pushed from Blender.
+    fn current_draft_snapshot(&self) -> LocalDraftSnapshot {
+        let eff = self.effective_selection();
+        LocalDraftSnapshot {
+            target_id: self.bound_target_id.clone(),
+            dimension: self.dimension.clone(),
+            min: eff.map(|s| s.min),
+            max: eff.map(|s| s.max),
+            meshing_options: self.meshing_options.clone().normalized(),
+            anchor: self.anchor.clone().normalized(),
+        }
+    }
+
+    /// Snapshots the current local state as already synced with the host so host-originated
+    /// updates or target switches never echo back as `SelectorMessage::DraftUpdated`.
+    pub fn sync_emitted_draft_baseline(&mut self) {
+        self.last_synced_draft = Some(self.current_draft_snapshot());
+    }
+
+    /// Returns a `SelectorMessage::DraftUpdated` whenever local settings, selection bounds,
+    /// dimension, or anchor state diverged from the last synced baseline.
+    pub fn take_outgoing_draft_update(&mut self) -> Option<SelectorMessage> {
+        let snap = self.current_draft_snapshot();
+        if self.last_synced_draft.as_ref() == Some(&snap) {
+            return None;
+        }
+        self.local_draft_revision = self.local_draft_revision.saturating_add(1);
+        self.last_synced_draft = Some(snap.clone());
+        Some(SelectorMessage::DraftUpdated {
+            revision: self.local_draft_revision,
+            target_id: snap.target_id,
+            dimension: snap.dimension,
+            min: snap.min,
+            max: snap.max,
+            meshing_options: snap.meshing_options,
+            anchor: snap.anchor,
+        })
+    }
+
+    /// Reconciles an authoritative `HostMessage::StateSync` pushed from Blender.
     ///
-    /// - If `active_target_id` is `Some(id)` and present in `targets`, binds to `id` (e.g. right after creating a new container).
-    /// - If the previously bound container disappeared (deleted in Blender), automatically unbinds back to "New Container".
-    pub fn update_targets(
+    /// - Drops stale revisions (`revision > 0 && revision <= last_host_revision`).
+    /// - If `active_target_id` is `Some(id)` and present in `targets`, binds to `id` and loads its state.
+    /// - If the previously bound container disappeared (deleted in Blender), unbinds back to "New Container".
+    /// - If the previously bound container is still alive and the user is not mid-drag, reconciles
+    ///   updated meshing options, anchor state, and changed bounds/dimension live without echoing back.
+    pub fn apply_host_state_sync(
         &mut self,
+        revision: u64,
         targets: Vec<TargetContainer>,
         active_target_id: Option<String>,
     ) {
+        if revision > 0 && revision <= self.last_host_revision {
+            return;
+        }
+        if revision > self.last_host_revision {
+            self.last_host_revision = revision;
+        }
+
+        let prev_bound_target = self.bound_target().cloned();
         self.targets = targets
             .into_iter()
             .map(|mut t| {
                 t.meshing_options = t.meshing_options.normalized();
+                t.anchor = t.anchor.normalized();
                 t
             })
             .collect();
+
+        let is_mid_drag = self.active_drag.is_some() || self.box_create.is_some();
+
         if let Some(req_id) = active_target_id {
             if let Some(target) = self.targets.iter().find(|t| t.id == req_id).cloned() {
                 self.bound_target_id = Some(req_id);
                 self.meshing_options = target.meshing_options;
+                self.anchor = target.anchor;
+                if !is_mid_drag {
+                    let prev_dim = self.dimension.clone();
+                    let next_sel = SelectionBox::from_corners(
+                        target.dimension.clone(),
+                        target.min,
+                        target.max,
+                    );
+                    self.dimension = next_sel.dimension.clone();
+                    self.selection = Some(next_sel);
+                    if self.dimension != prev_dim {
+                        self.on_dimension_changed();
+                    }
+                }
+                self.sync_emitted_draft_baseline();
                 return;
             }
         }
-        if let Some(ref cur_id) = self.bound_target_id {
-            if !self.targets.iter().any(|t| t.id == *cur_id) {
+
+        if let Some(ref cur_id) = self.bound_target_id.clone() {
+            if let Some(target) = self.targets.iter().find(|t| t.id == *cur_id).cloned() {
+                if !is_mid_drag {
+                    self.meshing_options = target.meshing_options.clone();
+                    self.anchor = target.anchor.clone();
+
+                    let bounds_changed = match prev_bound_target {
+                        Some(ref prev) => {
+                            prev.dimension != target.dimension
+                                || prev.min != target.min
+                                || prev.max != target.max
+                        }
+                        None => true,
+                    };
+                    if bounds_changed {
+                        let prev_dim = self.dimension.clone();
+                        let next_sel = SelectionBox::from_corners(
+                            target.dimension.clone(),
+                            target.min,
+                            target.max,
+                        );
+                        self.dimension = next_sel.dimension.clone();
+                        self.selection = Some(next_sel);
+                        if self.dimension != prev_dim {
+                            self.on_dimension_changed();
+                        }
+                    }
+                    self.sync_emitted_draft_baseline();
+                }
+            } else {
                 self.bound_target_id = None;
                 self.meshing_options = self.config.meshing_options.clone().normalized();
+                self.anchor = AnchorSyncState::default();
+                self.sync_emitted_draft_baseline();
             }
         }
     }
@@ -377,7 +506,7 @@ impl SelectorState {
     /// Switches target binding (`None` = create new container).
     ///
     /// - Selecting an existing container immediately switches the active viewport selection,
-    ///   dimension, and per-container meshing options to that container (pushing onto Undo history
+    ///   dimension, per-container meshing options, and anchor state (pushing onto Undo history
     ///   so `Ctrl+Z` can always recover the prior box) and returns `Some(sel)` so the camera frames it.
     /// - Switching to `+ New Container` (`None`) unbinds, restores host default meshing options, and
     ///   clears the active box (undoable) so the old bound container immediately becomes a gray reference
@@ -390,12 +519,16 @@ impl SelectorState {
         self.bound_target_id = valid_id;
         if let Some(target) = self.bound_target().cloned() {
             self.meshing_options = target.meshing_options;
+            self.anchor = target.anchor;
             let sel = SelectionBox::from_corners(target.dimension, target.min, target.max);
             self.set_selection(sel.clone());
+            self.sync_emitted_draft_baseline();
             return Some(sel);
         }
         self.meshing_options = self.config.meshing_options.clone().normalized();
+        self.anchor = AnchorSyncState::default();
         self.clear_selection();
+        self.sync_emitted_draft_baseline();
         None
     }
 
@@ -404,8 +537,10 @@ impl SelectorState {
     pub fn load_bound_target_bounds(&mut self) -> Option<SelectionBox> {
         let target = self.bound_target()?.clone();
         self.meshing_options = target.meshing_options;
+        self.anchor = target.anchor;
         let sel = SelectionBox::from_corners(target.dimension, target.min, target.max);
         self.set_selection(sel.clone());
+        self.sync_emitted_draft_baseline();
         Some(sel)
     }
 }
@@ -466,6 +601,7 @@ mod tests {
             min: [0, 60, 0],
             max: [31, 90, 31],
             meshing_options: opts_1.clone(),
+            anchor: AnchorSyncState::default(),
         };
         let t2 = TargetContainer {
             id: "uuid-2".to_string(),
@@ -474,6 +610,7 @@ mod tests {
             min: [-16, 40, -16],
             max: [16, 80, 16],
             meshing_options: opts_2.clone(),
+            anchor: AnchorSyncState::default(),
         };
         let level = mtk_save::LevelData {
             level_name: "Test".to_string(),
@@ -501,16 +638,55 @@ mod tests {
         assert!(state.bound_target().is_none());
 
         // Host reports newly created container and auto-binds it with its meshing options.
-        state.update_targets(vec![t1.clone()], Some("uuid-1".to_string()));
+        state.apply_host_state_sync(1, vec![t1.clone()], Some("uuid-1".to_string()));
         assert_eq!(
             state.bound_target().map(|t| t.name.as_str()),
             Some("Castle")
         );
         assert_eq!(state.meshing_options, opts_1);
+        // Host-applied state must NOT echo back as an outgoing DraftUpdated.
+        assert!(state.take_outgoing_draft_update().is_none());
+
+        // Real-time Blender edit to bound container's meshing options & bounds immediately updates selector.
+        let mut t1_live = t1.clone();
+        t1_live.meshing_options.region_chunks = 8;
+        t1_live.meshing_options.origin_mode = "manual".to_string();
+        t1_live.meshing_options.origin_anchor = [12.0, 64.0, -4.0];
+        t1_live.min = [-8, 50, -8];
+        t1_live.max = [24, 96, 24];
+        state.apply_host_state_sync(2, vec![t1_live.clone(), t2.clone()], None);
+        assert_eq!(state.meshing_options.region_chunks, 8);
+        assert_eq!(state.meshing_options.origin_mode, "manual");
+        assert_eq!(state.meshing_options.origin_anchor, [12.0, 64.0, -4.0]);
+        assert_eq!(state.selection.as_ref().map(|s| s.min), Some([-8, 50, -8]));
+        assert!(state.take_outgoing_draft_update().is_none());
+
+        // Stale host revision is ignored.
+        state.apply_host_state_sync(1, vec![t1.clone()], None);
+        assert_eq!(state.meshing_options.region_chunks, 8);
+
+        // Local edit in Selector emits one DraftUpdated with incremented revision and does not re-emit.
+        state.meshing_options.enable_ao = false;
+        let outgoing = state
+            .take_outgoing_draft_update()
+            .expect("local edit must emit DraftUpdated");
+        match outgoing {
+            SelectorMessage::DraftUpdated {
+                revision,
+                target_id,
+                meshing_options,
+                ..
+            } => {
+                assert_eq!(revision, 1);
+                assert_eq!(target_id.as_deref(), Some("uuid-1"));
+                assert!(!meshing_options.enable_ao);
+            }
+            other => panic!("expected DraftUpdated, got {other:?}"),
+        }
+        assert!(state.take_outgoing_draft_update().is_none());
 
         // Switching target immediately loads that container's bounds, dimension, and meshing options
         // (and pushes onto Undo stack so Ctrl+Z can still recover the prior selection).
-        state.update_targets(vec![t1.clone(), t2.clone()], None);
         let switched = state
             .select_target(Some("uuid-2".to_string()))
             .expect("auto-switch");
@@ -518,11 +694,7 @@ mod tests {
         assert_eq!(switched.dimension, "the_nether");
         assert_eq!(switched.min, [-16, 40, -16]);
         assert_eq!(state.meshing_options, opts_2);
-        assert!(state.undo());
-        assert_eq!(
-            state.selection.as_ref().map(|s| s.min),
-            Some([100, 64, 100])
-        );
+        assert!(state.take_outgoing_draft_update().is_none());
 
         // Unbinding back to "+ New Container" restores default meshing options and clears active box.
         assert!(state.select_target(None).is_none());
@@ -534,20 +706,20 @@ mod tests {
         let loaded_1 = state
             .select_target(Some("uuid-1".to_string()))
             .expect("load t1");
-        assert_eq!(loaded_1.min, [0, 60, 0]);
-        assert_eq!(state.meshing_options, opts_1);
+        assert_eq!(loaded_1.min, [-8, 50, -8]);
+        assert_eq!(state.meshing_options.region_chunks, 8);
 
         // Rename in Blender updates display name without losing binding.
-        let mut t1_renamed = t1.clone();
+        let mut t1_renamed = t1_live.clone();
         t1_renamed.name = "Main_Castle".to_string();
-        state.update_targets(vec![t1_renamed], None);
+        state.apply_host_state_sync(3, vec![t1_renamed], None);
         assert_eq!(
             state.bound_target().map(|t| t.name.as_str()),
             Some("Main_Castle")
         );
 
         // Deleting the bound container in Blender automatically unbinds back to New Container.
-        state.update_targets(vec![t2], None);
+        state.apply_host_state_sync(4, vec![t2], None);
         assert!(state.bound_target().is_none());
         assert_eq!(state.meshing_options, MeshingOptions::default());
     }

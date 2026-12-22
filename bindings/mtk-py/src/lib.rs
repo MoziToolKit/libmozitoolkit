@@ -5,6 +5,7 @@
 mod attributes;
 mod ctm;
 mod extrude;
+mod ipc;
 mod material;
 mod mesh;
 mod model;
@@ -62,9 +63,12 @@ use pyo3::prelude::*;
 /// v15: added zero-decompression save source hash-skip (`existing_region_hashes` on
 ///      `start_save_region_stream`, `expected_content_hash` on `load_and_mesh_minecraft_save`,
 ///      `RegionStreamTask.{skipped_regions,region_hashes}`, and `LevelData.{content_hash,skipped}`).
-pub const API_VERSION: u32 = 15;
+/// v16: added `LocalIpcServer` (OS local UDS / Windows Named Pipe framed byte-channel server)
+///      backed by shared `mtk-ipc` for zero-network sidecar control-plane IPC.
+pub const API_VERSION: u32 = 16;
 
 pub(crate) use ctm::PyCtmSolver;
+pub(crate) use ipc::PyLocalIpcServer;
 pub(crate) use material::{
     compute_biome_tint_attributes_paletted, compute_mesh_biome_attributes_from_storage,
     get_all_biomes, get_biome_meta, reapply_uniform_biome_tint, PyBiomeResolver,
@@ -128,9 +132,10 @@ fn libmtk_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyRegionStreamTask>()?;
     m.add_class::<PyVoxelPointCloud>()?;
 
-    // 4. Live Sync & Protocol
+    // 4. Live Sync, Local IPC & Protocol
     m.add_class::<PyLiveSyncSession>()?;
     m.add_class::<PyLiveSyncServer>()?;
+    m.add_class::<PyLocalIpcServer>()?;
     m.add_function(wrap_pyfunction!(discover_local_sync_instances, m)?)?;
 
     // 5. Resource Pack & Textures

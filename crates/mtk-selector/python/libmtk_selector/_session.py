@@ -1,4 +1,4 @@
-"""Host-agnostic launcher, OS process adapter, and loopback JSONL IPC for `mtk-selector`."""
+"""Host-agnostic launcher, OS process adapter, and zero-network local IPC for `mtk-selector`."""
 
 from __future__ import annotations
 
@@ -7,9 +7,7 @@ from collections import deque
 import json
 import os
 from pathlib import Path
-import queue
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
@@ -32,7 +30,6 @@ def _exe_name() -> str:
 
 def _workspace_binary_candidates(exe: str) -> list[Path]:
     """Resolves cargo target binaries when imported directly from a source checkout."""
-    # Layout: <repo>/crates/mtk-selector/python/libmtk_selector/_session.py
     pkg_dir = Path(__file__).resolve().parent
     parents = pkg_dir.parents
     if len(parents) >= 4:
@@ -61,7 +58,6 @@ def _ensure_executable(path: Path) -> Path:
     except OSError:
         pass
 
-    # Fallback for read-only site-packages mounts: stage an executable copy in tempdir.
     cache_dir = Path(tempfile.gettempdir()) / f"libmtk-selector-{__version__}"
     cache_dir.mkdir(parents=True, exist_ok=True)
     staged = cache_dir / path.name
@@ -116,6 +112,18 @@ def is_available(override: Optional[_PathLike] = None) -> bool:
     return binary_path(override=override) is not None
 
 
+def _create_default_ipc_server() -> Any:
+    """Creates a native OS local IPC server (`ipc://...`) via `libmtk_py.LocalIpcServer`."""
+    try:
+        import libmtk_py
+    except ImportError as exc:
+        raise RuntimeError(
+            "libmtk_py is required to host the OS local IPC channel for mtk-selector "
+            "(or pass an explicit `ipc_server` created via `libmtk_py.LocalIpcServer`)."
+        ) from exc
+    return libmtk_py.LocalIpcServer(prefix="mtk-selector")
+
+
 def _normalize_initial_selection(
     selection: Optional[_SelectionInput],
 ) -> Optional[list[int]]:
@@ -151,7 +159,7 @@ _VALID_REGION_CHUNKS = frozenset((0, 1, 2, 4, 8, 16))
 _VALID_ORIGIN_MODES = frozenset(("bottom_center", "manual", "world_origin"))
 
 
-def _normalize_origin_anchor(raw: Any) -> list[float]:
+def _normalize_vec3f(raw: Any) -> Optional[list[float]]:
     if isinstance(raw, (list, tuple)) and len(raw) == 3:
         try:
             vals = [float(raw[0]), float(raw[1]), float(raw[2])]
@@ -159,7 +167,36 @@ def _normalize_origin_anchor(raw: Any) -> list[float]:
                 return vals
         except (TypeError, ValueError):
             pass
-    return [0.0, 0.0, 0.0]
+    return None
+
+
+def _normalize_origin_anchor(raw: Any) -> list[float]:
+    return _normalize_vec3f(raw) or [0.0, 0.0, 0.0]
+
+
+def _normalize_anchor_state(raw: Optional[dict[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "locked_anchor": None,
+        "editing": False,
+        "preview_anchor": None,
+        "snap_step": 1.0,
+    }
+    if not isinstance(raw, dict):
+        return out
+    if raw.get("locked_anchor") is not None:
+        out["locked_anchor"] = _normalize_vec3f(raw.get("locked_anchor"))
+    if "editing" in raw and raw["editing"] is not None:
+        out["editing"] = bool(raw["editing"])
+    if raw.get("preview_anchor") is not None:
+        out["preview_anchor"] = _normalize_vec3f(raw.get("preview_anchor"))
+    if "snap_step" in raw and raw["snap_step"] is not None:
+        try:
+            step = float(raw["snap_step"])
+            if step == step and step >= 0.0 and abs(step) != float("inf"):
+                out["snap_step"] = step
+        except (TypeError, ValueError):
+            pass
+    return out
 
 
 def _normalize_meshing_options(raw: Optional[dict[str, Any]]) -> dict[str, Any]:
@@ -201,11 +238,48 @@ def _normalize_target(raw: dict[str, Any]) -> dict[str, Any]:
     item = dict(raw)
     if "meshing_options" in item:
         item["meshing_options"] = _normalize_meshing_options(item["meshing_options"])
+    if "anchor" in item:
+        item["anchor"] = _normalize_anchor_state(item["anchor"])
+    else:
+        item["anchor"] = _normalize_anchor_state(None)
     return item
 
 
 def _normalize_event(raw: dict[str, Any]) -> Optional[dict[str, Any]]:
     mtype = raw.get("type")
+    if mtype == "draft_updated":
+        dim = str(raw.get("dimension") or "overworld")
+        raw_tid = raw.get("target_id")
+        target_id = str(raw_tid) if isinstance(raw_tid, str) and raw_tid else None
+        mn = raw.get("min")
+        mx = raw.get("max")
+        min_t = (
+            (int(mn[0]), int(mn[1]), int(mn[2]))
+            if isinstance(mn, list) and len(mn) == 3
+            else None
+        )
+        max_t = (
+            (int(mx[0]), int(mx[1]), int(mx[2]))
+            if isinstance(mx, list) and len(mx) == 3
+            else None
+        )
+        return {
+            "type": "draft_updated",
+            "revision": int(raw.get("revision") or 0),
+            "target_id": target_id,
+            "dimension": dim,
+            "min": min_t,
+            "max": max_t,
+            "meshing_options": _normalize_meshing_options(raw.get("meshing_options")),
+            "anchor": _normalize_anchor_state(raw.get("anchor")),
+        }
+    if mtype == "target_selected":
+        raw_tid = raw.get("target_id")
+        target_id = str(raw_tid) if isinstance(raw_tid, str) and raw_tid else None
+        return {
+            "type": "target_selected",
+            "target_id": target_id,
+        }
     if mtype in ("apply", "apply_and_close"):
         dim = str(raw.get("dimension") or "overworld")
         mn = raw.get("min")
@@ -235,7 +309,6 @@ def _spawn_kwargs() -> dict[str, Any]:
         "stderr": subprocess.PIPE,
     }
     if sys.platform == "win32":
-        # Suppress console window flash when launched from a GUI host such as Blender.
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         if creationflags:
             kwargs["creationflags"] = creationflags
@@ -243,10 +316,10 @@ def _spawn_kwargs() -> dict[str, Any]:
 
 
 class SelectorSession:
-    """Manages one live `mtk-selector` native process and its loopback JSONL TCP IPC channel.
+    """Manages one live `mtk-selector` native process and its zero-network OS local IPC channel.
 
     Host-agnostic by design: callers pump events on their own UI/main thread via
-    `poll_events()` and push status updates back via `send_status()`.
+    `poll_events()` and push state updates back via `send_state_sync()` / `send_status()`.
     """
 
     def __init__(
@@ -264,6 +337,7 @@ class SelectorSession:
         meshing_options: Optional[dict[str, Any]] = None,
         targets: Optional[Sequence[dict[str, Any]]] = None,
         active_target_id: Optional[str] = None,
+        ipc_server: Optional[Any] = None,
         binary: Optional[_PathLike] = None,
     ) -> None:
         self.world_dir = Path(world_dir).resolve()
@@ -278,20 +352,18 @@ class SelectorSession:
         self.meshing_options = _normalize_meshing_options(meshing_options)
         self.targets = [_normalize_target(t) for t in targets] if targets else []
         self.active_target_id = str(active_target_id) if active_target_id else None
+        self._ipc_server_override = ipc_server
         self._binary_override = binary
 
-        self._inbox: "queue.Queue[dict[str, Any]]" = queue.Queue()
         self._stderr_tail: "deque[str]" = deque(maxlen=64)
         self._stderr_lock = threading.Lock()
-        self._server_sock: Optional[socket.socket] = None
-        self._client_sock: Optional[socket.socket] = None
-        self._client_lock = threading.Lock()
+        self._ipc: Optional[Any] = None
         self._proc: Optional[subprocess.Popen[bytes]] = None
         self._binary_resolved: Optional[Path] = None
         self._closed = False
 
     def start(self) -> "SelectorSession":
-        """Starts the loopback IPC listener and spawns `mtk-selector --session-stdin`."""
+        """Starts the native OS local IPC server and spawns `mtk-selector --session-stdin`."""
         if self._proc is not None:
             return self
 
@@ -304,13 +376,12 @@ class SelectorSession:
         bin_path = _ensure_executable(raw_bin)
         self._binary_resolved = bin_path
 
-        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        srv.bind(("127.0.0.1", 0))
-        srv.listen(1)
-        srv.settimeout(0.5)
-        port = srv.getsockname()[1]
-        self._server_sock = srv
+        ipc = (
+            self._ipc_server_override
+            if self._ipc_server_override is not None
+            else _create_default_ipc_server()
+        )
+        self._ipc = ipc
 
         payload: dict[str, Any] = {
             "world_dir": str(self.world_dir),
@@ -318,7 +389,7 @@ class SelectorSession:
             "skin_cache_dir": str(self.skin_cache_dir) if self.skin_cache_dir else None,
             "dimension": self.dimension,
             "initial_selection": self.initial_selection,
-            "ipc_addr": f"127.0.0.1:{port}",
+            "ipc_url": str(ipc.url),
             "window_title": self.window_title,
             "translation_file": str(self.translation_file) if self.translation_file else None,
             "ui_scale": self.ui_scale,
@@ -338,11 +409,6 @@ class SelectorSession:
         with _SESSIONS_LOCK:
             _ACTIVE_SESSIONS.add(self)
 
-        threading.Thread(
-            target=self._ipc_loop,
-            name="libmtk-selector-ipc",
-            daemon=True,
-        ).start()
         threading.Thread(
             target=self._drain_stderr,
             name="libmtk-selector-stderr",
@@ -380,59 +446,21 @@ class SelectorSession:
             except OSError:
                 pass
 
-    def _ipc_loop(self) -> None:
-        srv = self._server_sock
-        if srv is None:
-            return
-        client: Optional[socket.socket] = None
-        while not self._closed:
-            if self._proc is not None and self._proc.poll() is not None:
-                break
-            try:
-                client, _ = srv.accept()
-                break
-            except socket.timeout:
-                continue
-            except OSError:
-                return
-
-        if client is None:
-            return
-
-        with self._client_lock:
-            if self._closed:
-                try:
-                    client.close()
-                except OSError:
-                    pass
-                return
-            self._client_sock = client
-
-        try:
-            with client.makefile("r", encoding="utf-8", errors="replace") as reader:
-                for raw_line in reader:
-                    line = raw_line.strip()
-                    if not line:
-                        continue
-                    try:
-                        parsed = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    if isinstance(parsed, dict):
-                        event = _normalize_event(parsed)
-                        if event is not None:
-                            self._inbox.put(event)
-        except OSError:
-            pass
-
     def poll_events(self) -> list[dict[str, Any]]:
-        """Drains all pending IPC events without blocking."""
+        """Drains all pending IPC control events without blocking."""
+        ipc = self._ipc
+        if ipc is None or self._closed:
+            return []
         events: list[dict[str, Any]] = []
-        while True:
+        for frame in ipc.poll():
             try:
-                events.append(self._inbox.get_nowait())
-            except queue.Empty:
-                break
+                parsed = json.loads(frame.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                continue
+            if isinstance(parsed, dict):
+                event = _normalize_event(parsed)
+                if event is not None:
+                    events.append(event)
         return events
 
     def send_status(self, *, busy: bool, message: str) -> bool:
@@ -445,31 +473,35 @@ class SelectorSession:
             }
         )
 
-    def send_targets(
+    def send_state_sync(
         self,
         targets: Sequence[dict[str, Any]],
         *,
+        revision: int = 0,
         active_target_id: Optional[str] = None,
     ) -> bool:
-        """Pushes the latest host target container list (and optional auto-bind ID) to `mtk-selector`."""
+        """Pushes an authoritative host state snapshot (targets, meshing options, draft bounds, anchor)."""
         return self._send_host_message(
             {
-                "type": "targets_updated",
+                "type": "state_sync",
+                "revision": int(revision),
                 "targets": [_normalize_target(t) for t in targets],
                 "active_target_id": str(active_target_id) if active_target_id else None,
             }
         )
 
+    def send_close(self) -> bool:
+        """Requests the running `mtk-selector` window to exit gracefully."""
+        return self._send_host_message({"type": "close"})
+
     def _send_host_message(self, payload: dict[str, Any]) -> bool:
-        with self._client_lock:
-            sock = self._client_sock
-        if sock is None:
+        ipc = self._ipc
+        if ipc is None or self._closed:
             return False
         try:
-            line = json.dumps(payload) + "\n"
-            sock.sendall(line.encode("utf-8"))
-            return True
-        except OSError:
+            data = json.dumps(payload).encode("utf-8")
+            return bool(ipc.send(data))
+        except Exception:
             return False
 
     def is_running(self) -> bool:
@@ -488,25 +520,18 @@ class SelectorSession:
             return "\n".join(self._stderr_tail)
 
     def close(self) -> None:
-        """Closes IPC sockets and terminates the `mtk-selector` child process if still running."""
+        """Closes the local IPC server and terminates the `mtk-selector` child process if running."""
         if self._closed:
             return
         self._closed = True
 
-        with self._client_lock:
-            if self._client_sock is not None:
-                try:
-                    self._client_sock.close()
-                except OSError:
-                    pass
-                self._client_sock = None
-
-        if self._server_sock is not None:
+        ipc = self._ipc
+        self._ipc = None
+        if ipc is not None:
             try:
-                self._server_sock.close()
-            except OSError:
+                ipc.close()
+            except Exception:
                 pass
-            self._server_sock = None
 
         proc = self._proc
         if proc is not None and proc.poll() is None:
@@ -548,6 +573,7 @@ def open_session(
     meshing_options: Optional[dict[str, Any]] = None,
     targets: Optional[Sequence[dict[str, Any]]] = None,
     active_target_id: Optional[str] = None,
+    ipc_server: Optional[Any] = None,
     binary: Optional[_PathLike] = None,
 ) -> SelectorSession:
     """Starts a new `mtk-selector` session and returns its live `SelectorSession` handle."""
@@ -564,6 +590,7 @@ def open_session(
         meshing_options=meshing_options,
         targets=targets,
         active_target_id=active_target_id,
+        ipc_server=ipc_server,
         binary=binary,
     )
     return session.start()

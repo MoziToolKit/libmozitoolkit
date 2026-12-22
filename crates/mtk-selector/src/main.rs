@@ -69,7 +69,7 @@ struct CliArgs {
     /// Standalone mode: initial dimension (`overworld`, `the_nether`, `the_end`).
     #[arg(long)]
     dimension: Option<String>,
-    /// Optional host loopback TCP IPC endpoint (`127.0.0.1:<port>`).
+    /// Optional host OS local IPC endpoint URL (`ipc://...`).
     #[arg(long)]
     ipc: Option<String>,
     /// Optional external JSON translation file (`{ "key": "translated text" }`).
@@ -110,7 +110,7 @@ fn load_session_config(args: CliArgs) -> Result<SessionConfig, String> {
         cfg.dimension = Some(dim);
     }
     if let Some(ipc) = args.ipc {
-        cfg.ipc_addr = Some(ipc);
+        cfg.ipc_url = Some(ipc);
     }
     if let Some(tr_file) = args.translation_file {
         cfg.translation_file = Some(tr_file);
@@ -156,6 +156,7 @@ struct SelectorApp {
     last_scroll_depth: Option<((f32, f32), Instant)>,
     start_time: Instant,
     last_frame_time: Instant,
+    last_draft_emit: Instant,
     last_preview_flags: PreviewRemeshFlags,
 }
 
@@ -211,9 +212,9 @@ impl SelectorApp {
             };
 
         let ipc = config
-            .ipc_addr
+            .ipc_url
             .as_deref()
-            .and_then(|addr| IpcBridge::connect(addr).ok());
+            .and_then(|url| IpcBridge::connect(url).ok());
 
         let mut assets = SelectorAssets::load_from_cache(config.cache_path.as_deref());
         let state = SelectorState::new(
@@ -268,6 +269,7 @@ impl SelectorApp {
             last_scroll_depth: None,
             start_time: Instant::now(),
             last_frame_time: Instant::now(),
+            last_draft_emit: Instant::now(),
             last_preview_flags: initial_preview_flags,
         })
     }
@@ -523,6 +525,7 @@ impl SelectorApp {
                             max: sel.max,
                             meshing_options,
                         });
+                        ipc.close();
                     } else if let Ok(line) = serde_json::to_string(sel) {
                         println!("{line}");
                     }
@@ -532,6 +535,7 @@ impl SelectorApp {
             UiAction::Cancel => {
                 if let Some(ref ipc) = self.ipc {
                     ipc.send(SelectorMessage::Cancel);
+                    ipc.close();
                 }
                 self.state.should_close = true;
             }
@@ -568,8 +572,16 @@ impl SelectorApp {
                 }
             }
             UiAction::SelectTarget(target_id) => {
+                let prev_id = self.state.bound_target_id.clone();
                 if let Some(sel) = self.state.select_target(target_id) {
                     self.camera.animate_frame_box(&sel);
+                }
+                if self.state.bound_target_id != prev_id {
+                    if let Some(ref ipc) = self.ipc {
+                        ipc.send(SelectorMessage::TargetSelected {
+                            target_id: self.state.bound_target_id.clone(),
+                        });
+                    }
                 }
             }
             UiAction::LoadTargetBounds => {
@@ -597,11 +609,13 @@ impl SelectorApp {
                         self.state.host_busy = busy;
                         self.state.status_message = message;
                     }
-                    HostMessage::TargetsUpdated {
+                    HostMessage::StateSync {
+                        revision,
                         targets,
                         active_target_id,
                     } => {
-                        self.state.update_targets(targets, active_target_id);
+                        self.state
+                            .apply_host_state_sync(revision, targets, active_target_id);
                     }
                     HostMessage::Close => {
                         self.state.should_close = true;
@@ -775,6 +789,23 @@ impl SelectorApp {
         }
 
         self.handle_ui_action(pending_action);
+
+        // Push local control-plane draft changes back to host in real time (throttled during
+        // continuous drags, immediate on discrete option clicks / drag completion).
+        if !self.state.should_close {
+            if let Some(ref ipc) = self.ipc {
+                let is_dragging =
+                    self.state.active_drag.is_some() || self.state.box_create.is_some();
+                let can_emit = !is_dragging || self.last_draft_emit.elapsed().as_millis() >= 33;
+                if can_emit {
+                    if let Some(draft_msg) = self.state.take_outgoing_draft_update() {
+                        ipc.send(draft_msg);
+                        self.last_draft_emit = Instant::now();
+                    }
+                }
+            }
+        }
+
         if self.state.should_close {
             event_loop.exit();
         }
@@ -859,6 +890,7 @@ impl ApplicationHandler for SelectorApp {
             WindowEvent::CloseRequested => {
                 if let Some(ref ipc) = self.ipc {
                     ipc.send(SelectorMessage::Cancel);
+                    ipc.close();
                 }
                 event_loop.exit();
             }

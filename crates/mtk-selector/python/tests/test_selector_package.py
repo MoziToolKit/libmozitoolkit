@@ -1,4 +1,4 @@
-"""Unit and real-process IPC tests for the `libmtk_selector` Python wrapper."""
+"""Unit and real-process OS local IPC tests for the `libmtk_selector` Python wrapper."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ import libmtk_selector  # noqa: E402
 
 
 def _make_fake_selector_script(tmp_path: Path, body: str, *, executable: bool = True) -> Path:
-    """Creates a real executable child process that speaks the `mtk-selector` IPC protocol."""
+    """Creates a real executable child process that speaks the `mtk-selector` OS local IPC protocol."""
     if sys.platform == "win32":
         py_path = tmp_path / "fake_selector_impl.py"
         py_path.write_text(textwrap.dedent(body), encoding="utf-8")
@@ -46,7 +46,7 @@ def test_public_api_surface_is_minimal_and_consistent():
         "version",
     ]
     assert isinstance(libmtk_selector.api_version(), int)
-    assert libmtk_selector.api_version() >= 1
+    assert libmtk_selector.api_version() >= 7
     assert libmtk_selector.version() == libmtk_selector.__version__
     assert len(libmtk_selector.version()) > 0
 
@@ -61,23 +61,22 @@ def test_binary_path_override_and_env(tmp_path, monkeypatch):
     assert libmtk_selector.is_available(override=tmp_path / "missing") is False
 
     monkeypatch.setenv("MTK_SELECTOR_BIN", str(fake_bin))
-    # Only checks MTK_SELECTOR_BIN if wheel `_bin/` does not exist (source checkout).
     resolved = libmtk_selector.binary_path()
     assert resolved is not None
     assert resolved.is_file()
 
 
-def test_real_process_ipc_roundtrip_and_stderr_drain(tmp_path):
-    """Spawns a real child process over loopback TCP JSONL and verifies bidirectional IPC + stderr."""
-    # Emit >128 KB to stderr (larger than default 64 KB OS pipe buffer) to guarantee
-    # `_drain_stderr` prevents child deadlock while preserving tail diagnostics.
+def test_real_process_local_ipc_roundtrip_and_stderr_drain(tmp_path):
+    """Spawns a real child process over OS local IPC (`ipc://`) and verifies bidirectional framing."""
     fake_bin = _make_fake_selector_script(
         tmp_path,
         """
-        import json, socket, sys, time
+        import json, sys, time
+        import libmtk_py
 
         assert "--session-stdin" in sys.argv
         cfg = json.loads(sys.stdin.read())
+        assert cfg["ipc_url"].startswith("ipc://")
         assert cfg["dimension"] == "nether"
         assert cfg["initial_selection"] == [1, 2, 3, 10, 20, 30]
         assert cfg["translation_file"].endswith("zh_HANS.json")
@@ -105,6 +104,12 @@ def test_real_process_ipc_roundtrip_and_stderr_drain(tmp_path):
                     "smooth_biome_blend": True,
                     "enable_greedy_meshing": True,
                 },
+                "anchor": {
+                    "locked_anchor": None,
+                    "editing": False,
+                    "preview_anchor": None,
+                    "snap_step": 1.0,
+                },
             }
         ]
         assert cfg["active_target_id"] == "uuid-1"
@@ -114,9 +119,35 @@ def test_real_process_ipc_roundtrip_and_stderr_drain(tmp_path):
             sys.stderr.write(f"diag-line-{i:04d} " + ("x" * 64) + "\\n")
         sys.stderr.flush()
 
-        host, port_str = cfg["ipc_addr"].split(":")
-        with socket.create_connection((host, int(port_str)), timeout=5.0) as sock:
-            sock.sendall((json.dumps({
+        with libmtk_py.unstable.testing.LocalIpcClient(cfg["ipc_url"]) as client:
+            client.send(json.dumps({
+                "type": "draft_updated",
+                "revision": 1,
+                "target_id": "uuid-1",
+                "dimension": "nether",
+                "min": [1, 2, 3],
+                "max": [11, 22, 33],
+                "meshing_options": {
+                    "weld_mode": "per_vertex",
+                    "region_chunks": 8,
+                    "enable_ao": False,
+                    "mesh_fluids": False,
+                    "origin_mode": "manual",
+                    "origin_anchor": [12.5, 64.0, -8.0],
+                    "enable_ctm": False,
+                    "enable_animated_textures": False,
+                    "smooth_biome_blend": False,
+                    "enable_greedy_meshing": False,
+                },
+                "anchor": {
+                    "locked_anchor": [12.5, 64.0, -8.0],
+                    "editing": True,
+                    "preview_anchor": [14.0, 64.0, -6.0],
+                    "snap_step": 0.5,
+                },
+            }).encode("utf-8"))
+
+            client.send(json.dumps({
                 "type": "apply",
                 "target_id": "uuid-1",
                 "dimension": "nether",
@@ -134,22 +165,23 @@ def test_real_process_ipc_roundtrip_and_stderr_drain(tmp_path):
                     "smooth_biome_blend": False,
                     "enable_greedy_meshing": False,
                 },
-            }) + "\\n").encode("utf-8"))
+            }).encode("utf-8"))
 
-            with sock.makefile("r", encoding="utf-8") as reader:
-                status_line = reader.readline()
-                status = json.loads(status_line)
-                assert status["type"] == "sync_status"
-                assert status["busy"] is False
-                assert status["message"] == "Synced OK"
+            got = []
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline and len(got) < 2:
+                for raw in client.poll():
+                    got.append(json.loads(raw.decode("utf-8")))
+                if len(got) < 2:
+                    time.sleep(0.01)
+            assert len(got) == 2
+            assert got[0] == {"type": "sync_status", "busy": False, "message": "Synced OK"}
+            assert got[1]["type"] == "state_sync"
+            assert got[1]["revision"] == 42
+            assert got[1]["active_target_id"] == "uuid-2"
+            assert len(got[1]["targets"]) == 1
 
-                targets_line = reader.readline()
-                tmsg = json.loads(targets_line)
-                assert tmsg["type"] == "targets_updated"
-                assert tmsg["active_target_id"] == "uuid-2"
-                assert len(tmsg["targets"]) == 1
-
-            sock.sendall((json.dumps({
+            client.send(json.dumps({
                 "type": "apply_and_close",
                 "target_id": None,
                 "dimension": "the_end",
@@ -159,9 +191,9 @@ def test_real_process_ipc_roundtrip_and_stderr_drain(tmp_path):
                     "weld_mode": "manifold",
                     "region_chunks": 0,
                 },
-            }) + "\\n").encode("utf-8"))
+            }).encode("utf-8"))
         """,
-        executable=False,  # Also exercises POSIX +x self-healing!
+        executable=False,
     )
 
     if os.name != "nt":
@@ -199,16 +231,41 @@ def test_real_process_ipc_roundtrip_and_stderr_drain(tmp_path):
         binary=fake_bin,
     )
     try:
-        # Wait for first `apply` event
         first_events = []
         deadline = time.monotonic() + 10.0
-        while time.monotonic() < deadline and not first_events:
-            first_events = session.poll_events()
-            if not first_events:
+        while time.monotonic() < deadline and len(first_events) < 2:
+            first_events.extend(session.poll_events())
+            if len(first_events) < 2:
                 time.sleep(0.02)
 
-        assert len(first_events) == 1
+        assert len(first_events) == 2
         assert first_events[0] == {
+            "type": "draft_updated",
+            "revision": 1,
+            "target_id": "uuid-1",
+            "dimension": "nether",
+            "min": (1, 2, 3),
+            "max": (11, 22, 33),
+            "meshing_options": {
+                "weld_mode": "per_vertex",
+                "region_chunks": 8,
+                "enable_ao": False,
+                "mesh_fluids": False,
+                "origin_mode": "manual",
+                "origin_anchor": [12.5, 64.0, -8.0],
+                "enable_ctm": False,
+                "enable_animated_textures": False,
+                "smooth_biome_blend": False,
+                "enable_greedy_meshing": False,
+            },
+            "anchor": {
+                "locked_anchor": [12.5, 64.0, -8.0],
+                "editing": True,
+                "preview_anchor": [14.0, 64.0, -6.0],
+                "snap_step": 0.5,
+            },
+        }
+        assert first_events[1] == {
             "type": "apply",
             "close_after": False,
             "target_id": "uuid-1",
@@ -231,7 +288,7 @@ def test_real_process_ipc_roundtrip_and_stderr_drain(tmp_path):
 
         assert session.send_status(busy=False, message="Synced OK") is True
         assert (
-            session.send_targets(
+            session.send_state_sync(
                 [
                     {
                         "id": "uuid-2",
@@ -241,12 +298,12 @@ def test_real_process_ipc_roundtrip_and_stderr_drain(tmp_path):
                         "max": [11, 22, 33],
                     }
                 ],
+                revision=42,
                 active_target_id="uuid-2",
             )
             is True
         )
 
-        # Wait for `apply_and_close`
         second_events = []
         deadline = time.monotonic() + 10.0
         while time.monotonic() < deadline and not second_events:
@@ -276,7 +333,6 @@ def test_real_process_ipc_roundtrip_and_stderr_drain(tmp_path):
             },
         }
 
-        # Wait for clean process exit
         deadline = time.monotonic() + 5.0
         while time.monotonic() < deadline and session.exit_code() is None:
             time.sleep(0.02)

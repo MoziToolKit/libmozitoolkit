@@ -11,6 +11,7 @@ description = "Native WebSocket Live Sync client, binary network protocol codecs
 [dependencies]
 mtk-core = { workspace = true }
 mtk-cull = { workspace = true }
+mtk-ipc = { workspace = true }
 mtk-model = { workspace = true }
 mtk-save = { workspace = true }
 mtk-voxel-storage = { workspace = true }
@@ -26,9 +27,6 @@ crossbeam-channel = { workspace = true }
 url = { workspace = true }
 xxhash-rust = { workspace = true }
 zstd = { workspace = true }
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true }
 
 [features]
 default = ["serde"]

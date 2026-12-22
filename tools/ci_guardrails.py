@@ -45,6 +45,7 @@ ALLOWED_ROOT_EXPORTS = {
     "mtk-model": set(),
     "mtk-voxel-storage": set(),
     "mtk-voxel": set(),
+    "mtk-ipc": set(),
     "mtk-sync": set(),
     "mtk-resource": set(),
     "mtk-ctm": set(),
@@ -584,9 +585,11 @@ _INTERNAL_DEP_WHITELIST = {
         "mtk-voxel-storage",
     },
     "mtk-save": {"mtk-core", "mtk-model", "mtk-voxel-storage"},
+    "mtk-ipc": set(),
     "mtk-sync": {
         "mtk-core",
         "mtk-cull",
+        "mtk-ipc",
         "mtk-model",
         "mtk-save",  # Protocol v7 client-side SSOT NBT decoding (`decode_block_entity_nbt`)
         "mtk-voxel",

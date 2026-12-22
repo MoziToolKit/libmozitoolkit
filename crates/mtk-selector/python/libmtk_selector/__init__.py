@@ -1,4 +1,4 @@
-"""Host-agnostic Python launcher and IPC client for the `mtk-selector` 3D save selector."""
+"""Host-agnostic Python launcher and zero-network local IPC client for `mtk-selector`."""
 
 from ._session import (
     SelectorSession,
@@ -18,7 +18,11 @@ from ._version import __version__
 #     `open_session`, `targets`, and `apply` / `apply_and_close` events.
 # v6: replaced `origin_centered` in `meshing_options` with explicit `origin_mode`
 #     ("bottom_center" | "manual" | "world_origin") and `origin_anchor` ([x, y, z]).
-_API_VERSION = 6
+# v7: migrated transport from loopback TCP JSONL to zero-network OS local IPC (`mtk-ipc` via
+#     `libmtk_py.LocalIpcServer`, `ipc_url`), replaced `send_targets` with revisioned
+#     `send_state_sync`, and added bidirectional real-time `draft_updated`, `target_selected`,
+#     and per-container `anchor` sync events.
+_API_VERSION = 7
 
 
 def api_version() -> int:

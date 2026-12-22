@@ -39,7 +39,7 @@ flowchart LR
     ImportOp --> Bridge
     SavePanel --> Bridge
     Bridge -- "stdin JSON (world, cache, box, theme, ipc)" --> Proto
-    Bridge <-- "本地 TCP/IPC JSONL (Apply / Confirm / Cancel)" --> Proto
+    Bridge <-- "零网络本地 IPC (mtk-ipc: StateSync / DraftUpdated / Apply / Cancel)" --> Proto
     Disk --> Stream
     Stream --> Render
     State --> Render
@@ -100,15 +100,18 @@ flowchart LR
 ### 3.5 主题透传与 IPC 通信协议
 - **启动输入（`SessionConfig` JSON）**：
   - 通过 `--session-file <path>` 或 `--session-stdin` 传入，也可通过独立 CLI 参数 `--world <dir> --cache <path>` 直接运行。
-  - 包含：`world_dir`, `cache_path`, `skin_cache_dir`, `dimension`, `initial_selection` (`Option<[i32; 6]>`), `ipc_addr` (`Option<String>`), `translation_file` (`Option<PathBuf>`), `ui_scale`, `theme` (`ThemePalette`), `meshing_options` (`MeshingOptions`), `targets` (`Vec<TargetContainer>`), `active_target_id`。
-- **IPC 消息（JSON Lines over Localhost TCP）**：
+  - 包含：`world_dir`, `cache_path`, `skin_cache_dir`, `dimension`, `initial_selection` (`Option<[i32; 6]>`), `ipc_url` (`Option<String>`，`ipc://...` 本地 UDS / Windows Named Pipe 端点), `translation_file` (`Option<PathBuf>`), `ui_scale`, `theme` (`ThemePalette`), `meshing_options` (`MeshingOptions`), `targets` (`Vec<TargetContainer>`), `active_target_id`。
+- **IPC 消息（零网络 OS 本地 IPC：`mtk-ipc` 长度前缀 UTF-8 JSON 帧，macOS/Linux UDS + Windows Named Pipe）**：
   - Selector → Host：
+    - `{"type":"draft_updated","revision":1,"target_id":null|"<save_uuid>","dimension":"overworld","min":[...],"max":[...],"meshing_options":{...},"anchor":{...}}`（实时双向同步网格/着色设置、选区草稿与锚点状态回宿主面板，不触发 `.mca` 重建）
+    - `{"type":"target_selected","target_id":null|"<save_uuid>"}`（在 3D Selector 中切换绑定目标容器）
     - `{"type":"apply","target_id":null|"<save_uuid>","dimension":"overworld","min":[...],"max":[...],"meshing_options":{...}}`（`target_id = null` 时新建容器并自动绑定；`Some(uuid)` 时原地更新对应容器的选区边界与网格/着色参数，窗口保持开启）
     - `{"type":"apply_and_close","target_id":null|"<save_uuid>","dimension":"overworld","min":[...],"max":[...],"meshing_options":{...}}`（新建或更新容器并关闭窗口）
     - `{"type":"cancel"}`（用户取消，无副作用关闭）
-  - Host → Selector（双向状态同步）：
+  - Host → Selector（双向实时状态同步）：
     - `{"type":"sync_status","busy":true|false,"message":"..."}`（用于同步期间在主按钮上显示状态反馈）
-    - `{"type":"targets_updated","targets":[...],"active_target_id":null|"<save_uuid>"}`（Blender 场景内同存档容器增/删/改名或异步新建容器落地后实时推送，每个容器携带独立 `meshing_options`；下拉切换容器立即自动切至目标选区与参数，其他同维度容器在视口中显示为灰色参考框）
+    - `{"type":"state_sync","revision":1,"targets":[...],"active_target_id":null|"<save_uuid>"}`（Blender 场景内同存档容器增/删/改名、面板参数/边界修改或锚点 Helper 变化后实时事件推送，带单调修订号防回声；每个容器携带独立 `meshing_options` 与 `anchor` 状态，已绑定容器立即同步至侧栏与 3D 视口，其他同维度容器在视口中显示为灰色参考框）
+    - `{"type":"close"}`（宿主请求优雅退出）
 
 ---
 
@@ -132,7 +135,7 @@ crates/mtk-selector/
 ├── Cargo.toml
 └── src/
     ├── main.rs            # CLI / stdin JSON 解析与运行入口
-    ├── protocol.rs        # SessionConfig、ThemePalette、IPC JSONL 协议
+    ├── protocol.rs        # SessionConfig、ThemePalette、基于 mtk-ipc 的双向控制面协议
     ├── state/
     │   ├── mod.rs         # SelectorAppState（选区、维度、视图模式、未知方块统计）
     │   ├── history.rs     # SelectionHistory (Undo / Redo / Reset)
@@ -155,6 +158,6 @@ crates/mtk-selector/
 
 - 纯逻辑模块（`protocol`, `state`, `camera`, `ui/theme`）零 GPU 依赖，在无头 CI 环境下执行 `cargo test -p mtk-selector` 全量通过。
 - **Wheel 打包与分发（`libmtk_selector`）**：
-  - Python 宿主无关封装位于 `crates/mtk-selector/python/libmtk_selector/`，产出 `py3-none-<platform>` 平台 wheel（将原生 `mtk-selector[.exe]` 内嵌在 `libmtk_selector/_bin/` 内，自动处理 Unix `+x` 权限自愈、Windows `CREATE_NO_WINDOW`、stderr 环形排空防死锁与 loopback JSONL TCP IPC）。
+  - Python 宿主无关封装位于 `crates/mtk-selector/python/libmtk_selector/`，产出 `py3-none-<platform>` 平台 wheel（将原生 `mtk-selector[.exe]` 内嵌在 `libmtk_selector/_bin/` 内，自动处理 Unix `+x` 权限自愈、Windows `CREATE_NO_WINDOW`、stderr 环形排空防死锁，并通过 `libmtk_py.LocalIpcServer` 走零网络 OS 本地 IPC 通信）。
   - 统一由 `python3 tools/build_wheels.py`（或 `--selector-only`）与 6 平台发布矩阵（`.github/workflows/wheels-release.yml`）同步打标发布，随 `libmtk_py`、`libmtk_blender_dna` 一并打入 Blender Extension 各平台包并由 `build_info.json` 锁定版本。
   - 日常开发态通过 `cargo build-selector` 编译并由 `../MoziToolKit/dev/loader.py` 直挂 `crates/mtk-selector/python/` 与 `../MoziToolKit/dev/bin/mtk-selector` 软链，即改即测。

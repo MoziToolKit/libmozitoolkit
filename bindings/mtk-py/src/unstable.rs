@@ -6,6 +6,7 @@
 use pyo3::prelude::*;
 
 use crate::attributes;
+use crate::ipc::PyLocalIpcClient;
 use crate::model::{PyBakedModelDatabase, PyModelBaker};
 use crate::resource::PyAssetCache;
 use crate::texture::{PyAtlasBuilder, PyBakedAtlas};
@@ -286,6 +287,7 @@ pub fn register_submodule(py: Python<'_>, parent_module: &Bound<'_, PyModule>) -
 
     // Test-only classes.
     sub.add_class::<PyAtlasBuilder>()?;
+    sub.add_class::<PyLocalIpcClient>()?;
     sub.add_class::<PyModelBaker>()?;
 
     // Split / UV / fluid / texture analyzers.

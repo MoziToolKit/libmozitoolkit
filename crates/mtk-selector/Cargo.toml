@@ -20,6 +20,7 @@ mtk-block-entity-textures = { workspace = true }
 mtk-core = { workspace = true }
 mtk-ctm = { workspace = true }
 mtk-cull = { workspace = true }
+mtk-ipc = { workspace = true }
 mtk-material = { workspace = true }
 mtk-model = { workspace = true }
 mtk-package = { workspace = true }

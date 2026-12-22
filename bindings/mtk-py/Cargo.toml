@@ -23,6 +23,7 @@ mtk-texture = { workspace = true }
 mtk-material = { workspace = true }
 mtk-voxel-storage = { workspace = true }
 mtk-voxel = { workspace = true }
+mtk-ipc = { workspace = true }
 mtk-sync = { workspace = true }
 mtk-save = { workspace = true }
 mtk-package = { workspace = true }
