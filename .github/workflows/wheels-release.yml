@@ -160,11 +160,12 @@ jobs:
             targets: aarch64-pc-windows-msvc
             rust_targets: aarch64-pc-windows-msvc
             platform_id: windows-arm64
-          # Single Apple Silicon runner builds both arm64 and x64 (cross-compiled),
-          # sharing host proc-macro/build-script cache and halving macOS runner queue pressure.
-          - os: macos-latest
-            targets: aarch64-apple-darwin x86_64-apple-darwin
-            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
+          # Single macOS Intel runner builds both x64 (native) and arm64 (cross-compiled),
+          # sharing host proc-macro/build-script cache and avoiding GitHub's congested
+          # macOS arm64 runner pool capacity timeouts.
+          - os: macos-26-intel
+            targets: x86_64-apple-darwin aarch64-apple-darwin
+            rust_targets: x86_64-apple-darwin,aarch64-apple-darwin
             platform_id: macos
 
     steps:

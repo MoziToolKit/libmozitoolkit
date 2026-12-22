@@ -140,10 +140,16 @@ jobs:
   test-windows:
     name: Test (Windows)
     runs-on: windows-latest
+    env:
+      # LLVM lld-link (pre-installed on windows-latest) links the 100+ test binaries
+      # substantially faster than MSVC link.exe.
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: lld-link
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: win-ci-fast-lld
       # PyO3's `auto-initialize` test dependency links against a real Python.
       - uses: actions/setup-python@v5
         with:
@@ -151,15 +157,18 @@ jobs:
       - name: Install cargo-nextest
         uses: taiki-e/install-action@nextest
       # Asset-dependent tests resolve vendored `mtk-testkit` fixtures and skip
-      # gracefully when the real Minecraft pack is unavailable.
+      # gracefully when the real Minecraft pack is unavailable. Using `ci-fast`
+      # (workspace opt-level=0, debug=0; deps stay opt-level=3) avoids PDB bloat
+      # and -O2 codegen overhead on fixture-only tests while keeping full native
+      # workspace test coverage (mtk-wasm is covered by `wasm` and Linux `test`).
       - name: cargo nextest run --workspace
-        run: cargo nextest run --workspace --no-fail-fast
+        run: cargo nextest run --workspace --exclude mtk-wasm --cargo-profile ci-fast --no-fail-fast
       - name: cargo test --workspace --doc
-        run: cargo test --workspace --doc --no-fail-fast
+        run: cargo test --workspace --exclude mtk-wasm --doc --profile ci-fast --no-fail-fast
       - name: Smoke check JNI dynamic library (Windows)
         run: |
-          cargo build -p mtk-jni --release
-          if (-not (Test-Path target/release/mtk_jni.dll)) { throw "mtk_jni.dll not found" }
+          cargo build -p mtk-jni --profile ci-fast
+          if (-not (Test-Path target/ci-fast/mtk_jni.dll)) { throw "mtk_jni.dll not found" }
 
   wasm:
     name: WASM build & smoke

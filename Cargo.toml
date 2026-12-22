@@ -127,34 +127,42 @@ strip = true
 [profile.dev.package."*"]
 opt-level = 3
 
-# Optimize hot geometry/texture/save workspace crates in `dev`/`test` builds so
+# Optimize hot geometry/texture/save workspace crates in `test` builds so
 # real-pack integration tests (OBJ baking, atlasing, save streaming) run at near-release
 # speed instead of spending 3+ minutes at opt-level 0.
-[profile.dev.package.mtk-core]
+[profile.test.package.mtk-core]
 opt-level = 2
-[profile.dev.package.mtk-cull]
+[profile.test.package.mtk-cull]
 opt-level = 2
-[profile.dev.package.mtk-model]
+[profile.test.package.mtk-model]
 opt-level = 2
-[profile.dev.package.mtk-voxel-storage]
+[profile.test.package.mtk-voxel-storage]
 opt-level = 2
-[profile.dev.package.mtk-voxel]
+[profile.test.package.mtk-voxel]
 opt-level = 2
-[profile.dev.package.mtk-resource]
+[profile.test.package.mtk-resource]
 opt-level = 2
-[profile.dev.package.mtk-ctm]
+[profile.test.package.mtk-ctm]
 opt-level = 2
-[profile.dev.package.mtk-texture]
+[profile.test.package.mtk-texture]
 opt-level = 2
-[profile.dev.package.mtk-material]
+[profile.test.package.mtk-material]
 opt-level = 2
-[profile.dev.package.mtk-save]
+[profile.test.package.mtk-save]
 opt-level = 2
-[profile.dev.package.mtk-package]
+[profile.test.package.mtk-package]
 opt-level = 2
-[profile.dev.package.mtk-block-entity-textures]
+[profile.test.package.mtk-block-entity-textures]
 opt-level = 2
-[profile.dev.package.mtk-ipc]
+[profile.test.package.mtk-ipc]
 opt-level = 2
-[profile.dev.package.libmtk]
+[profile.test.package.libmtk]
 opt-level = 2
+
+# Fast CI profile for fixture-only Windows tests (no real Minecraft packs):
+# inherits third-party `opt-level = 3` from `dev`, keeps workspace crates at
+# `opt-level = 0`, and disables PDB debuginfo to slash MSVC compile/link time.
+[profile.ci-fast]
+inherits = "dev"
+opt-level = 0
+debug = 0
