@@ -105,6 +105,7 @@ flowchart LR
   - Selector → Host：
     - `{"type":"draft_updated","revision":1,"target_id":null|"<save_uuid>","dimension":"overworld","min":[...],"max":[...],"meshing_options":{...},"anchor":{...}}`（实时双向同步网格/着色设置、选区草稿与锚点状态回宿主面板，不触发 `.mca` 重建）
     - `{"type":"target_selected","target_id":null|"<save_uuid>"}`（在 3D Selector 中切换绑定目标容器）
+    - `{"type":"commit_anchor","target_id":"<save_uuid>","anchor_mc":[x,y,z],"compensate_in_place":true}`（将新世界锚点即时应用为容器本地原点，零 `.mca` 重建）
     - `{"type":"apply","target_id":null|"<save_uuid>","dimension":"overworld","min":[...],"max":[...],"meshing_options":{...}}`（`target_id = null` 时新建容器并自动绑定；`Some(uuid)` 时原地更新对应容器的选区边界与网格/着色参数，窗口保持开启）
     - `{"type":"apply_and_close","target_id":null|"<save_uuid>","dimension":"overworld","min":[...],"max":[...],"meshing_options":{...}}`（新建或更新容器并关闭窗口）
     - `{"type":"cancel"}`（用户取消，无副作用关闭）

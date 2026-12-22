@@ -22,7 +22,9 @@ from ._version import __version__
 #     `libmtk_py.LocalIpcServer`, `ipc_url`), replaced `send_targets` with revisioned
 #     `send_state_sync`, and added bidirectional real-time `draft_updated`, `target_selected`,
 #     and per-container `anchor` sync events.
-_API_VERSION = 7
+# v8: added `commit_anchor` event (`SelectorMessage::CommitAnchor`) for lightweight in-place
+#     world-anchor recentering directly from 3D Selector.
+_API_VERSION = 8
 
 
 def api_version() -> int:

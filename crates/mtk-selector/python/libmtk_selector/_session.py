@@ -280,6 +280,18 @@ def _normalize_event(raw: dict[str, Any]) -> Optional[dict[str, Any]]:
             "type": "target_selected",
             "target_id": target_id,
         }
+    if mtype == "commit_anchor":
+        raw_tid = raw.get("target_id")
+        target_id = str(raw_tid) if isinstance(raw_tid, str) and raw_tid else None
+        anchor_mc = _normalize_vec3f(raw.get("anchor_mc"))
+        if target_id is None or anchor_mc is None:
+            return None
+        return {
+            "type": "commit_anchor",
+            "target_id": target_id,
+            "anchor_mc": (anchor_mc[0], anchor_mc[1], anchor_mc[2]),
+            "compensate_in_place": bool(raw.get("compensate_in_place", True)),
+        }
     if mtype in ("apply", "apply_and_close"):
         dim = str(raw.get("dimension") or "overworld")
         mn = raw.get("min")

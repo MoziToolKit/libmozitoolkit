@@ -15,7 +15,7 @@ use winit::window::Window;
 
 use crate::camera::SelectorCamera;
 use crate::state::{SelectorState, ViewMode};
-use gizmo_pass::GizmoPass;
+use gizmo_pass::{AnchorVisual, GizmoPass};
 use oit::{DepthPeelOit, PEEL_LAYERS};
 use voxel_pass::{CameraUniform, VoxelPass};
 
@@ -555,6 +555,17 @@ impl SelectorRenderer {
             y_clip,
         );
         let logical_h = (self.config.height as f32) / pixels_per_point.max(1.0);
+        let anchor_visual = if state.show_anchor_gizmo || state.anchor.editing {
+            state.effective_anchor_mc().map(|pos| AnchorVisual {
+                active_pos: glam::Vec3::from_array(pos),
+                locked_pos: state.anchor.locked_anchor.map(glam::Vec3::from_array),
+                editing: state.anchor.editing,
+                hovered: state.hovered_anchor_handle,
+                active_handle: state.active_anchor_drag.as_ref().map(|d| d.handle),
+            })
+        } else {
+            None
+        };
 
         // Pass 1A: Opaque + Cutout Voxels (populates color + authoritative `self.depth_view`).
         {
@@ -601,6 +612,7 @@ impl SelectorRenderer {
                     &state.config.theme,
                     state.hovered_handle,
                     state.active_drag.as_ref().map(|d| d.handle),
+                    anchor_visual,
                     state.hovered_block,
                 );
             }
@@ -684,6 +696,7 @@ impl SelectorRenderer {
                 &state.config.theme,
                 state.hovered_handle,
                 state.active_drag.as_ref().map(|d| d.handle),
+                anchor_visual,
                 state.hovered_block,
             );
         }

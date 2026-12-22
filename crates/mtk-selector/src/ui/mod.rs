@@ -26,6 +26,8 @@ pub enum UiAction {
     LoadYefira,
     SelectTarget(Option<String>),
     LoadTargetBounds,
+    CommitAnchor,
+    CancelAnchorEdit,
 }
 
 /// Draws the entire egui overlay (top bar, side inspector, bottom status bar) and returns any action.

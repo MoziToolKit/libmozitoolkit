@@ -32,7 +32,10 @@ use chunk_stream::{
 };
 use protocol::{HostMessage, IpcBridge, SelectionBox, SelectorMessage, SessionConfig};
 use render::SelectorRenderer;
-use state::gizmo::{begin_drag, pick_gizmo_handle, ray_intersect_plane, update_drag};
+use state::gizmo::{
+    begin_anchor_drag, begin_drag, pick_anchor_handle_with_dist, pick_gizmo_handle_with_dist,
+    ray_intersect_plane, update_anchor_drag, update_drag, AnchorHandle, GizmoHandle,
+};
 use state::{BoxCreateDrag, SelectorState, ViewMode};
 use ui::UiAction;
 
@@ -355,22 +358,65 @@ impl SelectorApp {
         self.camera.zoom_at_ndc(factor, ndc_x, ndc_y, aspect);
     }
 
-    fn pick_current_gizmo(&self) -> Option<state::gizmo::GizmoHandle> {
-        let sel = self.state.effective_selection()?;
-        let renderer = self.renderer.as_ref()?;
+    /// Picks the closest interactive viewport gizmo handle (World Anchor or Selection Box).
+    /// When the user is actively editing a container's World Anchor, gives a small screen-space
+    /// tie-break advantage to the Anchor Gizmo so grabbing it near the box center feels effortless.
+    fn pick_current_gizmos(&self) -> (Option<GizmoHandle>, Option<AnchorHandle>) {
+        let Some(renderer) = self.renderer.as_ref() else {
+            return (None, None);
+        };
         let (w, h) = renderer.size();
         if w == 0 || h == 0 {
-            return None;
+            return (None, None);
         }
-        pick_gizmo_handle(
-            Vec2::new(self.cursor_pos.0, self.cursor_pos.1),
-            w as f32,
-            h as f32,
-            self.scale_factor(),
-            &self.camera,
-            sel,
-            self.state.view_mode == ViewMode::TopDownOrtho,
-        )
+        let mouse = Vec2::new(self.cursor_pos.0, self.cursor_pos.1);
+        let scale = self.scale_factor();
+        let top_ortho = self.state.view_mode == ViewMode::TopDownOrtho;
+
+        let box_hit = self.state.effective_selection().and_then(|sel| {
+            pick_gizmo_handle_with_dist(
+                mouse,
+                w as f32,
+                h as f32,
+                scale,
+                &self.camera,
+                sel,
+                top_ortho,
+            )
+        });
+        let anchor_hit = if self.state.show_anchor_gizmo || self.state.anchor.editing {
+            self.state.effective_anchor_mc().and_then(|pos| {
+                pick_anchor_handle_with_dist(
+                    mouse,
+                    w as f32,
+                    h as f32,
+                    scale,
+                    &self.camera,
+                    Vec3::from_array(pos),
+                    top_ortho,
+                )
+            })
+        } else {
+            None
+        };
+
+        match (box_hit, anchor_hit) {
+            (Some((bh, bd)), Some((ah, ad))) => {
+                let anchor_bias = if self.state.anchor.editing {
+                    6.0 * scale
+                } else {
+                    2.0 * scale
+                };
+                if ad <= bd + anchor_bias {
+                    (None, Some(ah))
+                } else {
+                    (Some(bh), None)
+                }
+            }
+            (Some((bh, _)), None) => (Some(bh), None),
+            (None, Some((ah, _))) => (None, Some(ah)),
+            (None, None) => (None, None),
+        }
     }
 
     /// Samples a loaded tile heightmap at `(world_x, world_z)`, clamping to `y_clip_max` when active.
@@ -589,6 +635,31 @@ impl SelectorApp {
                     self.camera.animate_frame_box(&sel);
                 }
             }
+            UiAction::CommitAnchor => {
+                if let (Some(target_id), Some(anchor_mc)) = (
+                    self.state.bound_target_id.clone(),
+                    self.state.effective_anchor_mc(),
+                ) {
+                    let compensate = self.state.compensate_in_place;
+                    self.state.active_anchor_drag = None;
+                    self.state.anchor.locked_anchor = Some(anchor_mc);
+                    self.state.anchor.editing = false;
+                    self.state.anchor.preview_anchor = None;
+                    self.state.meshing_options.origin_mode = "manual".to_string();
+                    self.state.meshing_options.origin_anchor = anchor_mc;
+                    self.state.sync_emitted_draft_baseline();
+                    if let Some(ref ipc) = self.ipc {
+                        ipc.send(SelectorMessage::CommitAnchor {
+                            target_id,
+                            anchor_mc,
+                            compensate_in_place: compensate,
+                        });
+                    }
+                }
+            }
+            UiAction::CancelAnchorEdit => {
+                self.state.cancel_anchor_edit();
+            }
         }
     }
 
@@ -794,8 +865,9 @@ impl SelectorApp {
         // continuous drags, immediate on discrete option clicks / drag completion).
         if !self.state.should_close {
             if let Some(ref ipc) = self.ipc {
-                let is_dragging =
-                    self.state.active_drag.is_some() || self.state.box_create.is_some();
+                let is_dragging = self.state.active_drag.is_some()
+                    || self.state.active_anchor_drag.is_some()
+                    || self.state.box_create.is_some();
                 let can_emit = !is_dragging || self.last_draft_emit.elapsed().as_millis() >= 33;
                 if can_emit {
                     if let Some(draft_msg) = self.state.take_outgoing_draft_update() {
@@ -873,6 +945,7 @@ impl ApplicationHandler for SelectorApp {
     ) {
         let active_viewport_drag = self.nav_drag != NavDragMode::None
             || self.state.active_drag.is_some()
+            || self.state.active_anchor_drag.is_some()
             || self.state.box_create.is_some();
 
         let mut egui_consumed = false;
@@ -986,7 +1059,11 @@ impl ApplicationHandler for SelectorApp {
                 }
 
                 if let Some(ray) = self.current_ray() {
-                    if let Some(ref drag) = self.state.active_drag {
+                    if let Some(ref drag) = self.state.active_anchor_drag {
+                        if let Some(updated_anchor) = update_anchor_drag(drag, ray) {
+                            self.state.set_live_anchor_mc(updated_anchor);
+                        }
+                    } else if let Some(ref drag) = self.state.active_drag {
                         if let Some(updated) = update_drag(drag, ray) {
                             self.state.drag_preview = Some(updated);
                         }
@@ -1005,8 +1082,11 @@ impl ApplicationHandler for SelectorApp {
                             ];
                         }
                     } else if !ui_blocked {
-                        self.state.hovered_handle = self.pick_current_gizmo();
+                        let (box_h, anchor_h) = self.pick_current_gizmos();
+                        self.state.hovered_handle = box_h;
+                        self.state.hovered_anchor_handle = anchor_h;
                         let should_hover_block = self.state.hovered_handle.is_none()
+                            && self.state.hovered_anchor_handle.is_none()
                             && self.state.selection.is_none()
                             && !self.modifiers.shift_key();
                         if should_hover_block {
@@ -1018,6 +1098,7 @@ impl ApplicationHandler for SelectorApp {
                         }
                     } else {
                         self.state.hovered_handle = None;
+                        self.state.hovered_anchor_handle = None;
                         self.state.hovered_block = None;
                     }
                 }
@@ -1091,8 +1172,23 @@ impl ApplicationHandler for SelectorApp {
                                 return;
                             }
                             if let Some(ray) = self.current_ray() {
-                                // 1. Gizmo handle picking has priority whenever a selection exists.
-                                if let Some(handle) = self.pick_current_gizmo() {
+                                // 1. Gizmo handle picking (World Anchor or Selection Box).
+                                let (box_h, anchor_h) = self.pick_current_gizmos();
+                                if let Some(ah) = anchor_h {
+                                    if let Some(init_pos) = self.state.effective_anchor_mc() {
+                                        if let Some(drag) = begin_anchor_drag(
+                                            ah,
+                                            ray,
+                                            init_pos,
+                                            self.state.anchor.editing,
+                                            self.state.anchor.snap_step,
+                                        ) {
+                                            self.state.active_anchor_drag = Some(drag);
+                                            return;
+                                        }
+                                    }
+                                }
+                                if let Some(handle) = box_h {
                                     if let Some(ref sel) = self.state.selection {
                                         if let Some(drag) = begin_drag(handle, ray, sel) {
                                             self.state.drag_preview = Some(sel.clone());
@@ -1132,7 +1228,9 @@ impl ApplicationHandler for SelectorApp {
                                 }
                             }
                         } else if !pressed {
-                            if self.state.active_drag.take().is_some() {
+                            if self.state.active_anchor_drag.take().is_some() {
+                                // Final anchor position already committed live to `state`; next tick flushes DraftUpdated.
+                            } else if self.state.active_drag.take().is_some() {
                                 if let Some(preview) = self.state.drag_preview.take() {
                                     self.state.set_selection(preview);
                                 }

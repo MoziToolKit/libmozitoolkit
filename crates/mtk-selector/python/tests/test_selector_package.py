@@ -46,7 +46,7 @@ def test_public_api_surface_is_minimal_and_consistent():
         "version",
     ]
     assert isinstance(libmtk_selector.api_version(), int)
-    assert libmtk_selector.api_version() >= 7
+    assert libmtk_selector.api_version() >= 8
     assert libmtk_selector.version() == libmtk_selector.__version__
     assert len(libmtk_selector.version()) > 0
 
@@ -182,6 +182,13 @@ def test_real_process_local_ipc_roundtrip_and_stderr_drain(tmp_path):
             assert len(got[1]["targets"]) == 1
 
             client.send(json.dumps({
+                "type": "commit_anchor",
+                "target_id": "uuid-1",
+                "anchor_mc": [14.0, 64.0, -6.0],
+                "compensate_in_place": True,
+            }).encode("utf-8"))
+
+            client.send(json.dumps({
                 "type": "apply_and_close",
                 "target_id": None,
                 "dimension": "the_end",
@@ -306,13 +313,19 @@ def test_real_process_local_ipc_roundtrip_and_stderr_drain(tmp_path):
 
         second_events = []
         deadline = time.monotonic() + 10.0
-        while time.monotonic() < deadline and not second_events:
-            second_events = session.poll_events()
-            if not second_events:
+        while time.monotonic() < deadline and len(second_events) < 2:
+            second_events.extend(session.poll_events())
+            if len(second_events) < 2:
                 time.sleep(0.02)
 
-        assert len(second_events) == 1
+        assert len(second_events) == 2
         assert second_events[0] == {
+            "type": "commit_anchor",
+            "target_id": "uuid-1",
+            "anchor_mc": (14.0, 64.0, -6.0),
+            "compensate_in_place": True,
+        }
+        assert second_events[1] == {
             "type": "apply_and_close",
             "close_after": True,
             "target_id": None,

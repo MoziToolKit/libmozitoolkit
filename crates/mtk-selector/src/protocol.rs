@@ -400,6 +400,14 @@ pub enum SelectorMessage {
         #[serde(default)]
         target_id: Option<String>,
     },
+    /// Explicit lightweight anchor commit: applies `anchor_mc` as the container's local origin
+    /// (`mtk:anchor_world`) in-place without re-reading `.mca` files.
+    CommitAnchor {
+        target_id: String,
+        anchor_mc: [f32; 3],
+        #[serde(default = "default_true")]
+        compensate_in_place: bool,
+    },
     /// Explicit heavy commit: import/refresh target container geometry and keep selector open.
     Apply {
         #[serde(default)]
@@ -421,6 +429,10 @@ pub enum SelectorMessage {
         meshing_options: MeshingOptions,
     },
     Cancel,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// Control-plane messages pushed from the host back to `mtk-selector`.

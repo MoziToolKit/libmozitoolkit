@@ -327,6 +327,14 @@ pub fn draw_side_panel(ctx: &egui::Context, state: &mut SelectorState) -> UiActi
 
                     ui.separator();
 
+                    // Interactive 3D World Anchor section (synced bidirectionally with Blender Helper Empty)
+                    let anchor_action = draw_world_anchor_section(ui, state);
+                    if anchor_action != UiAction::None && action == UiAction::None {
+                        action = anchor_action;
+                    }
+
+                    ui.separator();
+
                     // Yefira-aligned controls cheat sheet
                     ui.collapsing(
                         state
@@ -525,7 +533,26 @@ pub fn draw_side_panel(ctx: &egui::Context, state: &mut SelectorState) -> UiActi
 
 /// Renders Yefira `GhostHudOverlay`-aligned live selection/drag/hover status banner at bottom-left.
 fn draw_yefira_viewport_pill(ctx: &egui::Context, state: &SelectorState) {
-    let banner: Option<(String, Color32, Color32)> = if let Some(bc) = state.box_create {
+    let banner: Option<(String, Color32, Color32)> = if state.active_anchor_drag.is_some() {
+        let pos = state.effective_anchor_mc().unwrap_or([0.0, 0.0, 0.0]);
+        let ax_s = format!("{:.2}", pos[0]);
+        let ay_s = format!("{:.2}", pos[1]);
+        let az_s = format!("{:.2}", pos[2]);
+        let text = state.tr.format(
+            "pill.anchor_dragging",
+            "⚓ World Anchor: ({ax}, {ay}, {az}) [Release LMB to set, RMB/ESC cancel]",
+            &[
+                ("ax", ax_s.as_str()),
+                ("ay", ay_s.as_str()),
+                ("az", az_s.as_str()),
+            ],
+        );
+        Some((
+            text,
+            Color32::from_rgba_unmultiplied(64, 42, 0, 205),
+            Color32::from_rgb(255, 204, 51),
+        ))
+    } else if let Some(bc) = state.box_create {
         let preview = bc.preview_box(&state.dimension);
         let [sx, sy, sz] = preview.size();
         let sx_s = sx.to_string();
@@ -730,28 +757,6 @@ fn draw_meshing_options_section(ui: &mut Ui, state: &mut SelectorState) {
 
             ui.add_space(4.0);
 
-            // 2b. Origin Mode & Manual Anchor (creation-time / container origin)
-            ui.small(state.tr.get("panel.origin_mode", "Origin Mode"));
-            let origin_label = origin_mode_label(state, &state.meshing_options.origin_mode);
-            egui::ComboBox::from_id_salt("meshing_origin_mode_combo")
-                .selected_text(origin_label)
-                .width(combo_w)
-                .show_ui(ui, |ui| {
-                    for mode in crate::protocol::MeshingOptions::VALID_ORIGIN_MODES {
-                        let lbl = origin_mode_label(state, mode);
-                        ui.selectable_value(
-                            &mut state.meshing_options.origin_mode,
-                            mode.to_string(),
-                            lbl,
-                        );
-                    }
-                });
-            if state.meshing_options.origin_mode == "manual" {
-                draw_anchor_xyz_row(ui, &mut state.meshing_options.origin_anchor, &state.config.theme);
-            }
-
-            ui.add_space(4.0);
-
             // 3. Boolean toggles (visual options update the 3D viewport live)
             ui.checkbox(
                 &mut state.meshing_options.enable_ao,
@@ -811,6 +816,215 @@ fn draw_meshing_options_section(ui: &mut Ui, state: &mut SelectorState) {
                 "Merge adjacent coplanar cubic faces with identical attributes to reduce polygon count",
             ));
         });
+}
+
+fn draw_world_anchor_section(ui: &mut Ui, state: &mut SelectorState) -> UiAction {
+    let mut action = UiAction::None;
+    let theme = state.config.theme.clone();
+    let is_bound = state.bound_target().is_some();
+    let header = state
+        .tr
+        .get("panel.anchor_header", "World Anchor")
+        .to_string();
+
+    egui::CollapsingHeader::new(RichText::new(header).strong())
+        .default_open(true)
+        .show(ui, |ui| {
+            let combo_w = (ui.available_width() - 4.0).max(120.0);
+
+            ui.checkbox(
+                &mut state.show_anchor_gizmo,
+                state
+                    .tr
+                    .get("panel.anchor_show_gizmo", "Show 3D Anchor Gizmo"),
+            );
+
+            // Grid snap selector (synced bidirectionally with Blender Anchor Edit snap_step)
+            ui.small(state.tr.get("panel.anchor_snap", "Anchor Grid Snap"));
+            let snap_label = anchor_snap_label(state, state.anchor.snap_step);
+            let mut chosen_snap = canonical_snap_step(state.anchor.snap_step);
+            egui::ComboBox::from_id_salt("anchor_snap_combo")
+                .selected_text(snap_label)
+                .width(combo_w)
+                .show_ui(ui, |ui| {
+                    for step in [0.0_f32, 0.5_f32, 1.0_f32] {
+                        let lbl = anchor_snap_label(state, step);
+                        ui.selectable_value(&mut chosen_snap, step, lbl);
+                    }
+                });
+            if (chosen_snap - state.anchor.snap_step).abs() > 1e-4 {
+                state.anchor.snap_step = chosen_snap;
+            }
+
+            ui.add_space(4.0);
+
+            if is_bound {
+                if let Some(locked) = state.anchor.locked_anchor {
+                    ui.small(
+                        RichText::new(format!(
+                            "{}: ({:.2}, {:.2}, {:.2})",
+                            state.tr.get("panel.anchor_locked", "Locked"),
+                            locked[0],
+                            locked[1],
+                            locked[2]
+                        ))
+                        .color(Color32::from_rgb(255, 196, 64)),
+                    );
+                }
+
+                let mut active_pos = state.effective_anchor_mc().unwrap_or([0.0, 0.0, 0.0]);
+                let before_pos = active_pos;
+                draw_anchor_xyz_row(ui, &mut active_pos, &theme);
+                if (active_pos[0] - before_pos[0]).abs() > 1e-5
+                    || (active_pos[1] - before_pos[1]).abs() > 1e-5
+                    || (active_pos[2] - before_pos[2]).abs() > 1e-5
+                {
+                    state.set_live_anchor_mc(active_pos);
+                }
+
+                ui.add_space(3.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(
+                            state.selection_bottom_center().is_some(),
+                            egui::Button::new(
+                                state
+                                    .tr
+                                    .get("panel.anchor_preset_bottom_center", "Bottom Center"),
+                            ),
+                        )
+                        .clicked()
+                    {
+                        if let Some(bc) = state.selection_bottom_center() {
+                            state.set_live_anchor_mc(bc);
+                        }
+                    }
+                    if ui
+                        .button(state.tr.get("panel.anchor_preset_origin", "MC Origin"))
+                        .clicked()
+                    {
+                        state.set_live_anchor_mc([0.0, 0.0, 0.0]);
+                    }
+                });
+
+                ui.checkbox(
+                    &mut state.compensate_in_place,
+                    state
+                        .tr
+                        .get("panel.anchor_compensate", "Compensate in Place"),
+                )
+                .on_hover_text(state.tr.get(
+                    "panel.anchor_compensate_tip",
+                    "Keep meshes visually stationary by moving container origin and inverse-compensating non-MTK children",
+                ));
+
+                if state.anchor.editing {
+                    ui.add_space(3.0);
+                    ui.horizontal(|ui| {
+                        let accent = rgba_to_opaque_color32(theme.accent);
+                        let fg = rgba_to_opaque_color32(theme.text_active);
+                        if ui
+                            .add_enabled(
+                                !state.host_busy,
+                                egui::Button::new(
+                                    RichText::new(
+                                        state
+                                            .tr
+                                            .get("panel.anchor_apply", "Apply as Center"),
+                                    )
+                                    .strong()
+                                    .color(fg),
+                                )
+                                .fill(accent),
+                            )
+                            .clicked()
+                        {
+                            action = UiAction::CommitAnchor;
+                        }
+                        if ui
+                            .button(state.tr.get("panel.cancel", "Cancel"))
+                            .clicked()
+                        {
+                            action = UiAction::CancelAnchorEdit;
+                        }
+                    });
+                }
+            } else {
+                // New container creation-time Origin Mode + live draggable anchor readout
+                ui.small(state.tr.get("panel.origin_mode", "Origin Mode"));
+                let origin_label = origin_mode_label(state, &state.meshing_options.origin_mode);
+                egui::ComboBox::from_id_salt("meshing_origin_mode_combo")
+                    .selected_text(origin_label)
+                    .width(combo_w)
+                    .show_ui(ui, |ui| {
+                        for mode in crate::protocol::MeshingOptions::VALID_ORIGIN_MODES {
+                            let lbl = origin_mode_label(state, mode);
+                            ui.selectable_value(
+                                &mut state.meshing_options.origin_mode,
+                                mode.to_string(),
+                                lbl,
+                            );
+                        }
+                    });
+
+                let mut active_pos = state.effective_anchor_mc().unwrap_or([0.0, 0.0, 0.0]);
+                let before_pos = active_pos;
+                draw_anchor_xyz_row(ui, &mut active_pos, &theme);
+                if (active_pos[0] - before_pos[0]).abs() > 1e-5
+                    || (active_pos[1] - before_pos[1]).abs() > 1e-5
+                    || (active_pos[2] - before_pos[2]).abs() > 1e-5
+                {
+                    state.set_live_anchor_mc(active_pos);
+                }
+
+                ui.add_space(3.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .button(
+                            state
+                                .tr
+                                .get("panel.anchor_preset_bottom_center", "Bottom Center"),
+                        )
+                        .clicked()
+                    {
+                        state.meshing_options.origin_mode = "bottom_center".to_string();
+                    }
+                    if ui
+                        .button(state.tr.get("panel.anchor_preset_origin", "MC Origin"))
+                        .clicked()
+                    {
+                        state.meshing_options.origin_mode = "world_origin".to_string();
+                        state.meshing_options.origin_anchor = [0.0, 0.0, 0.0];
+                    }
+                });
+            }
+        });
+
+    action
+}
+
+fn canonical_snap_step(step: f32) -> f32 {
+    if step <= 0.01 {
+        0.0
+    } else if (step - 0.5).abs() < 0.25 {
+        0.5
+    } else {
+        1.0
+    }
+}
+
+fn anchor_snap_label(state: &SelectorState, step: f32) -> String {
+    match canonical_snap_step(step) {
+        s if s <= 0.01 => state.tr.get("panel.anchor_snap_free", "Free").to_string(),
+        s if (s - 0.5).abs() < 0.1 => state
+            .tr
+            .get("panel.anchor_snap_half", "0.5 m (Half Block)")
+            .to_string(),
+        _ => state
+            .tr
+            .get("panel.anchor_snap_block", "1.0 m (Block)")
+            .to_string(),
+    }
 }
 
 fn weld_mode_label(state: &SelectorState, mode: &str) -> String {

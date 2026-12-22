@@ -11,7 +11,7 @@ use crate::protocol::{
     AnchorSyncState, MeshingOptions, SelectionBox, SelectorMessage, SessionConfig, TargetContainer,
 };
 use crate::ui::i18n::Translations;
-use gizmo::{ActiveDrag, GizmoHandle};
+use gizmo::{ActiveDrag, AnchorDrag, AnchorHandle, GizmoHandle};
 use history::{HistoryEntry, SelectionHistory};
 
 /// Viewport projection / surface visualization mode.
@@ -138,9 +138,15 @@ pub struct SelectorState {
     pub y_clip_enabled: bool,
     pub y_clip_max: i32,
     pub hovered_handle: Option<GizmoHandle>,
+    pub hovered_anchor_handle: Option<AnchorHandle>,
     pub hovered_block: Option<[i32; 3]>,
     pub active_drag: Option<ActiveDrag>,
+    pub active_anchor_drag: Option<AnchorDrag>,
     pub box_create: Option<BoxCreateDrag>,
+    /// Show the interactive 3D World Anchor Gizmo in the viewport.
+    pub show_anchor_gizmo: bool,
+    /// Passed to `CommitAnchor`: keeps meshes visually stationary and inverse-compensates children.
+    pub compensate_in_place: bool,
     pub unknown_blocks: UnknownBlocksTracker,
     pub show_unknown_popover: bool,
     pub loaded_tile_count: usize,
@@ -218,9 +224,13 @@ impl SelectorState {
             y_clip_enabled: is_nether,
             y_clip_max: if is_nether { 120 } else { 320 },
             hovered_handle: None,
+            hovered_anchor_handle: None,
             hovered_block: None,
             active_drag: None,
+            active_anchor_drag: None,
             box_create: None,
+            show_anchor_gizmo: true,
+            compensate_in_place: true,
             unknown_blocks: UnknownBlocksTracker::default(),
             show_unknown_popover: false,
             loaded_tile_count: 0,
@@ -293,12 +303,92 @@ impl SelectorState {
         self.set_selection(preset);
     }
 
-    /// Cancels any in-progress gizmo drag or box creation without modifying the committed selection.
+    /// Cancels any in-progress gizmo drag, anchor drag, or box creation without losing state.
     pub fn cancel_active_gesture(&mut self) -> bool {
         let a = self.active_drag.take().is_some();
         let b = self.drag_preview.take().is_some();
         let c = self.box_create.take().is_some();
-        a || b || c
+        let d = if let Some(ad) = self.active_anchor_drag.take() {
+            if self.bound_target_id.is_some() {
+                if ad.was_editing {
+                    self.anchor.editing = true;
+                    self.anchor.preview_anchor = Some(ad.initial_anchor);
+                } else {
+                    self.anchor.editing = false;
+                    self.anchor.preview_anchor = None;
+                }
+                self.meshing_options.origin_anchor = ad.initial_anchor;
+            } else {
+                self.meshing_options.origin_anchor = ad.initial_anchor;
+            }
+            true
+        } else {
+            false
+        };
+        a || b || c || d
+    }
+
+    /// Computes the exact Minecraft bottom-center coordinate for the current selection box
+    /// (aligned with `mtk-voxel` `OriginAnchor::resolve`).
+    #[inline]
+    pub fn selection_bottom_center(&self) -> Option<[f32; 3]> {
+        let sel = self.effective_selection()?;
+        Some([
+            ((sel.min[0] + sel.max[0] + 1) as f32) * 0.5,
+            sel.min[1] as f32,
+            ((sel.min[2] + sel.max[2] + 1) as f32) * 0.5,
+        ])
+    }
+
+    /// Returns the effective Minecraft world coordinate `[X, Y, Z]` currently represented by the
+    /// 3D World Anchor Gizmo (preview anchor when editing, locked anchor for bound containers,
+    /// or creation-time `origin_mode` resolution for `+ New Container`).
+    pub fn effective_anchor_mc(&self) -> Option<[f32; 3]> {
+        if self.bound_target_id.is_some() {
+            if self.anchor.editing {
+                if let Some(p) = self.anchor.preview_anchor {
+                    return Some(p);
+                }
+            }
+            if let Some(l) = self.anchor.locked_anchor {
+                return Some(l);
+            }
+            return self.selection_bottom_center();
+        }
+        match self.meshing_options.origin_mode.as_str() {
+            "world_origin" => Some([0.0, 0.0, 0.0]),
+            "manual" => Some(self.meshing_options.origin_anchor),
+            _ => self.selection_bottom_center(),
+        }
+    }
+
+    /// Updates the live anchor coordinate from a 3D Gizmo drag, HUD input, or preset button.
+    pub fn set_live_anchor_mc(&mut self, pos: [f32; 3]) {
+        let clean = [
+            if pos[0].is_finite() { pos[0] } else { 0.0 },
+            if pos[1].is_finite() { pos[1] } else { 0.0 },
+            if pos[2].is_finite() { pos[2] } else { 0.0 },
+        ];
+        if self.bound_target_id.is_some() {
+            self.anchor.editing = true;
+            self.anchor.preview_anchor = Some(clean);
+            self.meshing_options.origin_mode = "manual".to_string();
+            self.meshing_options.origin_anchor = clean;
+        } else {
+            self.meshing_options.origin_mode = "manual".to_string();
+            self.meshing_options.origin_anchor = clean;
+        }
+    }
+
+    /// Cancels interactive anchor preview editing for the bound container, restoring its locked anchor.
+    pub fn cancel_anchor_edit(&mut self) {
+        self.active_anchor_drag = None;
+        self.anchor.editing = false;
+        self.anchor.preview_anchor = None;
+        if let Some(locked) = self.anchor.locked_anchor {
+            self.meshing_options.origin_mode = "manual".to_string();
+            self.meshing_options.origin_anchor = locked;
+        }
     }
 
     /// Switches dimension, pushing a history entry and flagging the chunk stream to reload.
@@ -440,7 +530,9 @@ impl SelectorState {
             })
             .collect();
 
-        let is_mid_drag = self.active_drag.is_some() || self.box_create.is_some();
+        let is_mid_drag = self.active_drag.is_some()
+            || self.active_anchor_drag.is_some()
+            || self.box_create.is_some();
 
         if let Some(req_id) = active_target_id {
             if let Some(target) = self.targets.iter().find(|t| t.id == req_id).cloned() {

@@ -12,7 +12,7 @@ use wgpu::util::DeviceExt;
 use crate::camera::SelectorCamera;
 use crate::protocol::{SelectionBox, TargetContainer, ThemePalette};
 use crate::state::gizmo::{
-    GizmoAnchor, GizmoAxis, GizmoHandle, HANDLE_AXIS_RATIO, HANDLE_CENTER_RATIO,
+    AnchorHandle, GizmoAnchor, GizmoAxis, GizmoHandle, HANDLE_AXIS_RATIO, HANDLE_CENTER_RATIO,
 };
 use crate::state::{BoxCreateDrag, ViewMode};
 
@@ -49,6 +49,21 @@ const ARGB_HANDLE_Y: u32 = 0xFF33_FF33;
 const ARGB_HANDLE_Z: u32 = 0xFF33_88FF;
 const ARGB_HANDLE_CENTER: u32 = 0xFFFF_CC00;
 const ARGB_HANDLE_HIGHLIGHT: u32 = 0xFFFF_FF55;
+
+// World Anchor marker & preview tether (matches Blender `[MTK Anchor]` helper Empty)
+const ARGB_ANCHOR_HUB: u32 = 0xFFFF_B81E;
+const ARGB_ANCHOR_LOCKED: u32 = 0xCCFF_9900;
+const ARGB_ANCHOR_TETHER: u32 = 0xE6FF_CC33;
+
+/// Render descriptor for the interactive 3D World Anchor Gizmo.
+#[derive(Debug, Clone, Copy)]
+pub struct AnchorVisual {
+    pub active_pos: Vec3,
+    pub locked_pos: Option<Vec3>,
+    pub editing: bool,
+    pub hovered: Option<AnchorHandle>,
+    pub active_handle: Option<AnchorHandle>,
+}
 
 // Inactive same-dimension Blender container reference boxes (neutral gray, unobtrusive)
 const ARGB_INACTIVE_TARGET_STROKE: u32 = 0xA69A_A2AC;
@@ -177,6 +192,7 @@ impl GizmoPass {
         theme: &ThemePalette,
         hovered_handle: Option<GizmoHandle>,
         active_handle: Option<GizmoHandle>,
+        anchor_visual: Option<AnchorVisual>,
         hovered_block: Option<[i32; 3]>,
     ) {
         let mut lines: Vec<GizmoVertex> = Vec::with_capacity(256);
@@ -448,6 +464,79 @@ impl GizmoPass {
                     }
                 }
             }
+
+            // 7. Interactive 3D World Anchor Gizmo (gold octahedron + RGB Move arrows + preview tether).
+            if let Some(av) = anchor_visual {
+                let col_x = argb_to_linear(ARGB_HANDLE_X);
+                let col_y = argb_to_linear(ARGB_HANDLE_Y);
+                let col_z = argb_to_linear(ARGB_HANDLE_Z);
+                let col_hi = argb_to_linear(ARGB_HANDLE_HIGHLIGHT);
+                let col_anchor = argb_to_linear(ARGB_ANCHOR_HUB);
+                let col_locked = argb_to_linear(ARGB_ANCHOR_LOCKED);
+                let col_tether = argb_to_linear(ARGB_ANCHOR_TETHER);
+
+                // Ghosted locked origin marker + golden tether beam when previewing an anchor offset.
+                if av.editing {
+                    if let Some(locked) = av.locked_pos {
+                        if (av.active_pos - locked).length() > 1e-3 {
+                            let locked_r = (world_per_px(locked) * 6.0).max(0.16);
+                            push_octahedron(&mut overlay_tris, locked, locked_r, col_locked);
+                            let mid = (locked + av.active_pos) * 0.5;
+                            let beam_r = (world_per_px(mid) * 2.0).max(0.035);
+                            push_beam(&mut overlay_tris, locked, av.active_pos, beam_r, col_tether);
+                        }
+                    }
+                }
+
+                let origin = av.active_pos;
+                let dist = (origin - eye).length().max(0.5);
+                let axis_len = if top_down_ortho {
+                    (camera.ortho_half_height() * 0.14).max(2.0)
+                } else {
+                    dist * HANDLE_AXIS_RATIO * 0.92
+                };
+                let hub_r = if top_down_ortho {
+                    (camera.ortho_half_height() * 0.022).max(0.32)
+                } else {
+                    (dist * HANDLE_CENTER_RATIO * 1.45).max(0.24)
+                };
+
+                let highlighted = av.active_handle.or(av.hovered);
+                let hub_hot = highlighted
+                    == Some(AnchorHandle {
+                        axis: GizmoAxis::Center,
+                    });
+                let hub_col = if hub_hot { col_hi } else { col_anchor };
+                let r = if hub_hot { hub_r * 1.3 } else { hub_r };
+                push_octahedron(&mut overlay_tris, origin, r, hub_col);
+
+                for axis in GizmoAxis::AXES {
+                    if top_down_ortho && axis == GizmoAxis::Y {
+                        continue;
+                    }
+                    let hot = highlighted == Some(AnchorHandle { axis });
+                    let base_col = match axis {
+                        GizmoAxis::X => col_x,
+                        GizmoAxis::Y => col_y,
+                        GizmoAxis::Z => col_z,
+                        GizmoAxis::Center => col_anchor,
+                    };
+                    let col = if hot { col_hi } else { base_col };
+                    let shaft_r = axis_len * if hot { 0.026 } else { 0.017 };
+                    let cone_r = axis_len * if hot { 0.072 } else { 0.052 };
+                    let cone_len = axis_len * 0.24;
+                    push_3d_arrow(
+                        &mut overlay_tris,
+                        origin,
+                        axis.unit_dir(),
+                        axis_len,
+                        shaft_r,
+                        cone_r,
+                        cone_len,
+                        col,
+                    );
+                }
+            }
         }
 
         if !lines.is_empty() {
@@ -662,6 +751,55 @@ fn push_quad(out: &mut Vec<GizmoVertex>, p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3,
         color,
     };
     out.extend_from_slice(&[v(p0), v(p1), v(p2), v(p0), v(p2), v(p3)]);
+}
+
+/// Emits a shaded 3D octahedron (diamond marker) centered at `center` with radius `r`.
+fn push_octahedron(out: &mut Vec<GizmoVertex>, center: Vec3, r: f32, color: [f32; 4]) {
+    let top = center + Vec3::Y * r;
+    let bot = center - Vec3::Y * r;
+    let ring = [
+        center + Vec3::X * r,
+        center + Vec3::Z * r,
+        center - Vec3::X * r,
+        center - Vec3::Z * r,
+    ];
+    let darker = [
+        (color[0] * 0.78).min(1.0),
+        (color[1] * 0.78).min(1.0),
+        (color[2] * 0.78).min(1.0),
+        color[3],
+    ];
+    let v = |p: Vec3, c: [f32; 4]| GizmoVertex {
+        position: p.to_array(),
+        color: c,
+    };
+    for i in 0..4 {
+        let a = ring[i];
+        let b = ring[(i + 1) % 4];
+        let c_top = if i % 2 == 0 { color } else { darker };
+        let c_bot = if i % 2 == 0 { darker } else { color };
+        out.extend_from_slice(&[v(top, c_top), v(a, c_top), v(b, c_top)]);
+        out.extend_from_slice(&[v(bot, c_bot), v(b, c_bot), v(a, c_bot)]);
+    }
+}
+
+/// Emits a crisp 4-sided 3D beam between arbitrary world points `a` and `b`.
+fn push_beam(out: &mut Vec<GizmoVertex>, a: Vec3, b: Vec3, radius: f32, color: [f32; 4]) {
+    let diff = b - a;
+    let len = diff.length();
+    if len <= 1e-4 {
+        return;
+    }
+    let dir = diff / len;
+    let ref_up = if dir.y.abs() > 0.9 { Vec3::X } else { Vec3::Y };
+    let u = dir.cross(ref_up).normalize() * radius;
+    let v = dir.cross(u).normalize() * radius;
+    let offsets = [u + v, -u + v, -u - v, u - v];
+    for i in 0..4 {
+        let o0 = offsets[i];
+        let o1 = offsets[(i + 1) % 4];
+        push_quad(out, a + o0, a + o1, b + o1, b + o0, color);
+    }
 }
 
 fn push_aabb_faces(out: &mut Vec<GizmoVertex>, mn: Vec3, mx: Vec3, color: [f32; 4]) {

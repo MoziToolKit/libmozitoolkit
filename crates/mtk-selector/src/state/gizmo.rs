@@ -77,6 +77,26 @@ pub struct GizmoHandle {
     pub axis: GizmoAxis,
 }
 
+/// Interactive handle on the 3D World Anchor Move Gizmo (`X`/`Y`/`Z`/`Center` XZ-plane).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct AnchorHandle {
+    pub axis: GizmoAxis,
+}
+
+/// Active world-anchor drag state.
+#[derive(Debug, Clone)]
+pub struct AnchorDrag {
+    pub handle: AnchorHandle,
+    pub initial_anchor: [f32; 3],
+    pub was_editing: bool,
+    pub axis_origin: Vec3,
+    pub start_param: f32,
+    pub plane_origin: Vec3,
+    pub plane_normal: Vec3,
+    pub start_hit: Vec3,
+    pub snap_step: f32,
+}
+
 /// Active gizmo drag operation state.
 #[derive(Debug, Clone)]
 pub struct ActiveDrag {
@@ -128,9 +148,10 @@ pub fn distance_point_to_segment_2d(p: Vec2, a: Vec2, b: Vec2) -> f32 {
     p.distance(a + ab * t)
 }
 
-/// Yefira-style screen-space 2D segment picking across `Pos1`, `Pos2`, and `Center` arrow gizmos.
-/// `mouse_px` and `(viewport_w, viewport_h)` must be in the same pixel coordinate space (physical pixels).
-pub fn pick_gizmo_handle(
+/// Yefira-style screen-space 2D segment picking across `Pos1`, `Pos2`, and `Center` arrow gizmos,
+/// returning both the matched handle and its screen pixel distance.
+#[allow(clippy::too_many_arguments)]
+pub fn pick_gizmo_handle_with_dist(
     mouse_px: Vec2,
     viewport_w: f32,
     viewport_h: f32,
@@ -138,7 +159,7 @@ pub fn pick_gizmo_handle(
     camera: &SelectorCamera,
     selection: &SelectionBox,
     top_down_ortho: bool,
-) -> Option<GizmoHandle> {
+) -> Option<(GizmoHandle, f32)> {
     let eye = camera.eye_position();
     let max_hit_px = 20.0 * scale_factor.max(1.0);
     let center_hit_px = 18.0 * scale_factor.max(1.0);
@@ -184,7 +205,141 @@ pub fn pick_gizmo_handle(
         }
     }
 
-    best
+    best.map(|h| (h, best_dist))
+}
+
+/// Screen-space 2D picking for the 3D World Anchor Move Gizmo (`X`/`Y`/`Z` arrows + `Center` hub).
+#[allow(clippy::too_many_arguments)]
+pub fn pick_anchor_handle_with_dist(
+    mouse_px: Vec2,
+    viewport_w: f32,
+    viewport_h: f32,
+    scale_factor: f32,
+    camera: &SelectorCamera,
+    anchor_pos: Vec3,
+    top_down_ortho: bool,
+) -> Option<(AnchorHandle, f32)> {
+    let screen_origin = camera.project_to_screen(anchor_pos, viewport_w, viewport_h)?;
+    let eye = camera.eye_position();
+    let dist_to_eye = (anchor_pos - eye).length().max(0.5);
+    let axis_len = if top_down_ortho {
+        (camera.ortho_half_height() * 0.14).max(2.0)
+    } else {
+        dist_to_eye * HANDLE_AXIS_RATIO * 0.92
+    };
+
+    let max_hit_px = 20.0 * scale_factor.max(1.0);
+    let center_hit_px = 20.0 * scale_factor.max(1.0);
+    let mut best_dist = max_hit_px;
+    let mut best: Option<AnchorHandle> = None;
+
+    let center_d = mouse_px.distance(screen_origin);
+    if center_d < center_hit_px && center_d < best_dist {
+        best_dist = center_d;
+        best = Some(AnchorHandle {
+            axis: GizmoAxis::Center,
+        });
+    }
+
+    for axis in GizmoAxis::AXES {
+        if top_down_ortho && axis == GizmoAxis::Y {
+            continue;
+        }
+        let tip = anchor_pos + axis.unit_dir() * axis_len;
+        let Some(screen_tip) = camera.project_to_screen(tip, viewport_w, viewport_h) else {
+            continue;
+        };
+        let d = distance_point_to_segment_2d(mouse_px, screen_origin, screen_tip);
+        if d < best_dist {
+            best_dist = d;
+            best = Some(AnchorHandle { axis });
+        }
+    }
+
+    best.map(|h| (h, best_dist))
+}
+
+#[inline]
+pub fn snap_anchor_value(val: f32, snap_step: f32) -> f32 {
+    if snap_step.is_finite() && snap_step > 0.0 {
+        (val / snap_step).round() * snap_step
+    } else {
+        val
+    }
+}
+
+/// Begins a 3D World Anchor drag for `handle`.
+pub fn begin_anchor_drag(
+    handle: AnchorHandle,
+    ray: Ray,
+    initial_anchor: [f32; 3],
+    was_editing: bool,
+    snap_step: f32,
+) -> Option<AnchorDrag> {
+    let origin = Vec3::from_array(initial_anchor);
+    if handle.axis == GizmoAxis::Center {
+        let plane_normal = Vec3::Y;
+        let hit = ray_intersect_plane(ray, origin, plane_normal)?;
+        return Some(AnchorDrag {
+            handle,
+            initial_anchor,
+            was_editing,
+            axis_origin: origin,
+            start_param: 0.0,
+            plane_origin: origin,
+            plane_normal,
+            start_hit: hit,
+            snap_step,
+        });
+    }
+
+    let axis = handle.axis.unit_dir();
+    let start_param = closest_param_on_axis(ray, origin, axis)?;
+    Some(AnchorDrag {
+        handle,
+        initial_anchor,
+        was_editing,
+        axis_origin: origin,
+        start_param,
+        plane_origin: origin,
+        plane_normal: Vec3::Y,
+        start_hit: origin,
+        snap_step,
+    })
+}
+
+/// Computes the updated (snapped) Minecraft world coordinate `[X, Y, Z]` during a 3D Anchor drag.
+pub fn update_anchor_drag(drag: &AnchorDrag, ray: Ray) -> Option<[f32; 3]> {
+    let mut next = drag.initial_anchor;
+    if drag.handle.axis == GizmoAxis::Center {
+        let hit = ray_intersect_plane(ray, drag.plane_origin, drag.plane_normal)?;
+        let delta = hit - drag.start_hit;
+        next[0] = snap_anchor_value(drag.initial_anchor[0] + delta.x, drag.snap_step)
+            .clamp(-30_000_000.0, 30_000_000.0);
+        next[2] = snap_anchor_value(drag.initial_anchor[2] + delta.z, drag.snap_step)
+            .clamp(-30_000_000.0, 30_000_000.0);
+        return Some(next);
+    }
+
+    let axis = drag.handle.axis.unit_dir();
+    let param = closest_param_on_axis(ray, drag.axis_origin, axis)?;
+    let delta = param - drag.start_param;
+    match drag.handle.axis {
+        GizmoAxis::X => {
+            next[0] = snap_anchor_value(drag.initial_anchor[0] + delta, drag.snap_step)
+                .clamp(-30_000_000.0, 30_000_000.0);
+        }
+        GizmoAxis::Y => {
+            next[1] = snap_anchor_value(drag.initial_anchor[1] + delta, drag.snap_step)
+                .clamp(-4096.0, 4096.0);
+        }
+        GizmoAxis::Z => {
+            next[2] = snap_anchor_value(drag.initial_anchor[2] + delta, drag.snap_step)
+                .clamp(-30_000_000.0, 30_000_000.0);
+        }
+        GizmoAxis::Center => {}
+    }
+    Some(next)
 }
 
 /// Begins a gizmo drag for `handle`.
@@ -336,7 +491,8 @@ mod tests {
             .project_to_screen(mid_x, 1280.0, 720.0)
             .expect("projected");
 
-        let picked = pick_gizmo_handle(screen_pt, 1280.0, 720.0, 1.0, &cam, &sel, false);
+        let picked = pick_gizmo_handle_with_dist(screen_pt, 1280.0, 720.0, 1.0, &cam, &sel, false)
+            .map(|(h, _)| h);
         assert_eq!(
             picked,
             Some(GizmoHandle {
@@ -380,5 +536,42 @@ mod tests {
         assert_eq!(moved.min, [0, 72, 0]);
         assert_eq!(moved.max, [10, 82, 10]);
         assert_eq!(moved.size(), sel.size());
+    }
+
+    #[test]
+    fn anchor_gizmo_pick_and_snap_drag_works_for_axis_and_xz_plane() {
+        let anchor = [10.0_f32, 64.0, 20.0];
+        let mut cam = SelectorCamera::new(Vec3::from_array(anchor), 32.0);
+        cam.yaw = 0.0;
+        cam.pitch = 0.4;
+
+        let origin = Vec3::from_array(anchor);
+        let screen_center = cam
+            .project_to_screen(origin, 1280.0, 720.0)
+            .expect("projected center");
+        let (picked_c, _) =
+            pick_anchor_handle_with_dist(screen_center, 1280.0, 720.0, 1.0, &cam, origin, false)
+                .expect("pick anchor center");
+        assert_eq!(picked_c.axis, GizmoAxis::Center);
+
+        // Axis Y drag with 0.5m snap
+        let handle_y = AnchorHandle { axis: GizmoAxis::Y };
+        let ray_start = Ray {
+            origin: origin + Vec3::new(0.0, 0.0, 25.0),
+            dir: -Vec3::Z,
+        };
+        let drag_y = begin_anchor_drag(handle_y, ray_start, anchor, false, 0.5).expect("begin y");
+        let ray_up = Ray {
+            origin: origin + Vec3::new(0.0, 2.38, 25.0),
+            dir: -Vec3::Z,
+        };
+        let next_y = update_anchor_drag(&drag_y, ray_up).expect("update y");
+        assert_eq!(next_y, [10.0, 66.5, 20.0]);
+
+        // Free float (snap_step = 0.0)
+        let drag_free =
+            begin_anchor_drag(handle_y, ray_start, anchor, false, 0.0).expect("begin free");
+        let next_free = update_anchor_drag(&drag_free, ray_up).expect("update free");
+        assert!((next_free[1] - 66.38).abs() < 1e-4);
     }
 }
