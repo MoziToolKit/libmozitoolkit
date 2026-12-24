@@ -279,7 +279,7 @@ def build_selector_wheel(
         _write_zip_entry(zf, f"{dist_info}/METADATA", metadata, mode=0o644, records=records)
 
         for doc_name in ("LICENSE", "ADDITIONAL_TERMS.md", "NOTICE"):
-            doc_path = LIB_ROOT / doc_name
+            doc_path = root / doc_name
             if doc_path.is_file():
                 _write_zip_entry(
                     zf,
