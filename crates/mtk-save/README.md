@@ -3,7 +3,7 @@
 [![Crate](https://img.shields.io/badge/crate-mtk--save-blue.svg)](Cargo.toml)
 [![Rust](https://img.shields.io/badge/Rust-1.88%2B-orange.svg)](https://www.rust-lang.org)
 [![NBT](https://img.shields.io/badge/NBT-Zero--Copy%20Builtin-brightgreen.svg)](src/nbt/mod.rs)
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](../../LICENSE)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPLv3-blue.svg)](../../LICENSE)
 
 **`mtk-save`** 是 `libmozitoolkit` (`libmtk`) 套件中的现代 Minecraft Java 版存档加载与空间切片引擎。纯 Safe Rust 实现，严格遵循 **Host-Agnostic（宿主无关）** 原则，基于内置零拷贝 NBT 解码器与 Anvil `.mca` 区域文件直接寻址，为上层体素网格化 (`mtk-voxel`)、实时协同与 Blender 插件提供极速的按需 3D 空间裁剪与流式数据源 (`VoxelSource`) 注入能力。
 
@@ -193,4 +193,4 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## 7. 开源协议 (License)
 
-本项目遵循 [GNU General Public License v3.0 or later (GPL-3.0-or-later)](../../LICENSE) 开源协议。
+本项目遵循 [GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)](../../LICENSE) 开源协议，并适用 [`ADDITIONAL_TERMS.md`](../../ADDITIONAL_TERMS.md) 中的第 7 条附加条款。

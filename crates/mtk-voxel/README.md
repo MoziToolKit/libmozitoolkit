@@ -3,7 +3,7 @@
 [![Crate](https://img.shields.io/badge/crate-mtk--voxel-blue.svg)](Cargo.toml)
 [![Rust](https://img.shields.io/badge/Rust-1.88%2B-orange.svg)](https://www.rust-lang.org)
 [![Rayon](https://img.shields.io/badge/Rayon-Parallel-red.svg)](https://github.com/rayon-rs/rayon)
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](../../LICENSE)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPLv3-blue.svg)](../../LICENSE)
 
 **`mtk-voxel`** 是 `libmozitoolkit` (`libmtk`) 套件中的体素几何网格化引擎，消费 [`mtk-voxel-storage`](../mtk-voxel-storage/README.md) 提供的 `SectionStorage` / `VoxelStorage` / `VoxelPointCloud` / `SparseVoxelPayload` 纯存储原语，并向上提供 `PaddedVoxelArray` 边界垫片构建、物理流体网格重建、平滑环境光遮蔽 (Smooth AO)、多线程高性能网格化器 (`SectionMesher` / `DeltaMesher` / `VoxelWorld`)、Debug World 生成与未知方块检测。
 
@@ -453,5 +453,5 @@ serde = ["dep:serde", "dep:serde_json", "mtk-core/serde", "mtk-cull/serde"]
 
 ## 7. 开源协议 (License)
 
-本项目遵循 [GNU General Public License v3.0 or later (GPL-3.0-or-later)](../../LICENSE) 开源协议。
+本项目遵循 [GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)](../../LICENSE) 开源协议，并适用 [`ADDITIONAL_TERMS.md`](../../ADDITIONAL_TERMS.md) 中的第 7 条附加条款。
 

@@ -273,10 +273,21 @@ def build_selector_wheel(
             "Name: libmtk-selector\n"
             f"Version: {version}\n"
             "Summary: Host-agnostic Python launcher and IPC client for the mtk-selector 3D Minecraft save selector\n"
-            "License: GPL-3.0-or-later\n"
+            "License: AGPL-3.0-or-later\n"
             "Requires-Python: >=3.10\n"
         ).encode("utf-8")
         _write_zip_entry(zf, f"{dist_info}/METADATA", metadata, mode=0o644, records=records)
+
+        for doc_name in ("LICENSE", "ADDITIONAL_TERMS.md", "NOTICE"):
+            doc_path = LIB_ROOT / doc_name
+            if doc_path.is_file():
+                _write_zip_entry(
+                    zf,
+                    f"{dist_info}/licenses/{doc_name}",
+                    doc_path.read_bytes(),
+                    mode=0o644,
+                    records=records,
+                )
 
         wheel_meta = (
             "Wheel-Version: 1.0\n"

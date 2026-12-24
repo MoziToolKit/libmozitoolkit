@@ -4,7 +4,7 @@
 [![Rust](https://img.shields.io/badge/Rust-1.88%2B-orange.svg)](https://www.rust-lang.org)
 [![CLI](https://img.shields.io/badge/CLI-Clap%20v4-blue.svg)](https://docs.rs/clap)
 [![Status](https://img.shields.io/badge/Roadmap%20Priority-P1%20Tooling-yellow.svg)]()
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](../../LICENSE)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPLv3-blue.svg)](../../LICENSE)
 
 **`mtk-cli`** 是 MoziToolKit (`libmtk`) 的独立跨平台统一命令行工具（二进制名称为 `mtk`），专为 Minecraft 3D 资产无头预编译、CTM 纹理规则求解、模型烘焙排查、OBJ 导出与面遮挡状态机验证而设计。
 
@@ -181,4 +181,4 @@ cargo build --release -p mtk-cli
 
 ## 5. 开源协议 (License)
 
-本项目遵循 [GNU General Public License v3.0 or later (GPL-3.0-or-later)](../../LICENSE) 开源协议。
+本项目遵循 [GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)](../../LICENSE) 开源协议，并适用 [`ADDITIONAL_TERMS.md`](../../ADDITIONAL_TERMS.md) 中的第 7 条附加条款。

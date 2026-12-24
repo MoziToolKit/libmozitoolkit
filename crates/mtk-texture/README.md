@@ -3,7 +3,7 @@
 [![Crate](https://img.shields.io/badge/crate-mtk--texture-blue.svg)](Cargo.toml)
 [![Rust](https://img.shields.io/badge/Rust-1.88%2B-orange.svg)](https://www.rust-lang.org)
 [![Rayon](https://img.shields.io/badge/Rayon-Parallel-red.svg)](https://github.com/rayon-rs/rayon)
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](../../LICENSE)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPLv3-blue.svg)](../../LICENSE)
 
 **`mtk-texture`** 是 `libmozitoolkit` (`libmtk`) 体系中的无头图像处理、2D MaxRects 装箱图集生成器 (Stitcher)、多通道 PBR 伴随贴图对齐与双图集（静态 / 动画）烘焙核心。遵循 **Host-Agnostic（宿主无关）** 原则，为上层材质映射 (`mtk-material`)、端到端预编译 (`libmtk`) 与 DCC 宿主提供极速像素处理、静态/动态双图集装箱与边缘抗渗色保护。
 
@@ -323,4 +323,4 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## 6. 开源协议 (License)
 
-本项目遵循 [GNU General Public License v3.0 or later (GPL-3.0-or-later)](../../LICENSE) 开源协议。
+本项目遵循 [GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)](../../LICENSE) 开源协议，并适用 [`ADDITIONAL_TERMS.md`](../../ADDITIONAL_TERMS.md) 中的第 7 条附加条款。

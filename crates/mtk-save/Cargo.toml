@@ -3,7 +3,7 @@ name = "mtk-save"
 version = "2.0.0"
 edition = "2021"
 authors = ["Mozi <mozi1924@arasaka.ltd>"]
-license = "GPL-3.0-or-later"
+license.workspace = true
 description = "High-performance Minecraft save (Anvil MCA) loader for MoziToolKit"
 
 [dependencies]

@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2024-2026 Mozi Arasaka (mozi1924)
+// Additional terms under GNU AGPLv3 Section 7 apply; see ADDITIONAL_TERMS.md.
+
 //! Standalone Blender raw-memory adapter wheel.
 //!
 //! The module knows only typed source buffers and destination addresses. It has

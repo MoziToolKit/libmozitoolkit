@@ -31,7 +31,7 @@ members = [
 version = "2.0.0"
 edition = "2021"
 authors = ["Mozi <mozi1924@arasaka.ltd>"]
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 repository = "https://github.com/MoziToolKit/libmozitoolkit"
 rust-version = "1.89.0"
 [workspace.dependencies]

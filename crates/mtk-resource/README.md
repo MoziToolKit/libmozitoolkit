@@ -3,7 +3,7 @@
 [![Crate](https://img.shields.io/badge/crate-mtk--resource-blue.svg)](Cargo.toml)
 [![Rust](https://img.shields.io/badge/Rust-1.88%2B-orange.svg)](https://www.rust-lang.org)
 [![Rayon](https://img.shields.io/badge/Rayon-Parallel-red.svg)](https://github.com/rayon-rs/rayon)
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](../../LICENSE)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPLv3-blue.svg)](../../LICENSE)
 
 **`mtk-resource`** 是 `libmozitoolkit` (`libmtk`) 体系中的无头资源包虚拟文件系统 (VFS)、原版资产标识符规范、`.png.mcmeta` 动图元数据解析、原版 `atlases/*.json` 数据模型与 CTM 连接纹理规则引擎。遵循 **Host-Agnostic（宿主无关）** 原则，为上层图集装箱 (`mtk-texture`)、模型烘焙 (`mtk-model`) 与预编译管线提供统一的多源资产读取与覆盖层叠抽象。
 
@@ -373,4 +373,4 @@ tiles=0 1 2 3
 
 ## 6. 开源协议 (License)
 
-本项目遵循 [GNU General Public License v3.0 or later (GPL-3.0-or-later)](../../LICENSE) 开源协议。
+本项目遵循 [GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)](../../LICENSE) 开源协议，并适用 [`ADDITIONAL_TERMS.md`](../../ADDITIONAL_TERMS.md) 中的第 7 条附加条款。

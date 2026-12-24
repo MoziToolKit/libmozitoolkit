@@ -1,7 +1,7 @@
 # `mtk-jni` (Java Native Interface Bindings for libmtk)
 
 [![Rust](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](https://www.rust-lang.org/)
-[![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)](https://www.gnu.org/licenses/gpl-3.0.html)
+[![License: AGPL-3.0-or-later](https://img.shields.io/badge/License-AGPL--3.0--or--later-blue.svg)](../../LICENSE)
 
 **`mtk-jni`** 是 `libmozitoolkit` 原生核心的高性能 Java Native Interface (JNI) 绑定 Crate。
 作为专为 Minecraft 服务端伴生模组（[`yefira`](https://github.com/MoziToolKit/yefira)）与 JVM 数据管道量身打造的跨平台底层扩展，它将 Protocol v5（`0x05`）二进制流式封包、xxHash64 权威指纹计算、静态实体原版 NBT 统一解码与多线程异步 WebSocket/IPC 服务端（`LiveSyncServer`）全量下沉至 Rust 原生层，消除 JVM 垃圾回收（GC）暂停与低效对象分配。

@@ -3,7 +3,7 @@
 [![Crate](https://img.shields.io/badge/crate-mtk--model-blue.svg)](Cargo.toml)
 [![Rust](https://img.shields.io/badge/Rust-1.88%2B-orange.svg)](https://www.rust-lang.org)
 [![Rayon](https://img.shields.io/badge/Rayon-Parallel-red.svg)](https://github.com/rayon-rs/rayon)
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](../../LICENSE)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPLv3-blue.svg)](../../LICENSE)
 
 **`mtk-model`** 是 `libmozitoolkit` (`libmtk`) 体系中的无头方块状态机 (BlockState) 解析器、1.21+ Block Model JSON 递归继承展开与几何烘焙核心引擎。纯 Rust 实现，严格遵循 **Host-Agnostic（宿主无关）** 原则，为上层体素网格化 (`mtk-voxel`)、端到端预编译 (`libmtk`) 与 DCC 宿主提供精确的原版模型烘焙、变体多条件判定 (Variants/Multipart)、实体方块参数化回退以及 Wavefront OBJ 加载能力。
 
@@ -349,7 +349,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## 6. 开源协议与第三方署名 (License & Attribution)
 
-本项目遵循 [GNU General Public License v3.0 or later (GPL-3.0-or-later)](../../LICENSE) 开源协议。
+本项目遵循 [GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)](../../LICENSE) 开源协议，并适用 [`ADDITIONAL_TERMS.md`](../../ADDITIONAL_TERMS.md) 中的第 7 条附加条款。
 
 ### 第三方代码署名 (Third-Party Notices)
 `builtin::props` 的盒子与 UV 数值转写自 Minecraft 客户端自身的模型类（`ChestModel`、`ShulkerModel`、`ModelPart.Cube` 等）；贴图在运行时从用户自己的资源包读取，仓库内不包含任何 Mojang 资源。详见根目录 [`NOTICE`](../../NOTICE)。

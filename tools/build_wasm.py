@@ -134,9 +134,10 @@ def run_build(out_dir: Path, install_cli: bool, smoke: bool, tarball_dir: Path |
                     raise RuntimeError(f"Missing generated wasm artifact: {src}")
                 shutil.copy2(src, stage_pkg / name)
             shutil.copy2(LIB_ROOT / "bindings/mtk-wasm/README.md", stage_pkg / "README.md")
-            license_file = LIB_ROOT / "LICENSE"
-            if license_file.is_file():
-                shutil.copy2(license_file, stage_pkg / "LICENSE")
+            for doc_name in ("LICENSE", "ADDITIONAL_TERMS.md", "NOTICE"):
+                doc_file = LIB_ROOT / doc_name
+                if doc_file.is_file():
+                    shutil.copy2(doc_file, stage_pkg / doc_name)
             with tarfile.open(tar_path, "w:gz") as tf:
                 tf.add(stage_pkg, arcname="mtk-wasm-web")
             print(f"[build_wasm] Packaged {tar_path} ({tar_path.stat().st_size} bytes)")

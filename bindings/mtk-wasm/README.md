@@ -4,7 +4,7 @@
 [![Rust](https://img.shields.io/badge/Rust-1.88%2B-orange.svg)](https://www.rust-lang.org)
 [![WebAssembly](https://img.shields.io/badge/WASM-wasm--bindgen-blue.svg)](https://rustwasm.github.io/docs/wasm-bindgen/)
 [![Three.js](https://img.shields.io/badge/Three.js-Ready-green.svg)](https://threejs.org/)
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](../../LICENSE)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPLv3-blue.svg)](../../LICENSE)
 
 **`mtk-wasm`** 是基于 [wasm-bindgen](https://github.com/rustwasm/wasm-bindgen) 构建的 WebAssembly 绑定库，用于浏览器内 `.mtkscene` 场景包加载、`.mtkcache` + Minecraft Java 版存档按需读取与体素网格化，并输出 Three.js / WebGPU 友好的零拷贝渲染批次。
 

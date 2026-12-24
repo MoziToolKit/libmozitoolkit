@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2024-2026 Mozi Arasaka (mozi1924)
+// Additional terms under GNU AGPLv3 Section 7 apply; see ADDITIONAL_TERMS.md.
+
 //! # `mtk-jni` - Java Native Interface Bindings for libmtk
 //!
 //! Exposes authoritative Live Sync RFC v3.1 / v3.2 WebSocket server,

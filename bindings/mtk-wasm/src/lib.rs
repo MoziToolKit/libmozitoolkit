@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2024-2026 Mozi Arasaka (mozi1924)
+// Additional terms under GNU AGPLv3 Section 7 apply; see ADDITIONAL_TERMS.md.
+
 //! # `mtk-wasm` (WebAssembly Bindings for Web `.mtkscene` & Save Viewer)
 //!
 //! Provides WebAssembly bindings for loading `.mtkscene` interchange packages

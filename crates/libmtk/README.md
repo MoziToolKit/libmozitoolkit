@@ -3,7 +3,7 @@
 [![Crate](https://img.shields.io/badge/crate-libmtk-blue.svg)](Cargo.toml)
 [![Rust](https://img.shields.io/badge/Rust-1.89%2B-orange.svg)](https://www.rust-lang.org)
 [![Rayon](https://img.shields.io/badge/Rayon-Parallel-red.svg)](https://github.com/rayon-rs/rayon)
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](../../LICENSE)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPLv3-blue.svg)](../../LICENSE)
 
 **`libmtk`** 是 libmozitoolkit 的**应用编排层（Application Layer）**，负责跨领域编排管线：端到端资产预编译（`prebake`）、存档加载网格化（`save`）、`.mtkscene` 解包网格化（`scene`）与 GPU 渲染批次转换（`render`）。纯 Rust 实现，严格遵循 **Host-Agnostic（宿主无关）** 架构设计。
 

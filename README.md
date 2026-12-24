@@ -1,7 +1,7 @@
 # libmozitoolkit (`libmtk`)
 
 [![Rust](https://img.shields.io/badge/Rust-1.88%2B-orange.svg)](https://www.rust-lang.org)
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPLv3-blue.svg)](LICENSE)
 [![DCC Frontend: MoziToolKit](https://img.shields.io/badge/DCC%20Frontend-MoziToolKit-orange.svg)](https://github.com/MoziToolKit/MoziToolKit)
 [![Live Sync: Yefira](https://img.shields.io/badge/Live%20Sync-Yefira%20Mod-brightgreen.svg)](https://github.com/MoziToolKit/yefira)
 
@@ -118,4 +118,4 @@ cargo check -p mtk-wasm --target wasm32-unknown-unknown
 
 ## 开源协议
 
-本项目基于 **GNU General Public License v3.0 or later (GPL-3.0-or-later)** 开源。
+本项目基于 **GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)** 开源，并适用依据 AGPLv3 第 7 条制定的附加条款（禁止复用原项目名或追加 `Pro`/`Plus` 等后缀，且须明确告知用户基于 `libmozitoolkit` / `MoziToolKit` 二次开发）。详见 [`LICENSE`](LICENSE) 与 [`ADDITIONAL_TERMS.md`](ADDITIONAL_TERMS.md)。

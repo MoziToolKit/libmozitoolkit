@@ -1,7 +1,9 @@
 libmozitoolkit
 Copyright (c) 2024-2026 MoziToolKit Contributors.
 
-This project is licensed under GNU General Public License v3.0 or later (GPL-3.0-or-later).
+This project is licensed under the GNU Affero General Public License v3.0 or later
+(AGPL-3.0-or-later), subject to the Additional Terms pursuant to GNU AGPLv3 Section 7
+in `ADDITIONAL_TERMS.md` (distinct naming & mandatory derivative attribution).
 
 ========================================================================
 Third-Party Software Notices and Licenses

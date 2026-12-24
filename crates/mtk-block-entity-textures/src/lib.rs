@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2024-2026 Mozi Arasaka (mozi1924)
+// Additional terms under GNU AGPLv3 Section 7 apply; see ADDITIONAL_TERMS.md.
+
 //! # Runtime textures for block entities
 //!
 //! Production implementation of [`mtk_voxel::BlockEntityTextureProvider`]: scans block entities

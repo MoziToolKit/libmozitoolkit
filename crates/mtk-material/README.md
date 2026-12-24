@@ -3,7 +3,7 @@
 [![Crate](https://img.shields.io/badge/crate-mtk--material-blue.svg)](Cargo.toml)
 [![Rust](https://img.shields.io/badge/Rust-1.88%2B-orange.svg)](https://www.rust-lang.org)
 [![Rayon](https://img.shields.io/badge/Rayon-Parallel-red.svg)](https://github.com/rayon-rs/rayon)
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](../../LICENSE)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPLv3-blue.svg)](../../LICENSE)
 
 **`mtk-material`** 是 `libmozitoolkit` (`libmtk`) 体系中的原版规范 66 生物群系调色板与线性色彩数学引擎唯一权威事实源 (SSOT)、LabPBR 规范通道预解码核心、以及内部 Minecraft 贴图标识符解析器。遵循 **Host-Agnostic（宿主无关）** 原则，为上层体素网格化与预编译管线提供精确的材质与群系色彩着色属性。
 
@@ -271,7 +271,7 @@ fn main() {
 
 ## 6. 开源协议 (License)
 
-本项目遵循 [GNU General Public License v3.0 or later (GPL-3.0-or-later)](../../LICENSE) 开源协议。
+本项目遵循 [GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)](../../LICENSE) 开源协议，并适用 [`ADDITIONAL_TERMS.md`](../../ADDITIONAL_TERMS.md) 中的第 7 条附加条款。
 
 ---
 
