@@ -1,12 +1,12 @@
-# `mtk-selector` 3D 存档选区器架构与设计规范
+# `mtk-gui selector` 3D 存档选区器架构与设计规范
 
 ## 1. 定位与目标
 
-`mtk-selector` 是 `libmozitoolkit` 工作区内的独立原生 3D 体素选区桌面应用（Layer 3 工具 crate，产出独立二进制 `mtk-selector`），用于**脱离 Minecraft 游戏客户端直接打开本地 Java 版存档，在高性能轻量 3D 视口中可视化导航并框选三维导入区域**，再通过显式提交（`Apply` / `Apply & Close`）将选区同步回宿主（Blender / `MoziToolKit`）。
+`mtk-gui selector` 是 `libmozitoolkit` 工作区 `gui/` 套件内的原生 3D 体素选区模块（由共享基座 `mtk-gui-core` + 业务库 `mtk-gui-selector` 组成，统一编入多子命令二进制 `mtk-gui`），用于**脱离 Minecraft 游戏客户端直接打开本地 Java 版存档，在高性能轻量 3D 视口中可视化导航并框选三维导入区域**，再通过显式提交（`Apply` / `Apply & Close`）将选区同步回宿主（Blender / `MoziToolKit`）。
 
 ### 核心设计原则
 1. **独立 Sidecar 进程**：绝不嵌入 Blender 进程内弹窗（规避 macOS `AppKit` 主线程限制与跨图形上下文冲突），通过本地 IPC 与宿主通信，同时支持脱离 Blender 独立 CLI 启动。
-2. **宿主视觉融合与外部化多语言**：Blender 拉起前提取当前激活主题（`preferences.themes[0]`）、`ui_scale` 并按 Blender 界面语言解析对应外部语言包文件（`i18n/selector/<locale>.json`），通过 session JSON 透传给 `mtk-selector`，实时映射到 `egui::Visuals`、3D 视口配色与全部 HUD 文案（独立启动或未命中键时自动回退内置英文，新增语种无需重编 Rust）。
+2. **宿主视觉融合与外部化多语言**：Blender 拉起前提取当前激活主题（`preferences.themes[0]`）、`ui_scale` 并按 Blender 界面语言解析对应外部语言包文件（`i18n/selector/<locale>.json`），通过 session JSON 透传给 `mtk-gui selector`，实时映射到 `egui::Visuals`、3D 视口配色与全部 HUD 文案（独立启动或未命中键时自动回退内置英文，新增语种无需重编 Rust）。
 3. **体素特化轻渲染**：直接 `mmap` 读取 `.mtkcache` 里的 `BakedModelDatabase`、Biome 调色板与 Albedo Atlas（跳过 PBR 法线/ORM/阴影），后台按需流式解压 `.mca` 区块并快速网格化，追求高帧率、低延迟启动。
 4. **零阻塞预览**：选区器内不设置未知方块门禁拦截；未知方块统一按 `UnknownBlockStrategy::FallbackCube` 渲染为 `mozi:fallback` 棋盘格，并在底部状态栏亮起**红色警示徽章**（支持展开查看缺失方块列表）。
 5. **稳定可控的显式工作流**：不做拖拽松手自动触发重算；用户通过 **`Apply`**（同步至 Blender 且保持窗口打开）、**`Apply & Close`**（同步并退出）、**`Cancel`** 主动提交，并配备完整的选区 **`Undo / Redo`** 历史栈。
@@ -24,7 +24,7 @@ flowchart LR
         Bridge["bridge/selector.py<br/>主题采集 + 进程管理 + IPC 轮询"]
     end
 
-    subgraph Selector["mtk-selector (独立原生进程)"]
+    subgraph Selector["mtk-gui selector (独立原生进程)"]
         Proto["protocol.rs<br/>SessionSpec / ThemePalette / IPC"]
         State["state/<br/>Selection / History(Undo/Redo) / Gizmo"]
         Camera["camera.rs<br/>Blender 导航 + 透视/正交顶视"]
@@ -122,7 +122,7 @@ flowchart LR
    - 新增 `use_3d_selector_ui: BoolProperty(default=True)`（默认开启 3D 选区器）。
 2. **导入存档对话框（`operators/save/op_import_save.py`）**：
    - 新增 `use_selector_ui: BoolProperty`（`invoke()` 时默认继承全局偏好设置）。
-   - 勾选时隐藏手动坐标输入与「网格生成与着色选项」，统一交由 3D 选区器按容器粒度实时预览与调整；点击确认后启动 `mtk-selector` 并在 Blender 注册非阻塞 `bpy.app.timers` 监听 IPC `Apply` / `ApplyAndClose`。
+   - 勾选时隐藏手动坐标输入与「网格生成与着色选项」，统一交由 3D 选区器按容器粒度实时预览与调整；点击确认后启动 `mtk-gui selector` 并在 Blender 注册非阻塞 `bpy.app.timers` 监听 IPC `Apply` / `ApplyAndClose`。
    - 取消勾选时显示原有手动 `Dimension` / `Min Coordinate` / `Max Coordinate` 与「网格生成与着色选项」，走直接导入流程。
 3. **存档容器面板（`ui/panel_save.py`）**：
    - 在 `MOZI_PT_save_container_*` 及侧边栏 `MOZI_PT_view3d_save_container` 提供 **`Open 3D Selector`** 按钮，传入当前容器的 `world_dir`、`dimension`、`min_coord`、`max_coord` 与 `save_uuid`；收到 `Apply` 后原地刷新对应容器网格。
@@ -132,33 +132,14 @@ flowchart LR
 ## 5. 目录结构与无头测试隔离
 
 ```text
-crates/mtk-selector/
-├── Cargo.toml
-└── src/
-    ├── main.rs            # CLI / stdin JSON 解析与运行入口
-    ├── protocol.rs        # SessionConfig、ThemePalette、基于 mtk-ipc 的双向控制面协议
-    ├── state/
-    │   ├── mod.rs         # SelectorAppState（选区、维度、视图模式、未知方块统计）
-    │   ├── history.rs     # SelectionHistory (Undo / Redo / Reset)
-    │   └── gizmo.rs       # 选区 6 面/角点/中心轴拾取与 1 格吸附推拉
-    ├── camera.rs          # Blender 导航相机 + 透视/正交顶视切换
-    ├── chunk_stream.rs    # 后台 .mca 流式加载 + 轻量网格化 + 未知方块聚合
-    ├── render/
-    │   ├── mod.rs         # wgpu 上下文、Swapchain、Atlas 纹理上传
-    │   ├── voxel_pass.rs  # 体素不透明/半透明管线 & WGSL
-    │   ├── gizmo_pass.rs  # 3D 选区框、面高亮、网格线、坐标轴
-    │   └── shaders/
-    │       ├── voxel.wgsl
-    │       └── gizmo.wgsl
-    └── ui/
-        ├── mod.rs         # egui-wgpu 集成与事件路由
-        ├── theme.rs       # ThemePalette → egui::Visuals 映射
-        ├── hud.rs         # 顶部视图/剖切条、右侧选区/Undo/Apply 悬浮面板
-        └── status_bar.rs  # 底部状态栏与红色未知方块警示徽章
+gui/
+├── mtk-gui-core/              # 共享 UI 基座（主题、控件、i18n、字体、图标、LocalIpcBridge、ViewportGpu）
+├── mtk-gui-selector/          # 3D 存档选区器业务库（camera、chunk_stream、render、state、ui、app）
+└── mtk-gui/                   # 统一多子命令可执行文件 `mtk-gui` + `python/libmtk_gui` wheel
 ```
 
-- 纯逻辑模块（`protocol`, `state`, `camera`, `ui/theme`）零 GPU 依赖，在无头 CI 环境下执行 `cargo test -p mtk-selector` 全量通过。
-- **Wheel 打包与分发（`libmtk_selector`）**：
-  - Python 宿主无关封装位于 `crates/mtk-selector/python/libmtk_selector/`，产出 `py3-none-<platform>` 平台 wheel（将原生 `mtk-selector[.exe]` 内嵌在 `libmtk_selector/_bin/` 内，自动处理 Unix `+x` 权限自愈、Windows `CREATE_NO_WINDOW`、stderr 环形排空防死锁，并通过 `libmtk_py.LocalIpcServer` 走零网络 OS 本地 IPC 通信）。
-  - 统一由 `python3 tools/build_wheels.py`（或 `--selector-only`）与 6 平台发布矩阵（`.github/workflows/wheels-release.yml`）同步打标发布，随 `libmtk_py`、`libmtk_blender_dna` 一并打入 Blender Extension 各平台包并由 `build_info.json` 锁定版本。
-  - 日常开发态通过 `cargo build-selector` 编译并由 `../MoziToolKit/dev/loader.py` 直挂 `crates/mtk-selector/python/` 与 `../MoziToolKit/dev/bin/mtk-selector` 软链，即改即测。
+- 纯逻辑模块（`mtk-gui-core` 主题/i18n/输入/`ViewportGpu` 数学 + `mtk-gui-selector` 的 `protocol`/`state`/`camera`）零 GPU 依赖，在无头 CI 环境下执行 `cargo test -p mtk-gui-core -p mtk-gui-selector -p mtk-gui` 全量通过。
+- **Wheel 打包与分发（`libmtk_gui`）**：
+  - Python 宿主无关封装位于 `gui/mtk-gui/python/libmtk_gui/`，产出 `py3-none-<platform>` 平台 wheel（将统一原生 `mtk-gui[.exe]` 内嵌在 `libmtk_gui/_bin/` 内，自动处理 Unix `+x` 权限自愈、Windows `CREATE_NO_WINDOW`、stderr 环形排空防死锁，并通过 `libmtk_py.LocalIpcServer` 走零网络 OS 本地 IPC 通信）。
+  - 统一由 `python3 tools/build_wheels.py`（或 `--gui-only`）与 6 平台发布矩阵（`.github/workflows/wheels-release.yml`）同步打标发布，随 `libmtk_py`、`libmtk_blender_dna` 一并打入 Blender Extension 各平台包并由 `build_info.json` 锁定版本。
+  - 日常开发态通过 `cargo build-gui` 编译并由 `../MoziToolKit/dev/loader.py` 直挂 `gui/mtk-gui/python/` 与 `../MoziToolKit/dev/bin/mtk-gui` 软链，即改即测。

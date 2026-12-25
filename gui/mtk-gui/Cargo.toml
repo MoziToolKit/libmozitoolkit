@@ -1,0 +1,20 @@
+[package]
+name = "mtk-gui"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Unified native GUI sidecar executable for MoziToolKit (dispatches selector and future GUI tools via subcommands)."
+
+[[bin]]
+name = "mtk-gui"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+clap = { workspace = true }
+mtk-gui-selector = { workspace = true }

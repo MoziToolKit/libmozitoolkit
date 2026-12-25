@@ -202,7 +202,7 @@ jobs:
       # Linux: run ALL 3 builds inside ONE manylinux_2_28 container with EXACT host paths
       # (`-v "$PWD:$PWD" -w "$PWD"` and identical `CARGO_HOME` / `RUSTUP_HOME` / UID).
       # This keeps Cargo fingerprints 100% consistent with Swatinem/rust-cache and eliminates
-      # redundant crate downloads + double compilation across maturin & mtk-selector.
+      # redundant crate downloads + double compilation across maturin & mtk-gui.
       - name: Build all 3 wheels (Linux manylinux_2_28)
         if: runner.os == 'Linux'
         env:
@@ -266,10 +266,10 @@ jobs:
                 --out dist \
                 -m adapters/blender/mtk-blender-dna-py/Cargo.toml
 
-              cargo build --release -p mtk-selector --target "$TARGET"
+              cargo build --release -p mtk-gui --target "$TARGET"
             '
 
-          BIN_PATH="target/${TARGET}/release/mtk-selector"
+          BIN_PATH="target/${TARGET}/release/mtk-gui"
           test -f "$BIN_PATH"
           python3 - "$BIN_PATH" <<'PY'
           import re, subprocess, sys
@@ -277,14 +277,14 @@ jobs:
           vers = [tuple(int(x) for x in m.split(".")) for m in re.findall(r"GLIBC_(\d+\.\d+(?:\.\d+)?)", out)]
           if vers:
               max_ver = max(vers)
-              print(f"mtk-selector max GLIBC symbol version: {max_ver}")
+              print(f"mtk-gui max GLIBC symbol version: {max_ver}")
               if max_ver > (2, 28):
-                  raise SystemExit(f"mtk-selector requires GLIBC_{max_ver}, exceeding manylinux_2_28")
+                  raise SystemExit(f"mtk-gui requires GLIBC_{max_ver}, exceeding manylinux_2_28")
           PY
           python3 tools/build_wheels.py \
-            --selector-only \
+            --gui-only \
             --target "$TARGET" \
-            --selector-binary "$BIN_PATH" \
+            --gui-binary "$BIN_PATH" \
             --out-dir dist
 
       # Windows / macOS: install prebuilt maturin wheel once and build all configured target(s).
@@ -310,7 +310,7 @@ jobs:
             fi
             "$PYTHON" -m maturin build --release --target "$TARGET" --out dist -m bindings/mtk-py/Cargo.toml
             "$PYTHON" -m maturin build --release --target "$TARGET" --out dist -m adapters/blender/mtk-blender-dna-py/Cargo.toml
-            "$PYTHON" tools/build_wheels.py --selector-only --target "$TARGET" --out-dir dist
+            "$PYTHON" tools/build_wheels.py --gui-only --target "$TARGET" --out-dir dist
             echo "::endgroup::"
           done
 
@@ -402,7 +402,7 @@ jobs:
           # for each of the six supported targets, across all three distributions.
           python3 tools/verify_wheels.py dist --prefix libmtk_py --expected-version "${{ needs.prepare.outputs.wheel_version }}"
           python3 tools/verify_wheels.py dist --prefix libmtk_blender_dna --max-size-bytes 1500000 --expected-version "${{ needs.prepare.outputs.wheel_version }}"
-          python3 tools/verify_wheels.py dist --prefix libmtk_selector --expected-abi none --require-member libmtk_selector/_bin/mtk-selector --expected-version "${{ needs.prepare.outputs.wheel_version }}"
+          python3 tools/verify_wheels.py dist --prefix libmtk_gui --expected-abi none --require-member libmtk_gui/_bin/mtk-gui --expected-version "${{ needs.prepare.outputs.wheel_version }}"
           wasm_count=$(find dist -maxdepth 1 -name 'mtk-wasm-web-*.tar.gz' | wc -l)
           if [ "$wasm_count" -ne 1 ]; then
             echo "::error::Expected exactly 1 mtk-wasm-web tarball, found $wasm_count"

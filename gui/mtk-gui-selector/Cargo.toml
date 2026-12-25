@@ -1,0 +1,47 @@
+[package]
+name = "mtk-gui-selector"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Native 3D Minecraft save region selector UI module for mtk-gui."
+
+[lints]
+workspace = true
+
+[dependencies]
+mtk-gui-core = { workspace = true }
+mtk-block-entity-textures = { workspace = true }
+mtk-core = { workspace = true }
+mtk-ctm = { workspace = true }
+mtk-cull = { workspace = true }
+mtk-material = { workspace = true }
+mtk-model = { workspace = true }
+mtk-package = { workspace = true }
+mtk-save = { workspace = true }
+mtk-texture = { workspace = true }
+mtk-voxel = { workspace = true }
+mtk-voxel-storage = { workspace = true }
+libmtk = { workspace = true }
+
+bytemuck = { workspace = true, features = ["derive"] }
+clap = { workspace = true }
+crossbeam-channel = { workspace = true }
+egui = { workspace = true }
+egui-winit = { workspace = true }
+glam = { workspace = true }
+image = { workspace = true }
+rayon = { workspace = true }
+rustc-hash = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+wgpu = { workspace = true }
+winit = { workspace = true }
+xxhash-rust = { workspace = true }
+
+[dev-dependencies]
+mtk-ipc = { workspace = true }
+pollster = { workspace = true }

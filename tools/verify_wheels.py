@@ -6,7 +6,7 @@ Used by the wheel release workflow as a release gate, and useful locally:
 
     python tools/verify_wheels.py dist
     python tools/verify_wheels.py target/wheels --platforms linux-x64
-    python tools/verify_wheels.py dist --prefix libmtk_selector --expected-abi none --require-member libmtk_selector/_bin/mtk-selector
+    python tools/verify_wheels.py dist --prefix libmtk_gui --expected-abi none --require-member libmtk_gui/_bin/mtk-gui
     python tools/verify_wheels.py dist --prefix libmtk_blender_dna --max-size-bytes 1500000
 
 Exit codes:

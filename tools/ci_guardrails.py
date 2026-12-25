@@ -64,6 +64,8 @@ ALLOWED_ROOT_EXPORTS = {
     "libmtk": set(),
     "mtk-host-memory": set(),
     "mtk-blender-dna": set(),
+    "mtk-gui-core": set(),
+    "mtk-gui-selector": set(),
 }
 
 # Retired symbols that must not be documented as current APIs in reference docs
@@ -92,13 +94,17 @@ FORBIDDEN_DOC_SYMBOLS = (
 
 def check_pub_mod_and_mtk_py_pub_use() -> list[str]:
     errors: list[str] = []
-    lib_files = list((LIB_ROOT / "crates").glob("*/src/lib.rs")) + [
-        LIB_ROOT / "bindings/mtk-py/src/lib.rs",
-        LIB_ROOT / "bindings/mtk-wasm/src/lib.rs",
-        LIB_ROOT / "adapters/mtk-host-memory/src/lib.rs",
-        LIB_ROOT / "adapters/blender/mtk-blender-dna/src/lib.rs",
-        LIB_ROOT / "adapters/blender/mtk-blender-dna-py/src/lib.rs",
-    ]
+    lib_files = (
+        list((LIB_ROOT / "crates").glob("*/src/lib.rs"))
+        + list((LIB_ROOT / "gui").glob("*/src/lib.rs"))
+        + [
+            LIB_ROOT / "bindings/mtk-py/src/lib.rs",
+            LIB_ROOT / "bindings/mtk-wasm/src/lib.rs",
+            LIB_ROOT / "adapters/mtk-host-memory/src/lib.rs",
+            LIB_ROOT / "adapters/blender/mtk-blender-dna/src/lib.rs",
+            LIB_ROOT / "adapters/blender/mtk-blender-dna-py/src/lib.rs",
+        ]
+    )
     pub_mod_re = re.compile(r"^\s*pub\s+mod\s+([a-zA-Z0-9_]+)\s*;")
     pub_use_re = re.compile(r"^\s*pub\s+use\s+")
 
@@ -169,7 +175,7 @@ def check_dead_rust_exports() -> list[str]:
     errors: list[str] = []
     # Collect all non-test rust sources per crate/package
     all_rs_files: list[tuple[str, Path, str]] = []
-    for root_dir in ("crates", "bindings", "adapters"):
+    for root_dir in ("crates", "bindings", "adapters", "gui"):
         base = LIB_ROOT / root_dir
         if not base.exists():
             continue
@@ -193,6 +199,8 @@ def check_dead_rust_exports() -> list[str]:
         ("mtk-host-memory", LIB_ROOT / "adapters/mtk-host-memory/src/lib.rs"),
         ("mtk-blender-dna", LIB_ROOT / "adapters/blender/mtk-blender-dna/src/lib.rs"),
         ("mtk-material", LIB_ROOT / "crates/mtk-material/src/lib.rs"),
+        ("mtk-gui-core", LIB_ROOT / "gui/mtk-gui-core/src/lib.rs"),
+        ("mtk-gui-selector", LIB_ROOT / "gui/mtk-gui-selector/src/lib.rs"),
     ]
 
     for pkg_name, lib_rs in target_libs:
@@ -235,11 +243,13 @@ def check_unwrap_expect_in_bindings_and_adapters() -> list[str]:
         LIB_ROOT / "crates/mtk-package/src",
         LIB_ROOT / "crates/mtk-resource/src",
         LIB_ROOT / "crates/mtk-save/src",
-        LIB_ROOT / "crates/mtk-selector/src",
         LIB_ROOT / "crates/mtk-sync/src",
         LIB_ROOT / "crates/mtk-texture/src",
         LIB_ROOT / "crates/mtk-voxel/src",
         LIB_ROOT / "crates/mtk-voxel-storage/src",
+        LIB_ROOT / "gui/mtk-gui-core/src",
+        LIB_ROOT / "gui/mtk-gui-selector/src",
+        LIB_ROOT / "gui/mtk-gui/src",
     ]
     # Embedded compile-time assets (`include_bytes!` / `include_str!`) and overflow checks
     # where `.expect(...)` documents an unreachable compile-time invariant:
@@ -291,7 +301,7 @@ def check_unsafe_safety_comments() -> list[str]:
     unsafe_block_re = re.compile(r"\bunsafe\s*\{")
     cfg_test_re = re.compile(r"^\s*#\[cfg\((?:test|all\(test\b)")
 
-    for root_dir in ("crates", "bindings", "adapters"):
+    for root_dir in ("crates", "bindings", "adapters", "gui"):
         base = LIB_ROOT / root_dir
         if not base.exists():
             continue
@@ -612,7 +622,24 @@ _INTERNAL_DEP_WHITELIST = {
     },
     # L3 hosts / tools / bindings.
     "mtk-cli": {"*"},
-    "mtk-selector": {"*"},
+    "mtk-gui-core": {"mtk-ipc"},
+    "mtk-gui-selector": {
+        "mtk-gui-core",
+        "mtk-block-entity-textures",
+        "mtk-core",
+        "mtk-ctm",
+        "mtk-cull",
+        "mtk-ipc",
+        "mtk-material",
+        "mtk-model",
+        "mtk-package",
+        "mtk-save",
+        "mtk-texture",
+        "mtk-voxel",
+        "mtk-voxel-storage",
+        "libmtk",
+    },
+    "mtk-gui": {"mtk-gui-core", "mtk-gui-selector"},
     "mtk-testkit": set(),
     "mtk-py": {"*"},
     "mtk-jni": {"mtk-model", "mtk-save", "mtk-sync", "mtk-voxel-storage"},
@@ -712,6 +739,12 @@ def check_internal_dependency_layering() -> list[str]:
                 continue  # dev/build dependencies may diverge (dev-deps may even cycle)
             if dep["name"] not in internal:
                 continue
+            if dep["name"].startswith("mtk-gui") and not name.startswith("mtk-gui"):
+                errors.append(
+                    f"{name}: non-GUI crate must not depend on GUI crate `{dep['name']}` "
+                    "(GUI/wgpu/egui dependencies are isolated under `gui/`)"
+                )
+                continue
             if "*" in allowed or dep["name"] in allowed:
                 continue
             errors.append(
@@ -781,7 +814,7 @@ def check_version_contracts() -> list[str]:
         for rel in (
             "bindings/mtk-py/pyproject.toml",
             "adapters/blender/mtk-blender-dna-py/pyproject.toml",
-            "crates/mtk-selector/python/pyproject.toml",
+            "gui/mtk-gui/python/pyproject.toml",
         ):
             pyproject = LIB_ROOT / rel
             if not pyproject.exists():
@@ -794,19 +827,19 @@ def check_version_contracts() -> list[str]:
                     f"{rel}: [project].version ({pkg_ver!r}) does not match Cargo.toml ({base_ver!r})"
                 )
 
-        sel_ver_py = LIB_ROOT / "crates/mtk-selector/python/libmtk_selector/_version.py"
-        if sel_ver_py.is_file():
+        gui_ver_py = LIB_ROOT / "gui/mtk-gui/python/libmtk_gui/_version.py"
+        if gui_ver_py.is_file():
             m = re.search(
                 r'^\s*__version__\s*=\s*"([^"]+)"',
-                sel_ver_py.read_text(encoding="utf-8"),
+                gui_ver_py.read_text(encoding="utf-8"),
                 flags=re.MULTILINE,
             )
-            sel_ver = m.group(1).strip() if m else None
-            if sel_ver != base_ver and not (
-                sel_ver is not None and re.fullmatch(rf"{re.escape(base_ver)}(?:b\d+|\.dev\d+)", sel_ver)
+            gui_ver = m.group(1).strip() if m else None
+            if gui_ver != base_ver and not (
+                gui_ver is not None and re.fullmatch(rf"{re.escape(base_ver)}(?:b\d+|\.dev\d+)", gui_ver)
             ):
                 errors.append(
-                    f"crates/mtk-selector/python/libmtk_selector/_version.py: __version__ ({sel_ver!r}) "
+                    f"gui/mtk-gui/python/libmtk_gui/_version.py: __version__ ({gui_ver!r}) "
                     f"does not match Cargo.toml ({base_ver!r})"
                 )
 
@@ -823,8 +856,8 @@ def check_version_contracts() -> list[str]:
     dna_api = _read_rust_const_int(
         LIB_ROOT / "adapters/blender/mtk-blender-dna-py/src/lib.rs", "API_VERSION"
     )
-    sel_init = LIB_ROOT / "crates/mtk-selector/python/libmtk_selector/__init__.py"
-    sel_api = _read_py_assign_int(sel_init, "_API_VERSION") if sel_init.is_file() else None
+    gui_init = LIB_ROOT / "gui/mtk-gui/python/libmtk_gui/__init__.py"
+    gui_api = _read_py_assign_int(gui_init, "_API_VERSION") if gui_init.is_file() else None
     jni_abi = _read_rust_const_str(LIB_ROOT / "bindings/mtk-jni/src/lib.rs", "ABI_SIGNATURE")
     proto_ver = _read_rust_const_int(
         LIB_ROOT / "crates/mtk-sync/src/protocol/constants.rs", "PROTOCOL_VERSION"
@@ -834,7 +867,7 @@ def check_version_contracts() -> list[str]:
     if mozi_engine.is_file():
         req_py = _read_py_assign_int(mozi_engine, "REQUIRED_API_VERSION")
         req_dna = _read_py_assign_int(mozi_engine, "REQUIRED_DNA_API_VERSION")
-        req_sel = _read_py_assign_int(mozi_engine, "REQUIRED_SELECTOR_API_VERSION")
+        req_gui = _read_py_assign_int(mozi_engine, "REQUIRED_GUI_API_VERSION")
         if py_api is not None and req_py != py_api:
             errors.append(
                 f"Version mismatch: bindings/mtk-py API_VERSION={py_api} != "
@@ -845,10 +878,10 @@ def check_version_contracts() -> list[str]:
                 f"Version mismatch: mtk-blender-dna-py API_VERSION={dna_api} != "
                 f"../MoziToolKit/bridge/engine.py REQUIRED_DNA_API_VERSION={req_dna}"
             )
-        if sel_api is not None and req_sel != sel_api:
+        if gui_api is not None and req_gui != gui_api:
             errors.append(
-                f"Version mismatch: libmtk_selector _API_VERSION={sel_api} != "
-                f"../MoziToolKit/bridge/engine.py REQUIRED_SELECTOR_API_VERSION={req_sel}"
+                f"Version mismatch: libmtk_gui _API_VERSION={gui_api} != "
+                f"../MoziToolKit/bridge/engine.py REQUIRED_GUI_API_VERSION={req_gui}"
             )
 
     yefira_root = LIB_ROOT.parent / "yefira"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Manage PEP 440 wheel versions for libmtk_py, libmtk_blender_dna, and libmtk_selector.
+"""Manage PEP 440 wheel versions for libmtk_py, libmtk_blender_dna, and libmtk_gui.
 
 Reads the canonical SemVer base version from Cargo.toml `[workspace.package]`
 and computes/applies one of three channels:
@@ -25,11 +25,11 @@ except ImportError:  # pragma: no cover - CI/local use Python 3.11+
 PYPROJECT_FILES = (
     Path("bindings/mtk-py/pyproject.toml"),
     Path("adapters/blender/mtk-blender-dna-py/pyproject.toml"),
-    Path("crates/mtk-selector/python/pyproject.toml"),
+    Path("gui/mtk-gui/python/pyproject.toml"),
 )
 
 VERSION_PY_FILES = (
-    Path("crates/mtk-selector/python/libmtk_selector/_version.py"),
+    Path("gui/mtk-gui/python/libmtk_gui/_version.py"),
 )
 
 

@@ -1,0 +1,31 @@
+[package]
+name = "mtk-gui-core"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Shared native GUI foundation for MoziToolKit sidecar tools (Blender theme sync, widgets, i18n, CJK fonts, icons, local IPC, wgpu/egui viewport shell)."
+
+[lints]
+workspace = true
+
+[dependencies]
+mtk-ipc = { workspace = true }
+
+bytemuck = { workspace = true, features = ["derive"] }
+egui = { workspace = true }
+egui-wgpu = { workspace = true }
+glam = { workspace = true }
+image = { workspace = true }
+pollster = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+wgpu = { workspace = true }
+winit = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { workspace = true }
+objc2-app-kit = { workspace = true }
+objc2-foundation = { workspace = true }

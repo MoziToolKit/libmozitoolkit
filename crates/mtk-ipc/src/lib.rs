@@ -10,7 +10,7 @@
 //!
 //! Shared by:
 //! - `mtk-sync` (low-level framed local socket transport alongside WebSocket),
-//! - `mtk-selector` and `mtk-py` (zero-network local control-plane IPC channels).
+//! - `mtk-gui-core` and `mtk-py` (zero-network local control-plane IPC channels).
 
 mod channel;
 mod local;

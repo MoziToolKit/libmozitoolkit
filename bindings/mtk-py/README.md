@@ -116,7 +116,7 @@ Python 模块名：`libmtk_py`
   - `submit_deltas(rel_coords, block_states, block_entities=None)`：全自动增量调色板注册、分片打包 DeltaOp 与 DeltaBlockEntity 并广播。
   - `poll_events() -> List[dict]`（事件包含 `client_connected` [`endpoint`], `client_disconnected`, `baseline_requested`, `client_resync`）。
 - **`discover_local_sync_instances() -> List[dict]`**：扫描并返回本机正在运行的 Minecraft `LiveSyncServer` IPC 实例列表（含 `pid`, `server_uuid`, `ipc_url`, `world_name`, `mc_version`, `loader`, `dimension`, `requires_token`, `ws_bind_address`, `started_at_ms`），并自动清理崩溃遗留的无效锁文件与 socket。
-- **`LocalIpcServer(prefix="mtk-ipc", dir=None)`**：基于共享 `mtk-ipc` 的零网络 OS 本地双工 IPC 服务端（macOS/Linux Unix Domain Socket、Windows Named Pipe，长度前缀标准字节帧），供 `libmtk_selector` 等本地 Sidecar 进程进行无防火墙弹窗的控制面双向通信。
+- **`LocalIpcServer(prefix="mtk-ipc", dir=None)`**：基于共享 `mtk-ipc` 的零网络 OS 本地双工 IPC 服务端（macOS/Linux Unix Domain Socket、Windows Named Pipe，长度前缀标准字节帧），供 `libmtk_gui` 等本地 Sidecar 进程进行无防火墙弹窗的控制面双向通信。
   - 属性：`url -> str`（`ipc://...`）、`is_connected -> bool`
   - 方法：`send(data: bytes) -> bool`、`poll() -> List[bytes]`、`close()`（支持 `with` 上下文管理）
 

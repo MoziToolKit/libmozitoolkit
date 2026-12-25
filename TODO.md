@@ -11,7 +11,7 @@
 | 版本 | 阶段定位 | 核心主题与边界 | 状态 |
 | :--- | :--- | :--- | :--- |
 | **v2.0 基础发版** | **核心计算内核** | **通用 3D/体素世界几何、双图集烘焙与材质渲染基石 (Production Core)**<br>Anvil 存档解析、BlockState 烘焙、真实 3D Quart Biome 平滑采样、CTM 求解、静态+动态双图集 (Dual-Atlas) 与直接指针直写。 | ✅ **完成交付 (2026-10-18)** |
-| **v2.0 架构淬炼与公测演进** | **纯净化与原生工具链里程碑 (`v2.0.0-beta.2`)** | **B0–B7 架构收敛、预解码 PBR、原生 3D 选区器 (`mtk-selector`)、世界坐标锚点、高级静态/方块实体与 6 平台 Wheels**<br>完成 B0–B7 架构收敛、预解码 PBR 与 `mtk-profile`；落地独立 `libmtk_selector` 原生 3D 存档选区器；落地世界坐标锚点 (`OriginAnchor`) 与固定锚点区块缓存复用；打通铜像、艺术画、物品展示框、填充地图、多层旗帜烘焙与分层 HD/Mod 图集；兼容 MC 26.3/26.4 紧凑存档。 | 🚧 **公测收口中** |
+| **v2.0 架构淬炼与公测演进** | **纯净化与原生工具链里程碑 (`v2.0.0-beta.2`)** | **B0–B7 架构收敛、预解码 PBR、统一原生 GUI (`mtk-gui` / `libmtk_gui`)、世界坐标锚点、高级静态/方块实体与 6 平台 Wheels**<br>完成 B0–B7 架构收敛、预解码 PBR 与 `mtk-profile`；将原 3D 存档选区器重构为统一多子命令 GUI 套件 (`mtk-gui-core` + `mtk-gui-selector` + `mtk-gui` / `libmtk_gui`)；落地世界坐标锚点 (`OriginAnchor`) 与固定锚点区块缓存复用；打通铜像、艺术画、物品展示框、填充地图、多层旗帜烘焙与分层 HD/Mod 图集；兼容 MC 26.3/26.4 紧凑存档。 | 🚧 **公测收口中** |
 | **v2.1** | **次级大版本** | **Mine-imator 动作重定向与剩余高级实体 (Animation & Remaining Entities)**<br>骨骼动画与曲线重定向数学库 (`mtk-anim`)、告示牌文字、盔甲架与铰链分体导出（铜像/悬挂实体/旗帜/场景交换包已提前交付）。 | 📋 **部分提前完成，持续推进** |
 | **v2.2** | **通用面部与格式** | **面部捕捉网络流、平滑滤波与蓝图全覆盖 (Facial Stream & Blueprint Expansion)**<br>Rust 原生高性能 LiveLinkFace UDP (11111) 与 WebSocket 异步接收、One Euro Filter 平滑滤波、ARKit 52 向量化解算；`.litematic` 蓝图解析；2D 俯视小地图切片渲染。 | 📋 **规划排期中** |
 | **v2.3+** | **万能生态扩展** | **全格式与全场景覆盖 (Multi-format & Ecosystem Expansion)**<br>基岩版 LevelDB 存储与模组世界扩展、体素反向逆向推算器 (Voxel Guesser)。 | 🔮 **远景规划** |
@@ -61,7 +61,7 @@
 - [x] **自包含场景交换容器 (`.mtkscene` / `libmtk::scene`)**：实现 `SparseVoxelPayload` 列存体素格式、Tree-shaken 模型闭包裁剪、内存微型图集 (Mini-Atlas) 烘焙与 UV 自动重映射。
 
 ### 8. v2.0 公测演进：原生 3D 选区器、高级实体与现代版本适配 (`v2.0.0-beta.1 ~ beta.2` ✅ 全部完成)
-- [x] **原生 3D 存档选区器 (`mtk-selector` / `libmtk_selector`)**：打包为独立 `py3-none-<platform>` wheel，内置 wgpu 视口、深度剥离 OIT、Y-clip 剖面封口、Blender 5.x 主题同步、多容器目标绑定、per-container 网格选项与外置 i18n（直接超前替代原 v2.2 2D 小地图方案）。
+- [x] **统一原生 GUI 套件与 3D 存档选区器 (`mtk-gui` / `libmtk_gui`)**：打包为统一 `py3-none-<platform>` wheel，内置 `mtk-gui-core` 主题/控件/视口基座与 `mtk-gui selector`（wgpu 视口、深度剥离 OIT、Y-clip 剖面封口、Blender 5.x 主题同步、多容器目标绑定、per-container 网格选项与外置 i18n，直接超前替代原 v2.2 2D 小地图方案）。
 - [x] **分层图集路由与现代存档兼容**：新增 HD 与超大 Mod 贴图分层图集路由；支持 Minecraft 26.3/26.4 紧凑区块调色板与存档布局。
 - [x] **方块实体与动态贴图管线 (`mtk-block-entity-textures`)**：完成多层旗帜花纹合成 (`BannerBaker`)、玩家头颅皮肤解析、填充地图 128×128 动态槽位与双箱/饰纹陶罐/潜影盒/钟体程序化模型。
 
@@ -75,10 +75,10 @@
   - [x] 重构 `VoxelTransform` 与 `MesherConfig`，用单一规范锚点表达（`OriginAnchor::BoundsBottomCenter` / `OriginAnchor::FixedWorld([f32; 3])`，其中 `[0, 0, 0]` 等价 MC 世界原点）物理替代 `origin_centered: bool`；
   - [x] 提供 MC 世界坐标 ↔ 目标坐标系局部坐标的权威正逆变换与默认底部中心求解接口（SSOT），消除前后端坐标换算分叉；
   - [x] 优化 `VoxelWorld::set_bounds` 与 `VoxelStorage::set_bounds` 缓存失效逻辑：在固定世界锚点模式下，选区边界扩缩不再触发全量 `section_mesh_cache` 清空，未变更区块直接复用缓存；
-- [x] **跨语言绑定、场景包与 3D 选区器同步 (`mtk-py`, `mtk-wasm`, `mtk-package`, `mtk-selector`)**
+- [x] **跨语言绑定、场景包与 3D 选区器同步 (`mtk-py`, `mtk-wasm`, `mtk-package`, `mtk-gui-selector`)**
   - [x] 更新 `bindings/mtk-py` 与 `bindings/mtk-wasm` 的配置与世界接口，物理移除旧 `origin_centered` 参数并同步递增 `API_VERSION`；
   - [x] 扩展 `.mtkscene` 场景包元数据（新增带 `#[serde(default)]` 的可选锚点字段），持久化固定锚点且保持公测只读向下兼容；
-  - [x] 更新 `mtk-selector` 协议与每容器配置，支持透传初始原点模式（底部中心 / 手动世界坐标 / MC 世界原点）；
+  - [x] 更新 `mtk-gui selector` 协议与每容器配置，支持透传初始原点模式（底部中心 / 手动世界坐标 / MC 世界原点）；
   - [x] 补齐锚点正逆变换、扩缩选区缓存命中、`.mtkscene` 锚点持久化及 Python 绑定测试。
 
 ---
@@ -185,7 +185,7 @@
 - [ ] `.litematic` / `.schematic` 纯 Rust 解析，直接对接 `VoxelSource` 一键生成完整建筑几何。
 
 ### 3. 2D 俯视微型小地图切片渲染器 (`mtk-voxel::minimap`) — ✅ 已被原生 3D 存档选区器替代
-- [x] 已超前落地为独立原生 wgpu 3D 存档选区器 `crates/mtk-selector`（支持完整 3D 地形预览、LOD 远景、Y-clip 剖面与实时框选）。
+- [x] 已超前落地为统一原生 wgpu 3D 存档选区器 `gui/mtk-gui`（`mtk-gui selector`，支持完整 3D 地形预览、LOD 远景、Y-clip 剖面与实时框选）。
 
 ---
 

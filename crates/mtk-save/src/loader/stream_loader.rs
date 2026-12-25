@@ -377,7 +377,7 @@ impl SaveBoxStreamLoader {
     /// Fault-isolated decoder for static entities (`entities/*.mca`, with pre-1.17 fallback to
     /// `region/*.mca`) and newly referenced filled maps (`data/map_<id>.dat`).
     ///
-    /// Intended for progressive viewport streaming (e.g. `mtk-selector` LOD 0 `Near` upgrades)
+    /// Intended for progressive viewport streaming (e.g. `mtk-gui selector` LOD 0 `Near` upgrades)
     /// where distant LOD tiers skip entity files completely and only nearby chunks load paintings,
     /// item frames, and filled maps.
     pub fn load_chunk_entities_and_maps(

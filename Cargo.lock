@@ -1636,6 +1636,70 @@ dependencies = [
 ]
 
 [[package]]
+name = "mtk-gui"
+version = "2.0.0"
+dependencies = [
+ "clap",
+ "mtk-gui-selector",
+]
+
+[[package]]
+name = "mtk-gui-core"
+version = "2.0.0"
+dependencies = [
+ "bytemuck",
+ "egui",
+ "egui-wgpu",
+ "glam",
+ "image",
+ "mtk-ipc",
+ "objc2 0.5.3",
+ "objc2-app-kit 0.2.2",
+ "objc2-foundation 0.2.2",
+ "pollster",
+ "serde",
+ "serde_json",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
+name = "mtk-gui-selector"
+version = "2.0.0"
+dependencies = [
+ "bytemuck",
+ "clap",
+ "crossbeam-channel",
+ "egui",
+ "egui-winit",
+ "glam",
+ "image",
+ "libmtk",
+ "mtk-block-entity-textures",
+ "mtk-core",
+ "mtk-ctm",
+ "mtk-cull",
+ "mtk-gui-core",
+ "mtk-ipc",
+ "mtk-material",
+ "mtk-model",
+ "mtk-package",
+ "mtk-save",
+ "mtk-texture",
+ "mtk-voxel",
+ "mtk-voxel-storage",
+ "pollster",
+ "rayon",
+ "rustc-hash 2.1.3",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "wgpu",
+ "winit",
+ "xxhash-rust",
+]
+
+[[package]]
 name = "mtk-host-memory"
 version = "2.0.0"
 dependencies = [
@@ -1788,45 +1852,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "mtk-selector"
-version = "2.0.0"
-dependencies = [
- "bytemuck",
- "clap",
- "crossbeam-channel",
- "egui",
- "egui-wgpu",
- "egui-winit",
- "glam",
- "image",
- "libmtk",
- "mtk-block-entity-textures",
- "mtk-core",
- "mtk-ctm",
- "mtk-cull",
- "mtk-ipc",
- "mtk-material",
- "mtk-model",
- "mtk-package",
- "mtk-save",
- "mtk-texture",
- "mtk-voxel",
- "mtk-voxel-storage",
- "objc2 0.5.3",
- "objc2-app-kit 0.2.2",
- "objc2-foundation 0.2.2",
- "pollster",
- "rayon",
- "rustc-hash 2.1.3",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "wgpu",
- "winit",
- "xxhash-rust",
 ]
 
 [[package]]

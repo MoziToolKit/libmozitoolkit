@@ -1,0 +1,12 @@
+[project]
+name = "libmtk_gui"
+version = "2.0.0"
+description = "Host-agnostic Python launcher and IPC client for the unified mtk-gui native sidecar suite"
+requires-python = ">=3.10"
+license = { text = "AGPL-3.0-or-later" }
+classifiers = [
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Topic :: Multimedia :: Graphics :: 3D Modeling",
+]

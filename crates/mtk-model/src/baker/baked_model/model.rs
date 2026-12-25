@@ -142,7 +142,7 @@ impl BakedModel {
     ///   nudging distinct-texture dual-sided planes, removing solid internal contact faces,
     ///   eliminating `_emissive` companion overlays, and deduplicating OBJ double-sided cards).
     /// - `deduplicate_coplanar_faces = false` (hardware backface-culled realtime hosts such as
-    ///   Web/Three.js and `mtk-selector`/wgpu): preserves Minecraft's native double-sided planar
+    ///   Web/Three.js and `mtk-gui`/wgpu): preserves Minecraft's native double-sided planar
     ///   and OBJ geometry untouched, stripping only exact same-direction `_emissive` companion
     ///   overlays that would Z-fight under `LessEqual` depth tests.
     pub fn prepare_for_meshing(&self, deduplicate_coplanar_faces: bool) -> Cow<'_, BakedModel> {

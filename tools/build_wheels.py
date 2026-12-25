@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-Wheel build script for libmozitoolkit (libmtk_py + libmtk_blender_dna + libmtk_selector).
+Wheel build script for libmozitoolkit (libmtk_py + libmtk_blender_dna + libmtk_gui).
 
 Builds:
   - `libmtk_py` & `libmtk_blender_dna`: abi3-compatible PyO3 wheels via maturin.
-  - `libmtk_selector`: `py3-none-<platform>` wheel bundling the standalone `mtk-selector` binary
-    inside `libmtk_selector/_bin/` plus its host-agnostic Python IPC wrapper.
+  - `libmtk_gui`: `py3-none-<platform>` wheel bundling the unified `mtk-gui` binary
+    inside `libmtk_gui/_bin/` plus its host-agnostic Python IPC wrapper.
 Compatible with Python 3.10+, Blender 4.2+ (Python 3.11), and Blender 5.x (Python 3.13).
 """
 
@@ -123,7 +123,7 @@ def build_wheel_for_manifest(
     return list(out_dir.glob("*.whl"))
 
 
-SELECTOR_PLATFORM_TAGS = {
+GUI_PLATFORM_TAGS = {
     "x86_64-unknown-linux-gnu": "manylinux_2_28_x86_64",
     "aarch64-unknown-linux-gnu": "manylinux_2_28_aarch64",
     "x86_64-pc-windows-msvc": "win_amd64",
@@ -152,11 +152,11 @@ def _detect_host_triple() -> str:
             if machine in ("arm64", "aarch64")
             else "x86_64-pc-windows-msvc"
         )
-    raise RuntimeError(f"Unsupported host platform for selector wheel: {system} ({machine})")
+    raise RuntimeError(f"Unsupported host platform for GUI wheel: {system} ({machine})")
 
 
-def _read_selector_wheel_version(repo_root: Path) -> str:
-    pyproject = repo_root / "crates" / "mtk-selector" / "python" / "pyproject.toml"
+def _read_gui_wheel_version(repo_root: Path) -> str:
+    pyproject = repo_root / "gui" / "mtk-gui" / "python" / "pyproject.toml"
     text = pyproject.read_text(encoding="utf-8")
     if tomllib is not None:
         ver = str(tomllib.loads(text).get("project", {}).get("version", "")).strip()
@@ -185,7 +185,7 @@ def _write_zip_entry(
     records.append((arcname, f"sha256={digest}", len(data)))
 
 
-def build_selector_wheel(
+def build_gui_wheel(
     out_dir: Path,
     *,
     release: bool = True,
@@ -194,28 +194,28 @@ def build_selector_wheel(
     binary_path: Path | None = None,
     repo_root: Path | None = None,
 ) -> Path:
-    """Builds the `libmtk_selector` (`py3-none-<platform>`) wheel bundling `mtk-selector`."""
+    """Builds the `libmtk_gui` (`py3-none-<platform>`) wheel bundling `mtk-gui`."""
     root = (repo_root or Path(__file__).resolve().parent.parent).resolve()
     out_dir = Path(out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
     triple = target or _detect_host_triple()
-    plat_tag = platform_tag or SELECTOR_PLATFORM_TAGS.get(triple)
+    plat_tag = platform_tag or GUI_PLATFORM_TAGS.get(triple)
     if not plat_tag:
         raise RuntimeError(
-            f"Unsupported target triple {triple!r} for selector wheel. "
-            "Pass --selector-platform-tag explicitly."
+            f"Unsupported target triple {triple!r} for GUI wheel. "
+            "Pass --gui-platform-tag explicitly."
         )
 
     is_windows_target = "windows" in triple or plat_tag.startswith("win")
-    exe_name = "mtk-selector.exe" if is_windows_target else "mtk-selector"
+    exe_name = "mtk-gui.exe" if is_windows_target else "mtk-gui"
 
     if binary_path is not None:
         bin_file = Path(binary_path).resolve()
         if not bin_file.is_file():
-            raise FileNotFoundError(f"Provided --selector-binary does not exist: {bin_file}")
+            raise FileNotFoundError(f"Provided --gui-binary does not exist: {bin_file}")
     else:
-        cmd = ["cargo", "build", "-p", "mtk-selector"]
+        cmd = ["cargo", "build", "-p", "mtk-gui"]
         if release:
             cmd.append("--release")
         if target:
@@ -226,7 +226,7 @@ def build_selector_wheel(
         print(f"🚀 Running: {' '.join(cmd)}")
         res = subprocess.run(cmd, cwd=str(root), env=env, check=False)
         if res.returncode != 0:
-            raise RuntimeError(f"cargo build -p mtk-selector failed with exit code {res.returncode}")
+            raise RuntimeError(f"cargo build -p mtk-gui failed with exit code {res.returncode}")
         profile = "release" if release else "debug"
         bin_file = (
             root / "target" / target / profile / exe_name
@@ -234,17 +234,17 @@ def build_selector_wheel(
             else root / "target" / profile / exe_name
         )
         if not bin_file.is_file():
-            raise FileNotFoundError(f"Expected compiled selector binary at {bin_file}")
+            raise FileNotFoundError(f"Expected compiled GUI binary at {bin_file}")
 
-    version = _read_selector_wheel_version(root)
-    dist_name = "libmtk_selector"
+    version = _read_gui_wheel_version(root)
+    dist_name = "libmtk_gui"
     wheel_name = f"{dist_name}-{version}-py3-none-{plat_tag}.whl"
     wheel_path = out_dir / wheel_name
     dist_info = f"{dist_name}-{version}.dist-info"
-    pkg_src = root / "crates" / "mtk-selector" / "python" / "libmtk_selector"
+    pkg_src = root / "gui" / "mtk-gui" / "python" / "libmtk_gui"
 
     if not pkg_src.is_dir():
-        raise FileNotFoundError(f"Missing selector Python package directory at {pkg_src}")
+        raise FileNotFoundError(f"Missing GUI Python package directory at {pkg_src}")
 
     records: list[tuple[str, str, int]] = []
     with zipfile.ZipFile(wheel_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -254,7 +254,7 @@ def build_selector_wheel(
             rel = py_file.relative_to(pkg_src).as_posix()
             _write_zip_entry(
                 zf,
-                f"libmtk_selector/{rel}",
+                f"libmtk_gui/{rel}",
                 py_file.read_bytes(),
                 mode=0o644,
                 records=records,
@@ -262,7 +262,7 @@ def build_selector_wheel(
 
         _write_zip_entry(
             zf,
-            f"libmtk_selector/_bin/{exe_name}",
+            f"libmtk_gui/_bin/{exe_name}",
             bin_file.read_bytes(),
             mode=0o755,
             records=records,
@@ -270,9 +270,9 @@ def build_selector_wheel(
 
         metadata = (
             "Metadata-Version: 2.1\n"
-            "Name: libmtk-selector\n"
+            "Name: libmtk-gui\n"
             f"Version: {version}\n"
-            "Summary: Host-agnostic Python launcher and IPC client for the mtk-selector 3D Minecraft save selector\n"
+            "Summary: Host-agnostic Python launcher and IPC client for the unified mtk-gui native sidecar suite\n"
             "License: AGPL-3.0-or-later\n"
             "Requires-Python: >=3.10\n"
         ).encode("utf-8")
@@ -307,7 +307,7 @@ def build_selector_wheel(
         zf.writestr(record_info, ("\n".join(record_lines) + "\n").encode("utf-8"))
 
     print(
-        f"📦 Built selector wheel: {wheel_path.name} "
+        f"📦 Built GUI wheel: {wheel_path.name} "
         f"({wheel_path.stat().st_size / 1024 / 1024:.2f} MB)"
     )
     return wheel_path
@@ -319,11 +319,11 @@ def build_wheels(
     target: str | None = None,
     sdist: bool = False,
     *,
-    selector_only: bool = False,
-    selector_platform_tag: str | None = None,
-    selector_binary: Path | None = None,
+    gui_only: bool = False,
+    gui_platform_tag: str | None = None,
+    gui_binary: Path | None = None,
 ) -> list[Path]:
-    """Builds the core, standalone host-adapter, and 3D selector wheels."""
+    """Builds the core, standalone host-adapter, and unified GUI sidecar wheels."""
     repo_root = Path(__file__).resolve().parent.parent
     if out_dir is None:
         out_dir = repo_root / "target" / "wheels"
@@ -331,7 +331,7 @@ def build_wheels(
     out_dir.mkdir(parents=True, exist_ok=True)
 
     before = set(out_dir.glob("*.whl")) if out_dir.exists() else set()
-    if not selector_only:
+    if not gui_only:
         manifests = [
             repo_root / "bindings" / "mtk-py" / "Cargo.toml",
             repo_root / "adapters" / "blender" / "mtk-blender-dna-py" / "Cargo.toml",
@@ -345,12 +345,12 @@ def build_wheels(
                 sdist=sdist,
             )
 
-    build_selector_wheel(
+    build_gui_wheel(
         out_dir,
         release=release,
         target=target,
-        platform_tag=selector_platform_tag,
-        binary_path=selector_binary,
+        platform_tag=gui_platform_tag,
+        binary_path=gui_binary,
         repo_root=repo_root,
     )
 
@@ -417,21 +417,21 @@ def main():
         help="Positive prerelease number when --channel beta is used (e.g. 1 -> <base>b1)",
     )
     parser.add_argument(
-        "--selector-only",
+        "--gui-only",
         action="store_true",
-        help="Build only the libmtk_selector wheel",
+        help="Build only the libmtk_gui wheel",
     )
     parser.add_argument(
-        "--selector-binary",
+        "--gui-binary",
         type=str,
         default=None,
-        help="Use a pre-compiled mtk-selector binary instead of invoking cargo build",
+        help="Use a pre-compiled mtk-gui binary instead of invoking cargo build",
     )
     parser.add_argument(
-        "--selector-platform-tag",
+        "--gui-platform-tag",
         type=str,
         default=None,
-        help="Override PEP 425 platform tag for the libmtk_selector wheel (e.g. manylinux_2_28_x86_64)",
+        help="Override PEP 425 platform tag for the libmtk_gui wheel (e.g. manylinux_2_28_x86_64)",
     )
 
     args = parser.parse_args()
@@ -461,9 +461,9 @@ def main():
             out_dir=out_path,
             release=not args.debug,
             target=target_triple,
-            selector_only=args.selector_only,
-            selector_platform_tag=args.selector_platform_tag,
-            selector_binary=Path(args.selector_binary) if args.selector_binary else None,
+            gui_only=args.gui_only,
+            gui_platform_tag=args.gui_platform_tag,
+            gui_binary=Path(args.gui_binary) if args.gui_binary else None,
         )
     finally:
         if originals is not None:

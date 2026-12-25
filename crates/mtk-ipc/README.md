@@ -14,4 +14,4 @@ Cross-platform OS local IPC transport framing and non-blocking duplex channels f
 ## Consumers
 
 - `mtk-sync`: reuses the low-level local socket framing primitives for local Minecraft ↔ Blender Live Sync (leaving its WebSocket transport and binary RFC protocol untouched).
-- `mtk-selector` & `mtk-py`: uses `LocalIpcServer` / `LocalIpcClient` for zero-network, loopback-free bidirectional GUI control-plane IPC between Blender and the native 3D Save Selector.
+- `mtk-gui-core` & `mtk-py`: uses `LocalIpcServer` / `LocalIpcClient` for zero-network, loopback-free bidirectional GUI control-plane IPC between Blender and the unified `mtk-gui` sidecar.

@@ -17,7 +17,9 @@ members = [
     "crates/mtk-package",
     "crates/libmtk",
     "crates/mtk-cli",
-    "crates/mtk-selector",
+    "gui/mtk-gui-core",
+    "gui/mtk-gui-selector",
+    "gui/mtk-gui",
     "crates/mtk-testkit",
     "bindings/mtk-py",
     "bindings/mtk-jni",
@@ -68,6 +70,16 @@ bytemuck = { version = "1.25.2", default-features = false }
 # Atlas `filter` patterns are Java regexes matched with `Pattern.asPredicate()` (substring search),
 # so reading atlas definitions faithfully needs a regex engine.
 regex = "1.12.2"
+# Native GUI, GPU viewport, and windowing (shared across `gui/*`)
+egui = "0.33.3"
+egui-wgpu = "0.33.3"
+egui-winit = { version = "0.33.3", default-features = false, features = ["clipboard", "wayland", "x11"] }
+pollster = "1.0.3"
+wgpu = "27.0.1"
+winit = "0.30.12"
+objc2 = "0.5.3"
+objc2-app-kit = { version = "0.2.2", features = ["NSApplication", "NSImage"] }
+objc2-foundation = { version = "0.2.2", features = ["NSData"] }
 
 # Internal workspace crates
 mtk-core = { path = "crates/mtk-core", version = "2.0.0" }
@@ -85,6 +97,8 @@ mtk-material = { path = "crates/mtk-material", version = "2.0.0" }
 mtk-save = { path = "crates/mtk-save", version = "2.0.0" }
 mtk-package = { path = "crates/mtk-package", version = "2.0.0" }
 libmtk = { path = "crates/libmtk", version = "2.0.0" }
+mtk-gui-core = { path = "gui/mtk-gui-core", version = "2.0.0" }
+mtk-gui-selector = { path = "gui/mtk-gui-selector", version = "2.0.0" }
 mtk-testkit = { path = "crates/mtk-testkit", version = "2.0.0" }
 mtk-blender-dna = { path = "adapters/blender/mtk-blender-dna", version = "2.0.0" }
 mtk-host-memory = { path = "adapters/mtk-host-memory", version = "2.0.0" }
