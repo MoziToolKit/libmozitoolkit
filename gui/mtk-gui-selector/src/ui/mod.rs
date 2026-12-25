@@ -1,7 +1,15 @@
 //! egui UI composition and user action dispatch for `mtk-gui selector`.
+//!
+//! Layout order matches Blender's docked region split:
+//! 1. Full-width bottom status bar (`TopBottomPanel::bottom`)
+//! 2. Full-height resizable/collapsible right sidebar (`SidePanel::right`)
+//! 3. Top viewport header bar (`TopBottomPanel::top`), squeezed left of the sidebar
+//! 4. Viewport-anchored floating selection pill inside `ctx.available_rect()`
 
-pub mod hud;
+pub mod side_panel;
 pub mod status_bar;
+pub mod top_bar;
+pub mod viewport_hud;
 
 use crate::camera::SelectorCamera;
 use crate::state::{SelectorState, ViewMode};
@@ -26,17 +34,36 @@ pub enum UiAction {
     CancelAnchorEdit,
 }
 
-/// Draws the entire egui overlay (top bar, side inspector, bottom status bar) and returns any action.
+/// Draws the docked Blender-styled UI shell and returns any user-triggered action.
 pub fn draw_ui(
     ctx: &egui::Context,
     state: &mut SelectorState,
     camera: &SelectorCamera,
 ) -> UiAction {
-    let mut action = hud::draw_top_bar(ctx, state);
-    let side_action = hud::draw_side_panel(ctx, state);
-    if side_action != UiAction::None {
-        action = side_action;
+    let mut action = UiAction::None;
+
+    // 1. Bottom status bar spans the full window width.
+    let status_vp = status_bar::draw_status_bar(ctx, state, camera);
+
+    // 2. Right sidebar spans from top of window down to status bar, genuinely squeezing
+    //    both the top header bar and the central 3D viewport when open.
+    if state.sidebar_open {
+        let side_action = side_panel::draw_side_panel(ctx, state);
+        if side_action != UiAction::None {
+            action = side_action;
+        }
     }
-    status_bar::draw_status_bar(ctx, state, camera);
+
+    // 3. Top viewport header bar occupies only the width left of the sidebar.
+    let top_action = top_bar::draw_top_bar(ctx, state);
+    if top_action != UiAction::None {
+        action = top_action;
+    }
+
+    // 4. Floating selection/drag status pill anchored inside the central 3D viewport.
+    let viewport_rect = ctx.available_rect();
+    viewport_hud::draw_viewport_pill(ctx, state, viewport_rect);
+    status_bar::draw_unknown_popover(ctx, state, status_vp.unwrap_or(viewport_rect));
+
     action
 }

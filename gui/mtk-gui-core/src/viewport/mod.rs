@@ -11,6 +11,79 @@ use winit::window::Window;
 
 use depth_pick::{create_depth_view, DepthPicker, DEPTH_FORMAT};
 
+/// Physical pixel sub-rectangle for the central 3D viewport inside the swapchain surface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ViewportRectPx {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl ViewportRectPx {
+    /// Full-surface viewport rectangle.
+    #[inline]
+    pub fn full(surface_w: u32, surface_h: u32) -> Self {
+        Self {
+            x: 0,
+            y: 0,
+            width: surface_w.max(1),
+            height: surface_h.max(1),
+        }
+    }
+
+    /// Converts an `egui` logical viewport rect into clamped physical pixel coordinates.
+    /// Falls back to the full surface if `rect` is non-positive or collapses below `4×4` px.
+    pub fn from_egui_rect(
+        rect: egui::Rect,
+        pixels_per_point: f32,
+        surface_w: u32,
+        surface_h: u32,
+    ) -> Self {
+        let sw = surface_w.max(1);
+        let sh = surface_h.max(1);
+        if !rect.is_positive() {
+            return Self::full(sw, sh);
+        }
+        let ppp = pixels_per_point.max(1.0);
+        let x0 = (rect.min.x * ppp).round().clamp(0.0, sw as f32) as u32;
+        let y0 = (rect.min.y * ppp).round().clamp(0.0, sh as f32) as u32;
+        let x1 = (rect.max.x * ppp).round().clamp(0.0, sw as f32) as u32;
+        let y1 = (rect.max.y * ppp).round().clamp(0.0, sh as f32) as u32;
+        let width = x1.saturating_sub(x0);
+        let height = y1.saturating_sub(y0);
+        if width < 4 || height < 4 {
+            return Self::full(sw, sh);
+        }
+        Self {
+            x: x0,
+            y: y0,
+            width,
+            height,
+        }
+    }
+
+    #[inline]
+    pub fn aspect(self) -> f32 {
+        (self.width as f32) / (self.height.max(1) as f32)
+    }
+
+    /// Maps framebuffer physical pixel coordinates into viewport-local NDC `[-1..=1]`.
+    #[inline]
+    pub fn pixel_to_ndc(self, px_x: f32, px_y: f32) -> (f32, f32) {
+        let ndc_x = ((px_x - self.x as f32) / (self.width.max(1) as f32)) * 2.0 - 1.0;
+        let ndc_y = 1.0 - ((px_y - self.y as f32) / (self.height.max(1) as f32)) * 2.0;
+        (ndc_x, ndc_y)
+    }
+
+    #[inline]
+    pub fn contains_px(self, px_x: f32, px_y: f32) -> bool {
+        let x0 = self.x as f32;
+        let y0 = self.y as f32;
+        px_x >= x0 && px_y >= y0 && px_x < x0 + self.width as f32 && px_y < y0 + self.height as f32
+    }
+}
+
 /// Owns the core `wgpu` swapchain, depth attachment, GPU depth picker, and `egui` renderer
 /// shared across every `mtk-gui` 3D viewer tool.
 pub struct ViewportGpu {
@@ -22,6 +95,7 @@ pub struct ViewportGpu {
     depth_picker: DepthPicker,
     egui_renderer: egui_wgpu::Renderer,
     last_inv_view_proj: Option<glam::Mat4>,
+    last_viewport_px: ViewportRectPx,
     has_rendered_depth: bool,
 }
 
@@ -97,6 +171,7 @@ impl ViewportGpu {
             depth_picker,
             egui_renderer,
             last_inv_view_proj: None,
+            last_viewport_px: ViewportRectPx::full(width, height),
             has_rendered_depth: false,
         })
     }
@@ -204,11 +279,12 @@ impl ViewportGpu {
         }
     }
 
-    /// Records the inverse view-projection matrix of the frame just submitted so
-    /// [`pick_world_pos_from_depth`](Self::pick_world_pos_from_depth) can unproject hits.
+    /// Records the inverse view-projection matrix and pixel viewport rect of the frame just
+    /// submitted so [`pick_world_pos_from_depth`](Self::pick_world_pos_from_depth) can unproject hits.
     #[inline]
-    pub fn mark_depth_rendered(&mut self, inv_view_proj: glam::Mat4) {
+    pub fn mark_depth_rendered(&mut self, inv_view_proj: glam::Mat4, viewport_px: ViewportRectPx) {
         self.last_inv_view_proj = Some(inv_view_proj);
+        self.last_viewport_px = viewport_px;
         self.has_rendered_depth = true;
     }
 
@@ -231,10 +307,44 @@ impl ViewportGpu {
             &self.queue,
             self.config.width,
             self.config.height,
+            self.last_viewport_px,
             inv_vp,
             cursor_x,
             cursor_y,
             scale_factor,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn viewport_rect_px_maps_sub_rect_and_ndc_under_hidpi() {
+        let egui_rect = egui::Rect::from_min_max(egui::pos2(0.0, 30.0), egui::pos2(1060.0, 836.0));
+        let vp = ViewportRectPx::from_egui_rect(egui_rect, 2.0, 2720, 1720);
+        assert_eq!(vp.x, 0);
+        assert_eq!(vp.y, 60);
+        assert_eq!(vp.width, 2120);
+        assert_eq!(vp.height, 1612);
+        assert!((vp.aspect() - (2120.0 / 1612.0)).abs() < 1e-4);
+
+        let (lx, ly) = vp.pixel_to_ndc(0.0, 60.0);
+        assert!((lx + 1.0).abs() < 1e-4 && (ly - 1.0).abs() < 1e-4);
+        let (cx, cy) = vp.pixel_to_ndc(1060.0, 60.0 + 806.0);
+        assert!(cx.abs() < 1e-4 && cy.abs() < 1e-4);
+        let (rx, ry) = vp.pixel_to_ndc(2120.0, 60.0 + 1612.0);
+        assert!((rx - 1.0).abs() < 1e-4 && (ry + 1.0).abs() < 1e-4);
+
+        assert!(vp.contains_px(100.0, 100.0));
+        assert!(!vp.contains_px(100.0, 10.0));
+        assert!(!vp.contains_px(2200.0, 200.0));
+
+        // Degenerate or collapsed rect falls back safely to full surface.
+        assert_eq!(
+            ViewportRectPx::from_egui_rect(egui::Rect::NOTHING, 2.0, 1280, 720),
+            ViewportRectPx::full(1280, 720)
+        );
     }
 }

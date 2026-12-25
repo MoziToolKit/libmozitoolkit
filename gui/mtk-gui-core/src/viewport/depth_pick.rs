@@ -177,6 +177,7 @@ impl DepthPicker {
         queue: &wgpu::Queue,
         width: u32,
         height: u32,
+        viewport_px: super::ViewportRectPx,
         inv_vp: glam::Mat4,
         cursor_x: f32,
         cursor_y: f32,
@@ -185,6 +186,9 @@ impl DepthPicker {
         let w = width as i32;
         let h = height as i32;
         if w <= 0 || h <= 0 {
+            return None;
+        }
+        if !viewport_px.contains_px(cursor_x, cursor_y) {
             return None;
         }
         if cursor_x < 0.0 || cursor_y < 0.0 || cursor_x >= w as f32 || cursor_y >= h as f32 {
@@ -242,8 +246,7 @@ impl DepthPicker {
         if !z_ndc.is_finite() || !(0.0..0.999_999).contains(&z_ndc) {
             return None;
         }
-        let ndc_x = ((cx as f32 + 0.5) / w as f32) * 2.0 - 1.0;
-        let ndc_y = 1.0 - ((cy as f32 + 0.5) / h as f32) * 2.0;
+        let (ndc_x, ndc_y) = viewport_px.pixel_to_ndc(cx as f32 + 0.5, cy as f32 + 0.5);
         let world_h = inv_vp * glam::Vec4::new(ndc_x, ndc_y, z_ndc, 1.0);
         if world_h.w.abs() <= 1e-6 {
             return None;

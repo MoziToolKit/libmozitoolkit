@@ -147,6 +147,8 @@ pub struct SelectorState {
     pub show_anchor_gizmo: bool,
     /// Passed to `CommitAnchor`: keeps meshes visually stationary and inverse-compensates children.
     pub compensate_in_place: bool,
+    /// Whether the right-hand inspector sidebar is currently expanded (`N` hotkey / header button).
+    pub sidebar_open: bool,
     pub unknown_blocks: UnknownBlocksTracker,
     pub show_unknown_popover: bool,
     pub loaded_tile_count: usize,
@@ -231,6 +233,7 @@ impl SelectorState {
             box_create: None,
             show_anchor_gizmo: true,
             compensate_in_place: true,
+            sidebar_open: true,
             unknown_blocks: UnknownBlocksTracker::default(),
             show_unknown_popover: false,
             loaded_tile_count: 0,

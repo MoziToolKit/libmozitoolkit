@@ -7,7 +7,7 @@ pub mod voxel_pass;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use mtk_gui_core::{viewport_clear_color, ViewportGpu};
+use mtk_gui_core::{viewport_clear_color, ViewportGpu, ViewportRectPx};
 use mtk_texture::RgbaBuffer;
 use wgpu::util::DeviceExt;
 use winit::window::Window;
@@ -177,11 +177,6 @@ impl SelectorRenderer {
     }
 
     #[inline]
-    pub fn aspect(&self) -> f32 {
-        self.gpu.aspect()
-    }
-
-    #[inline]
     pub fn size(&self) -> (u32, u32) {
         self.gpu.size()
     }
@@ -190,12 +185,14 @@ impl SelectorRenderer {
         &mut self,
         camera: &SelectorCamera,
         state: &SelectorState,
+        viewport_px: ViewportRectPx,
         egui_ctx: &egui::Context,
         full_output: egui::FullOutput,
         pixels_per_point: f32,
         elapsed_secs: f32,
     ) -> Result<(), wgpu::SurfaceError> {
-        let vp = camera.view_proj(self.aspect());
+        let aspect = viewport_px.aspect();
+        let vp = camera.view_proj(aspect);
         let active_sel = state.effective_selection();
         let (has_sel, sel_min, sel_max) = if let Some(sel) = active_sel {
             let mn = sel.aabb_min();
@@ -258,7 +255,7 @@ impl SelectorRenderer {
         // Clear color synced to Blender viewport background theme.
         let clear_color = viewport_clear_color(&state.config.theme);
 
-        let frustum = camera.frustum(self.aspect());
+        let frustum = camera.frustum(aspect);
         let eye_pos = camera.eye_position();
         let top_down_ortho = state.view_mode == ViewMode::TopDownOrtho;
         let detail_blocks = crate::chunk_stream::DETAIL_RADIUS_BLOCKS;
@@ -272,7 +269,7 @@ impl SelectorRenderer {
             camera.ortho_half_height(),
             y_clip,
         );
-        let logical_h = (self.gpu.size().1 as f32) / pixels_per_point.max(1.0);
+        let logical_h = (viewport_px.height as f32) / pixels_per_point.max(1.0);
         let anchor_visual = if state.show_anchor_gizmo || state.anchor.editing {
             state.effective_anchor_mc().map(|pos| AnchorVisual {
                 active_pos: glam::Vec3::from_array(pos),
@@ -309,6 +306,21 @@ impl SelectorRenderer {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
+
+            rpass.set_viewport(
+                viewport_px.x as f32,
+                viewport_px.y as f32,
+                viewport_px.width as f32,
+                viewport_px.height as f32,
+                0.0,
+                1.0,
+            );
+            rpass.set_scissor_rect(
+                viewport_px.x,
+                viewport_px.y,
+                viewport_px.width,
+                viewport_px.height,
+            );
 
             self.voxel_pass
                 .draw_opaque_and_cutout(&mut rpass, &self.camera_bg, &visible_frame);
@@ -364,6 +376,20 @@ impl SelectorRenderer {
                         timestamp_writes: None,
                         occlusion_query_set: None,
                     });
+                    rpass.set_viewport(
+                        viewport_px.x as f32,
+                        viewport_px.y as f32,
+                        viewport_px.width as f32,
+                        viewport_px.height as f32,
+                        0.0,
+                        1.0,
+                    );
+                    rpass.set_scissor_rect(
+                        viewport_px.x,
+                        viewport_px.y,
+                        viewport_px.width,
+                        viewport_px.height,
+                    );
                     self.voxel_pass.draw_translucent_peel_layer(
                         &mut rpass,
                         &self.camera_bg,
@@ -371,7 +397,8 @@ impl SelectorRenderer {
                         &visible_frame,
                     );
                 }
-                self.oit.encode_blend_under(&mut encoder, layer_idx);
+                self.oit
+                    .encode_blend_under_scissored(&mut encoder, layer_idx, Some(viewport_px));
             }
 
             // Composite accumulated translucent layers OVER the opaque scene, then draw gizmos
@@ -398,7 +425,21 @@ impl SelectorRenderer {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
+            rpass.set_scissor_rect(
+                viewport_px.x,
+                viewport_px.y,
+                viewport_px.width,
+                viewport_px.height,
+            );
             self.oit.draw_composite_over(&mut rpass);
+            rpass.set_viewport(
+                viewport_px.x as f32,
+                viewport_px.y as f32,
+                viewport_px.width as f32,
+                viewport_px.height as f32,
+                0.0,
+                1.0,
+            );
             self.gizmo_pass.draw(
                 self.gpu.device(),
                 &mut rpass,
@@ -429,7 +470,7 @@ impl SelectorRenderer {
         );
 
         self.gpu.queue().submit(Some(encoder.finish()));
-        self.gpu.mark_depth_rendered(vp.inverse());
+        self.gpu.mark_depth_rendered(vp.inverse(), viewport_px);
         output_frame.present();
         Ok(())
     }

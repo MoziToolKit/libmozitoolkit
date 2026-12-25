@@ -273,7 +273,19 @@ impl DepthPeelOit {
 
     /// Blends the freshly rendered `layer_view` UNDER `accum_view`.
     /// On `layer_idx == 0`, clears `accum_view` to `(0, 0, 0, 1)` (zero color, 100% transmittance).
+    #[cfg(test)]
     pub fn encode_blend_under(&self, encoder: &mut wgpu::CommandEncoder, layer_idx: usize) {
+        self.encode_blend_under_scissored(encoder, layer_idx, None);
+    }
+
+    /// Blends the freshly rendered `layer_view` UNDER `accum_view`, optionally scissored to
+    /// `viewport_px` so pixels outside a docked 3D viewport are skipped.
+    pub fn encode_blend_under_scissored(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        layer_idx: usize,
+        viewport_px: Option<mtk_gui_core::ViewportRectPx>,
+    ) {
         let load = if layer_idx == 0 {
             wgpu::LoadOp::Clear(wgpu::Color {
                 r: 0.0,
@@ -299,6 +311,9 @@ impl DepthPeelOit {
             timestamp_writes: None,
             occlusion_query_set: None,
         });
+        if let Some(vp) = viewport_px {
+            rpass.set_scissor_rect(vp.x, vp.y, vp.width, vp.height);
+        }
         rpass.set_pipeline(&self.under_pipeline);
         rpass.set_bind_group(0, &self.attachments.layer_src_bg, &[]);
         rpass.draw(0..3, 0..1);

@@ -1,0 +1,13 @@
+Blender UI Icons (`blender_icons_atlas.png`)
+============================================
+
+These icons were rasterized from Blender's official SVG icon sources located at
+`release/datafiles/icons_svg/*.svg` using `tools/build_blender_icons.py`.
+
+Copyright: Blender Authors (https://www.blender.org/)
+Original License: GNU General Public License v2.0 or later (`SPDX-License-Identifier: GPL-2.0-or-later`)
+
+Combined Distribution:
+When bundled inside `libmozitoolkit` / `mtk-gui`, these icons are combined and
+distributed under the GNU GPL v3.0 or later / GNU AGPL v3.0 or later terms
+(see repository `LICENSE` and `ADDITIONAL_TERMS.md`).

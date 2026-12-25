@@ -15,6 +15,7 @@ use glam::{Vec2, Vec3};
 use mtk_gui_core::{
     apply_theme, apply_window_icon, can_begin_lmb_viewport_action, install_cjk_fallback_font,
     install_macos_dock_icon, is_point_in_viewport, normalize_wheel_steps, NavDragMode,
+    ViewportRectPx,
 };
 use mtk_save::{load_yefira_selection, normalize_dimension, resolve_world_directory, SaveLoader};
 use winit::application::ApplicationHandler;
@@ -283,21 +284,36 @@ impl SelectorApp {
         !is_point_in_viewport(self.cursor_pos, ppp, self.viewport_rect)
     }
 
+    /// Computes the exact physical pixel rectangle of the docked 3D viewport (excluding top bar,
+    /// bottom status bar, and right sidebar when open).
+    fn viewport_px(&self) -> ViewportRectPx {
+        let Some(renderer) = self.renderer.as_ref() else {
+            return ViewportRectPx::full(1, 1);
+        };
+        let (w, h) = renderer.size();
+        let ppp = self.egui_ctx.pixels_per_point().max(1.0);
+        ViewportRectPx::from_egui_rect(self.viewport_rect, ppp, w, h)
+    }
+
     fn cursor_ndc(&self) -> Option<(f32, f32)> {
         let renderer = self.renderer.as_ref()?;
         let (w, h) = renderer.size();
         if w == 0 || h == 0 {
             return None;
         }
-        let ndc_x = (self.cursor_pos.0 / w as f32) * 2.0 - 1.0;
-        let ndc_y = 1.0 - (self.cursor_pos.1 / h as f32) * 2.0;
-        Some((ndc_x, ndc_y))
+        Some(
+            self.viewport_px()
+                .pixel_to_ndc(self.cursor_pos.0, self.cursor_pos.1),
+        )
     }
 
     fn current_ray(&self) -> Option<crate::state::gizmo::Ray> {
-        let renderer = self.renderer.as_ref()?;
+        self.renderer.as_ref()?;
         let (ndc_x, ndc_y) = self.cursor_ndc()?;
-        Some(self.camera.screen_to_ray(ndc_x, ndc_y, renderer.aspect()))
+        Some(
+            self.camera
+                .screen_to_ray(ndc_x, ndc_y, self.viewport_px().aspect()),
+        )
     }
 
     /// Picks the exact 3D world-space surface point under the mouse cursor (Blender `ED_view3d_autodist`).
@@ -337,11 +353,11 @@ impl SelectorApp {
         self.last_scroll_depth = Some((self.cursor_pos, now));
 
         let (ndc_x, ndc_y) = self.cursor_ndc().unwrap_or((0.0, 0.0));
-        let aspect = self
-            .renderer
-            .as_ref()
-            .map(|r| r.aspect())
-            .unwrap_or(16.0 / 9.0);
+        let aspect = if self.renderer.is_some() {
+            self.viewport_px().aspect()
+        } else {
+            16.0 / 9.0
+        };
         self.camera.zoom_at_ndc(factor, ndc_x, ndc_y, aspect);
     }
 
@@ -356,15 +372,19 @@ impl SelectorApp {
         if w == 0 || h == 0 {
             return (None, None);
         }
-        let mouse = Vec2::new(self.cursor_pos.0, self.cursor_pos.1);
+        let vp = self.viewport_px();
+        let mouse = Vec2::new(
+            self.cursor_pos.0 - vp.x as f32,
+            self.cursor_pos.1 - vp.y as f32,
+        );
         let scale = self.scale_factor();
         let top_ortho = self.state.view_mode == ViewMode::TopDownOrtho;
 
         let box_hit = self.state.effective_selection().and_then(|sel| {
             pick_gizmo_handle_with_dist(
                 mouse,
-                w as f32,
-                h as f32,
+                vp.width as f32,
+                vp.height as f32,
                 scale,
                 &self.camera,
                 sel,
@@ -375,8 +395,8 @@ impl SelectorApp {
             self.state.effective_anchor_mc().and_then(|pos| {
                 pick_anchor_handle_with_dist(
                     mouse,
-                    w as f32,
-                    h as f32,
+                    vp.width as f32,
+                    vp.height as f32,
                     scale,
                     &self.camera,
                     Vec3::from_array(pos),
@@ -429,17 +449,9 @@ impl SelectorApp {
             return None;
         }
         let scale = self.scale_factor();
-        let (center_x, center_y) = if self.viewport_rect.is_positive() {
-            let ppp = self.egui_ctx.pixels_per_point().max(1.0);
-            let c = self.viewport_rect.center();
-            (c.x * ppp, c.y * ppp)
-        } else {
-            let panel_w_px = 268.0 * scale;
-            (
-                ((w as f32 - panel_w_px).max(w as f32 * 0.5)) * 0.5,
-                (h as f32) * 0.5,
-            )
-        };
+        let vp = self.viewport_px();
+        let center_x = vp.x as f32 + vp.width as f32 * 0.5;
+        let center_y = vp.y as f32 + vp.height as f32 * 0.5;
         if let Some(pos) = renderer.pick_world_pos_from_depth(center_x, center_y, scale) {
             return Some([
                 pos.x.floor() as i32,
@@ -447,9 +459,7 @@ impl SelectorApp {
                 pos.z.floor() as i32,
             ]);
         }
-        let ndc_x = (center_x / w as f32) * 2.0 - 1.0;
-        let ndc_y = 1.0 - (center_y / h as f32) * 2.0;
-        let ray = self.camera.screen_to_ray(ndc_x, ndc_y, renderer.aspect());
+        let ray = self.camera.screen_to_ray(0.0, 0.0, vp.aspect());
         let y_clip = self.state.y_clip_enabled.then_some(self.state.y_clip_max);
         self.streamer.raycast_surface(ray, 512.0, y_clip)
     }
@@ -732,8 +742,9 @@ impl SelectorApp {
             }
         }
 
+        let stream_aspect = self.viewport_px().aspect();
         if let Some(ref mut renderer) = self.renderer {
-            let aspect = renderer.aspect();
+            let aspect = stream_aspect;
             let frustum = self.camera.frustum(aspect);
             let eye_pos = self.camera.eye_position();
             let top_down_ortho = self.state.view_mode == ViewMode::TopDownOrtho;
@@ -826,12 +837,14 @@ impl SelectorApp {
         self.viewport_rect = next_viewport_rect;
         egui_state.handle_platform_output(window, full_output.platform_output.clone());
         let pixels_per_point = egui_winit::egui::Context::pixels_per_point(&self.egui_ctx);
+        let render_vp = self.viewport_px();
 
         if let Some(ref mut renderer) = self.renderer {
             let elapsed_secs = self.start_time.elapsed().as_secs_f32();
             match renderer.render_frame(
                 &self.camera,
                 &self.state,
+                render_vp,
                 &self.egui_ctx,
                 full_output,
                 pixels_per_point,
@@ -1018,22 +1031,17 @@ impl ApplicationHandler for SelectorApp {
                         return;
                     }
                     NavDragMode::Pan => {
-                        let phys_h = self
-                            .renderer
-                            .as_ref()
-                            .map(|r| r.size().1 as f32)
-                            .unwrap_or(800.0);
-                        let logical_h = phys_h / scale;
+                        let logical_h = (self.viewport_px().height as f32) / scale;
                         self.camera.pan(logical_dx, logical_dy, logical_h);
                         return;
                     }
                     NavDragMode::Zoom => {
                         let factor = (logical_dy * 0.008).exp();
-                        let aspect = self
-                            .renderer
-                            .as_ref()
-                            .map(|r| r.aspect())
-                            .unwrap_or(16.0 / 9.0);
+                        let aspect = if self.renderer.is_some() {
+                            self.viewport_px().aspect()
+                        } else {
+                            16.0 / 9.0
+                        };
                         self.camera.zoom_at_ndc(
                             factor,
                             self.zoom_drag_ndc.0,
@@ -1290,6 +1298,9 @@ impl ApplicationHandler for SelectorApp {
                             }
                             KeyCode::KeyT | KeyCode::Numpad7 if !cmd_or_ctrl => {
                                 self.camera.toggle_top_down_smooth();
+                            }
+                            KeyCode::KeyN if !cmd_or_ctrl && !self.modifiers.alt_key() => {
+                                self.state.sidebar_open = !self.state.sidebar_open;
                             }
                             KeyCode::Escape => {
                                 self.state.cancel_active_gesture();
