@@ -1,7 +1,10 @@
 //! Yefira-aligned floating selection/drag/hover status pill anchored to the central 3D viewport.
 
 use egui::{Color32, RichText};
-use mtk_gui_core::{blender_icon_image, format_thousands, BlenderIcon};
+use mtk_gui_core::{
+    animate_bool, animate_color32, blender_icon_image, format_thousands, scale_alpha, BlenderIcon,
+    Easing, DURATION_CONTROL, DURATION_PANEL,
+};
 
 use crate::state::SelectorState;
 
@@ -161,11 +164,52 @@ pub fn draw_viewport_pill(ctx: &egui::Context, state: &SelectorState, viewport_r
         None
     };
 
-    let Some((icon, text, bg, fg)) = banner else {
+    let cache_id = egui::Id::new("yefira_pill_last_banner");
+    let vis_t = animate_bool(
+        ctx,
+        egui::Id::new("yefira_pill_vis"),
+        banner.is_some(),
+        DURATION_PANEL,
+        Easing::EaseOutCubic,
+    );
+
+    if let Some(ref current) = banner {
+        ctx.data_mut(|d| d.insert_temp(cache_id, current.clone()));
+    }
+    if vis_t <= 0.01 {
+        return;
+    }
+    let Some((icon, text, target_bg, target_fg)) =
+        banner.or_else(|| ctx.data(|d| d.get_temp(cache_id)))
+    else {
         return;
     };
 
-    let pos = egui::pos2(viewport_rect.left() + 10.0, viewport_rect.bottom() - 10.0);
+    let bg = scale_alpha(
+        animate_color32(
+            ctx,
+            egui::Id::new("yefira_pill_bg"),
+            target_bg,
+            DURATION_CONTROL,
+        ),
+        vis_t,
+    );
+    let fg = scale_alpha(
+        animate_color32(
+            ctx,
+            egui::Id::new("yefira_pill_fg"),
+            target_fg,
+            DURATION_CONTROL,
+        ),
+        vis_t,
+    );
+    let border = scale_alpha(Color32::from_rgba_unmultiplied(255, 255, 255, 28), vis_t);
+    let slide_y = (1.0 - vis_t) * 6.0;
+
+    let pos = egui::pos2(
+        viewport_rect.left() + 10.0,
+        viewport_rect.bottom() - 10.0 + slide_y,
+    );
     egui::Area::new(egui::Id::new("yefira_viewport_pill"))
         .fixed_pos(pos)
         .pivot(egui::Align2::LEFT_BOTTOM)
@@ -173,10 +217,7 @@ pub fn draw_viewport_pill(ctx: &egui::Context, state: &SelectorState, viewport_r
         .show(ctx, |ui| {
             egui::Frame::NONE
                 .fill(bg)
-                .stroke(egui::Stroke::new(
-                    1.0_f32,
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 28),
-                ))
+                .stroke(egui::Stroke::new(1.0_f32, border))
                 .corner_radius(4.0)
                 .inner_margin(egui::Margin::symmetric(8, 4))
                 .show(ui, |ui| {

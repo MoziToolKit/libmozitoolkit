@@ -217,12 +217,54 @@ pub fn blender_icon_image(ctx: &Context, icon: BlenderIcon, size: f32, tint: Col
 
 /// Directly paints `icon` centered at `center` with nominal logical point size `size`.
 #[inline]
-pub fn paint_blender_icon(ui: &Ui, icon: BlenderIcon, center: Pos2, size: f32, tint: Color32) {{
+pub(crate) fn paint_blender_icon(ui: &Ui, icon: BlenderIcon, center: Pos2, size: f32, tint: Color32) {{
     let draw_size = size * ((INNER_SIZE as f32) / 32.0);
     let rect = Rect::from_center_size(center, egui::vec2(draw_size, draw_size));
     let tex_id = atlas_texture_id(ui.ctx());
-    ui.painter()
-        .image(tex_id, rect, icon.uv_rect(), tint);
+    ui.painter().image(tex_id, rect, icon.uv_rect(), tint);
+}}
+
+/// Directly paints `icon` rotated around `center` by `angle_rad` (radians, clockwise).
+pub(crate) fn paint_blender_icon_rotated(
+    ui: &Ui,
+    icon: BlenderIcon,
+    center: Pos2,
+    size: f32,
+    angle_rad: f32,
+    tint: Color32,
+) {{
+    if angle_rad.abs() <= 1e-4 {{
+        paint_blender_icon(ui, icon, center, size, tint);
+        return;
+    }}
+    let half = size * ((INNER_SIZE as f32) / 32.0) * 0.5;
+    let (sin_a, cos_a) = angle_rad.sin_cos();
+    let rot = |dx: f32, dy: f32| Pos2::new(center.x + dx * cos_a - dy * sin_a, center.y + dx * sin_a + dy * cos_a);
+    let uv = icon.uv_rect();
+    let mut mesh = egui::Mesh::with_texture(atlas_texture_id(ui.ctx()));
+    mesh.vertices.push(egui::epaint::Vertex {{
+        pos: rot(-half, -half),
+        uv: uv.left_top(),
+        color: tint,
+    }});
+    mesh.vertices.push(egui::epaint::Vertex {{
+        pos: rot(half, -half),
+        uv: uv.right_top(),
+        color: tint,
+    }});
+    mesh.vertices.push(egui::epaint::Vertex {{
+        pos: rot(half, half),
+        uv: uv.right_bottom(),
+        color: tint,
+    }});
+    mesh.vertices.push(egui::epaint::Vertex {{
+        pos: rot(-half, half),
+        uv: uv.left_bottom(),
+        color: tint,
+    }});
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    ui.painter().add(egui::Shape::mesh(mesh));
 }}
 
 #[cfg(test)]

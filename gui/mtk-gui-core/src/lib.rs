@@ -4,6 +4,7 @@
 
 //! Shared native GUI foundation for MoziToolKit sidecar tools (`mtk-gui`).
 
+mod anim;
 mod blender_icons;
 mod fonts;
 mod i18n;
@@ -13,6 +14,10 @@ mod theme;
 mod viewport;
 mod widgets;
 
+pub use anim::{
+    animate_bool, animate_color32, animated_collapse, blender_side_drawer, scale_alpha, Easing,
+    DURATION_CONTROL, DURATION_PANEL,
+};
 pub use blender_icons::{blender_icon_image, BlenderIcon};
 pub use fonts::install_cjk_fallback_font;
 pub use i18n::Translations;
@@ -27,5 +32,5 @@ pub use viewport::{ViewportGpu, ViewportRectPx};
 pub use widgets::{
     blender_box, blender_checkbox, blender_combo, blender_icon_button, blender_num_slider_i32,
     blender_panel, blender_property_row, danger_pill_button, format_thousands, header_icon_toggle,
-    side_panel_frame, status_bar_frame, top_bar_frame, xyz_drag_f32, xyz_drag_i32, SegmentPos,
+    status_bar_frame, top_bar_frame, xyz_drag_f32, xyz_drag_i32, SegmentPos,
 };

@@ -10,7 +10,11 @@ use std::ops::RangeInclusive;
 
 use egui::{Align2, Color32, CornerRadius, Margin, Rect, Response, RichText, Sense, Stroke, Ui};
 
-use crate::blender_icons::{paint_blender_icon, BlenderIcon};
+use crate::anim::{
+    animate_bool, animate_value, animated_collapse, lerp_color32, scale_alpha, Easing,
+    DURATION_CONTROL, DURATION_MICRO, DURATION_PANEL,
+};
+use crate::blender_icons::{paint_blender_icon, paint_blender_icon_rotated, BlenderIcon};
 use crate::theme::{
     blender_hover_color, muted_text_color, rgba_to_color32, rgba_to_opaque_color32, ThemePalette,
 };
@@ -86,7 +90,7 @@ pub fn status_bar_frame(theme: &ThemePalette) -> egui::Frame {
 
 /// Right docked sidebar region frame (`#303030` backdrop behind `#3D3D3D` panel cards).
 #[inline]
-pub fn side_panel_frame(theme: &ThemePalette) -> egui::Frame {
+pub(crate) fn side_panel_frame(theme: &ThemePalette) -> egui::Frame {
     egui::Frame::NONE
         .fill(rgba_to_opaque_color32(theme.region_bg()))
         .inner_margin(Margin::ZERO)
@@ -154,27 +158,43 @@ pub fn blender_panel<R>(
                 is_open = !is_open;
                 ui.ctx().data_mut(|d| d.insert_temp(state_id, is_open));
             }
-            let h_bg = if resp.hovered() {
-                blender_hover_color(panel_header, theme.is_dark)
-            } else {
-                panel_header
-            };
-            let header_cr = if is_open {
+            let hover_t = animate_bool(
+                ui.ctx(),
+                state_id.with("hov"),
+                resp.hovered(),
+                DURATION_MICRO,
+                Easing::EaseOutCubic,
+            );
+            let open_t = animate_bool(
+                ui.ctx(),
+                state_id.with("chevron"),
+                is_open,
+                DURATION_PANEL,
+                Easing::EaseOutCubic,
+            );
+            let h_bg = lerp_color32(
+                panel_header,
+                blender_hover_color(panel_header, theme.is_dark),
+                hover_t,
+            );
+            let header_cr = if open_t > 0.05 {
                 SegmentPos::Top.corner_radius()
             } else {
                 SegmentPos::Single.corner_radius()
             };
             ui.painter().rect_filled(rect, header_cr, h_bg);
 
-            let fg = if resp.hovered() { text_hi } else { text_col };
+            let fg = lerp_color32(text_col, text_hi, hover_t);
             let mut x = rect.left() + 10.0;
             let cy = rect.center().y;
-            let chevron = if is_open {
-                BlenderIcon::DownarrowHlt
-            } else {
-                BlenderIcon::Rightarrow
-            };
-            paint_blender_icon(ui, chevron, egui::pos2(x, cy), 11.0, fg);
+            paint_blender_icon_rotated(
+                ui,
+                BlenderIcon::Rightarrow,
+                egui::pos2(x, cy),
+                11.0,
+                open_t * std::f32::consts::FRAC_PI_2,
+                fg,
+            );
             x += 13.0;
             if let Some(ic) = icon {
                 paint_blender_icon(ui, ic, egui::pos2(x + 2.0, cy), 12.5, fg);
@@ -188,19 +208,26 @@ pub fn blender_panel<R>(
                 fg,
             );
 
-            if is_open {
-                egui::Frame::NONE
-                    .inner_margin(Margin {
-                        left: 8,
-                        right: 8,
-                        top: 3,
-                        bottom: 7,
-                    })
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        body_out = Some(add_body(ui));
-                    });
-            }
+            body_out = animated_collapse(
+                ui,
+                ("mtk_blender_panel_body", id_salt),
+                is_open,
+                DURATION_PANEL,
+                |ui| {
+                    egui::Frame::NONE
+                        .inner_margin(Margin {
+                            left: 8,
+                            right: 8,
+                            top: 3,
+                            bottom: 7,
+                        })
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            add_body(ui)
+                        })
+                        .inner
+                },
+            );
         });
 
     body_out
@@ -279,20 +306,35 @@ pub fn blender_checkbox(
         resp.mark_changed();
     }
 
+    let check_t = animate_bool(
+        ui.ctx(),
+        resp.id.with("chk"),
+        *checked,
+        DURATION_CONTROL,
+        Easing::EaseOutCubic,
+    );
+    let hover_t = animate_bool(
+        ui.ctx(),
+        resp.id.with("hov"),
+        resp.hovered(),
+        DURATION_MICRO,
+        Easing::EaseOutCubic,
+    );
+
     let box_rect = Rect::from_center_size(
         egui::pos2(rect.left() + box_sz * 0.5, rect.center().y),
         egui::vec2(box_sz, box_sz),
     );
-    let base_fill = if *checked {
-        rgba_to_opaque_color32(theme.accent)
-    } else {
-        rgba_to_opaque_color32(theme.widget_bg)
-    };
-    let fill = if resp.hovered() {
-        blender_hover_color(base_fill, theme.is_dark)
-    } else {
-        base_fill
-    };
+    let base_fill = lerp_color32(
+        rgba_to_opaque_color32(theme.widget_bg),
+        rgba_to_opaque_color32(theme.accent),
+        check_t,
+    );
+    let fill = lerp_color32(
+        base_fill,
+        blender_hover_color(base_fill, theme.is_dark),
+        hover_t,
+    );
     let cr = CornerRadius::same(3);
     let outline = rgba_to_color32(theme.widget_outline);
     ui.painter().rect(
@@ -304,21 +346,21 @@ pub fn blender_checkbox(
     );
     paint_bottom_emboss(ui, box_rect, cr, theme);
 
-    if *checked {
+    if check_t > 0.02 {
         paint_blender_icon(
             ui,
             BlenderIcon::Checkmark,
             box_rect.center(),
-            11.5,
-            Color32::WHITE,
+            11.5 * (0.76 + 0.24 * check_t),
+            scale_alpha(Color32::WHITE, check_t),
         );
     }
     if !label.is_empty() {
-        let fg = if resp.hovered() {
-            rgba_to_opaque_color32(theme.text_active)
-        } else {
-            rgba_to_opaque_color32(theme.text)
-        };
+        let fg = lerp_color32(
+            rgba_to_opaque_color32(theme.text),
+            rgba_to_opaque_color32(theme.text_active),
+            hover_t,
+        );
         ui.painter().text(
             egui::pos2(box_rect.right() + gap, rect.center().y),
             Align2::LEFT_CENTER,
@@ -357,27 +399,44 @@ pub fn blender_icon_button(
     let height = 20.0;
 
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(desired_w, height), Sense::click());
-    let base_fill = if active || accent_primary {
-        rgba_to_opaque_color32(theme.accent)
-    } else {
-        rgba_to_opaque_color32(theme.widget_bg)
-    };
+    let hover_t = animate_bool(
+        ui.ctx(),
+        resp.id.with("hov"),
+        enabled && resp.hovered(),
+        DURATION_MICRO,
+        Easing::EaseOutCubic,
+    );
+    let is_active = active || accent_primary || (enabled && resp.is_pointer_button_down_on());
+    let active_t = animate_bool(
+        ui.ctx(),
+        resp.id.with("act"),
+        is_active,
+        DURATION_CONTROL,
+        Easing::EaseOutCubic,
+    );
+    let base_fill = lerp_color32(
+        rgba_to_opaque_color32(theme.widget_bg),
+        rgba_to_opaque_color32(theme.accent),
+        active_t,
+    );
     let fill = if !enabled {
         Color32::from_rgba_unmultiplied(base_fill.r(), base_fill.g(), base_fill.b(), 120)
-    } else if resp.is_pointer_button_down_on() {
-        rgba_to_opaque_color32(theme.accent)
-    } else if resp.hovered() {
-        blender_hover_color(base_fill, theme.is_dark)
     } else {
-        base_fill
+        lerp_color32(
+            base_fill,
+            blender_hover_color(base_fill, theme.is_dark),
+            hover_t,
+        )
     };
     let outline_base = rgba_to_color32(theme.widget_outline);
     let outline = if !enabled {
         Color32::from_rgba_unmultiplied(outline_base.r(), outline_base.g(), outline_base.b(), 110)
-    } else if resp.hovered() {
-        blender_hover_color(outline_base, theme.is_dark)
     } else {
-        outline_base
+        lerp_color32(
+            outline_base,
+            blender_hover_color(outline_base, theme.is_dark),
+            hover_t,
+        )
     };
 
     let cr = segment.corner_radius();
@@ -392,11 +451,12 @@ pub fn blender_icon_button(
         paint_bottom_emboss(ui, rect, cr, theme);
     }
 
-    let fg_base = if active || accent_primary || resp.hovered() {
-        rgba_to_opaque_color32(theme.text_active)
-    } else {
-        rgba_to_opaque_color32(theme.text)
-    };
+    let hi_t = hover_t.max(active_t);
+    let fg_base = lerp_color32(
+        rgba_to_opaque_color32(theme.text),
+        rgba_to_opaque_color32(theme.text_active),
+        hi_t,
+    );
     let fg = if enabled {
         fg_base
     } else {
@@ -437,31 +497,45 @@ pub fn header_icon_toggle(
 ) -> Response {
     let size = egui::vec2(22.0, 20.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let hover_t = animate_bool(
+        ui.ctx(),
+        resp.id.with("hov"),
+        resp.hovered(),
+        DURATION_MICRO,
+        Easing::EaseOutCubic,
+    );
+    let active_t = animate_bool(
+        ui.ctx(),
+        resp.id.with("act"),
+        active,
+        DURATION_CONTROL,
+        Easing::EaseOutCubic,
+    );
+    let bg_t = hover_t.max(active_t);
     let cr = CornerRadius::same(3);
-    if resp.hovered() || active {
-        let base = if active {
-            rgba_to_opaque_color32(theme.widget_bg)
-        } else {
-            rgba_to_opaque_color32(theme.topbar_bg())
-        };
-        let fill = if resp.hovered() {
-            blender_hover_color(base, theme.is_dark)
-        } else {
-            base
-        };
+    if bg_t > 0.01 {
+        let base = lerp_color32(
+            rgba_to_opaque_color32(theme.topbar_bg()),
+            rgba_to_opaque_color32(theme.widget_bg),
+            active_t,
+        );
+        let fill = lerp_color32(base, blender_hover_color(base, theme.is_dark), hover_t);
         ui.painter().rect(
             rect,
             cr,
-            fill,
-            Stroke::new(1.0_f32, rgba_to_color32(theme.widget_outline)),
+            scale_alpha(fill, bg_t),
+            Stroke::new(
+                1.0_f32,
+                scale_alpha(rgba_to_color32(theme.widget_outline), bg_t),
+            ),
             egui::StrokeKind::Inside,
         );
     }
-    let fg = if resp.hovered() || active {
-        rgba_to_opaque_color32(theme.text_active)
-    } else {
-        rgba_to_opaque_color32(theme.text)
-    };
+    let fg = lerp_color32(
+        rgba_to_opaque_color32(theme.text),
+        rgba_to_opaque_color32(theme.text_active),
+        bg_t,
+    );
     paint_blender_icon(ui, icon, rect.center(), 13.0, fg);
     resp
 }
@@ -482,19 +556,37 @@ pub fn blender_combo(
     let is_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(width.max(56.0), 20.0), Sense::click());
 
+    let hover_t = animate_bool(
+        ui.ctx(),
+        popup_id.with("hov"),
+        resp.hovered(),
+        DURATION_MICRO,
+        Easing::EaseOutCubic,
+    );
+    let open_t = animate_bool(
+        ui.ctx(),
+        popup_id.with("open"),
+        is_open,
+        DURATION_CONTROL,
+        Easing::EaseOutCubic,
+    );
+    let hi_t = hover_t.max(open_t);
     let base_fill = rgba_to_opaque_color32(theme.menu_bg());
-    let fill = if is_open || resp.hovered() {
-        blender_hover_color(base_fill, theme.is_dark)
-    } else {
-        base_fill
-    };
-    let outline = if is_open {
-        rgba_to_opaque_color32(theme.accent)
-    } else if resp.hovered() {
-        blender_hover_color(rgba_to_color32(theme.widget_outline), theme.is_dark)
-    } else {
-        rgba_to_color32(theme.widget_outline)
-    };
+    let fill = lerp_color32(
+        base_fill,
+        blender_hover_color(base_fill, theme.is_dark),
+        hi_t,
+    );
+    let w_outline = rgba_to_color32(theme.widget_outline);
+    let outline = lerp_color32(
+        lerp_color32(
+            w_outline,
+            blender_hover_color(w_outline, theme.is_dark),
+            hover_t,
+        ),
+        rgba_to_opaque_color32(theme.accent),
+        open_t,
+    );
     let cr = CornerRadius::same(4);
     ui.painter().rect(
         rect,
@@ -505,11 +597,11 @@ pub fn blender_combo(
     );
     paint_bottom_emboss(ui, rect, cr, theme);
 
-    let fg = if is_open || resp.hovered() {
-        rgba_to_opaque_color32(theme.text_active)
-    } else {
-        rgba_to_opaque_color32(theme.text)
-    };
+    let fg = lerp_color32(
+        rgba_to_opaque_color32(theme.text),
+        rgba_to_opaque_color32(theme.text_active),
+        hi_t,
+    );
     let mut text_left = rect.left() + 6.0;
     if let Some(ic) = leading_icon {
         paint_blender_icon(
@@ -533,11 +625,12 @@ pub fn blender_combo(
         egui::FontId::proportional(11.5),
         fg,
     );
-    paint_blender_icon(
+    paint_blender_icon_rotated(
         ui,
         BlenderIcon::DownarrowHlt,
         egui::pos2(arrow_x, rect.center().y),
         10.0,
+        open_t * std::f32::consts::PI,
         fg,
     );
 
@@ -600,12 +693,15 @@ pub fn blender_num_slider_i32(
     }
 
     let cr = CornerRadius::same(4);
+    let hover_t = animate_bool(
+        ui.ctx(),
+        resp.id.with("hov"),
+        resp.hovered() || resp.dragged(),
+        DURATION_MICRO,
+        Easing::EaseOutCubic,
+    );
     let bg = rgba_to_opaque_color32(theme.menu_bg());
-    let track_bg = if resp.hovered() || resp.dragged() {
-        blender_hover_color(bg, theme.is_dark)
-    } else {
-        bg
-    };
+    let track_bg = lerp_color32(bg, blender_hover_color(bg, theme.is_dark), hover_t);
     ui.painter().rect(
         rect,
         cr,
@@ -614,7 +710,25 @@ pub fn blender_num_slider_i32(
         egui::StrokeKind::Inside,
     );
 
-    let frac = ((*value - min_v) as f32 / span).clamp(0.0, 1.0);
+    let target_frac = ((*value - min_v) as f32 / span).clamp(0.0, 1.0);
+    // Keep dragging 1:1 responsive; glide smoothly on click jumps or external updates.
+    let frac = if resp.dragged() {
+        animate_value(
+            ui.ctx(),
+            resp.id.with("frac"),
+            target_frac,
+            0.0001,
+            Easing::Linear,
+        )
+    } else {
+        animate_value(
+            ui.ctx(),
+            resp.id.with("frac"),
+            target_frac,
+            0.08,
+            Easing::EaseOutCubic,
+        )
+    };
     if frac > 0.001 {
         let fill_rect = Rect::from_min_max(
             rect.min + egui::vec2(1.0, 1.0),
@@ -631,11 +745,11 @@ pub fn blender_num_slider_i32(
     }
     paint_bottom_emboss(ui, rect, cr, theme);
 
-    let fg = if resp.hovered() || resp.dragged() {
-        rgba_to_opaque_color32(theme.text_active)
-    } else {
-        rgba_to_opaque_color32(theme.text)
-    };
+    let fg = lerp_color32(
+        rgba_to_opaque_color32(theme.text),
+        rgba_to_opaque_color32(theme.text_active),
+        hover_t,
+    );
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
@@ -662,11 +776,14 @@ pub fn danger_pill_button(
     let gap = if icon.is_some() { 4.0 } else { 0.0 };
     let w = icon_w + gap + galley.size().x + 12.0;
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 18.0), Sense::click());
-    let fill = if resp.hovered() {
-        blender_hover_color(error_col, true)
-    } else {
-        error_col
-    };
+    let hover_t = animate_bool(
+        ui.ctx(),
+        resp.id.with("hov"),
+        resp.hovered(),
+        DURATION_MICRO,
+        Easing::EaseOutCubic,
+    );
+    let fill = lerp_color32(error_col, blender_hover_color(error_col, true), hover_t);
     ui.painter().rect_filled(rect, CornerRadius::same(3), fill);
     let mut x = rect.left() + 6.0;
     if let Some(ic) = icon {
@@ -728,12 +845,15 @@ pub fn xyz_drag_i32(
         for (i, (axis_lbl, axis_col, range, seg)) in rows.into_iter().enumerate() {
             let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 20.0), Sense::hover());
             let hovered = ui.rect_contains_pointer(rect);
+            let hover_t = animate_bool(
+                ui.ctx(),
+                ui.id().with(("xyz_i32_hov", i)),
+                hovered,
+                DURATION_MICRO,
+                Easing::EaseOutCubic,
+            );
             let cr = seg.corner_radius();
-            let fill = if hovered {
-                blender_hover_color(num_bg, theme.is_dark)
-            } else {
-                num_bg
-            };
+            let fill = lerp_color32(num_bg, blender_hover_color(num_bg, theme.is_dark), hover_t);
             ui.painter().rect(
                 rect,
                 cr,
@@ -822,12 +942,15 @@ pub fn xyz_drag_f32(
         for (i, (axis_lbl, axis_col, range, seg)) in rows.into_iter().enumerate() {
             let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 20.0), Sense::hover());
             let hovered = ui.rect_contains_pointer(rect);
+            let hover_t = animate_bool(
+                ui.ctx(),
+                ui.id().with(("xyz_i32_hov", i)),
+                hovered,
+                DURATION_MICRO,
+                Easing::EaseOutCubic,
+            );
             let cr = seg.corner_radius();
-            let fill = if hovered {
-                blender_hover_color(num_bg, theme.is_dark)
-            } else {
-                num_bg
-            };
+            let fill = lerp_color32(num_bg, blender_hover_color(num_bg, theme.is_dark), hover_t);
             ui.painter().rect(
                 rect,
                 cr,

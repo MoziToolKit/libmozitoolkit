@@ -2,9 +2,10 @@
 
 use egui::{Color32, RichText, Stroke, Ui};
 use mtk_gui_core::{
-    blender_box, blender_checkbox, blender_combo, blender_icon_button, blender_icon_image,
-    blender_panel, blender_property_row, format_thousands, rgba_to_opaque_color32,
-    side_panel_frame, xyz_drag_f32, xyz_drag_i32, BlenderIcon, SegmentPos,
+    animate_bool, animated_collapse, blender_box, blender_checkbox, blender_combo,
+    blender_icon_button, blender_icon_image, blender_panel, blender_property_row,
+    blender_side_drawer, format_thousands, rgba_to_opaque_color32, xyz_drag_f32, xyz_drag_i32,
+    BlenderIcon, Easing, SegmentPos, DURATION_CONTROL,
 };
 
 use crate::state::SelectorState;
@@ -13,20 +14,28 @@ use crate::ui::UiAction;
 pub fn draw_side_panel(ctx: &egui::Context, state: &mut SelectorState) -> UiAction {
     let mut action = UiAction::None;
     let theme = state.config.theme.clone();
-    let frame = side_panel_frame(&theme);
     let max_w = (ctx.content_rect().width() * 0.55).clamp(260.0, 520.0);
-    let border_col = rgba_to_opaque_color32(theme.editor_border());
 
-    let panel_resp = egui::SidePanel::right("selector_side_panel")
-        .frame(frame)
-        .resizable(true)
-        .default_width(284.0)
-        .width_range(240.0..=max_w)
-        .show_separator_line(true)
-        .show(ctx, |ui| {
+    blender_side_drawer(
+        ctx,
+        "selector_side_panel",
+        state.sidebar_open,
+        284.0,
+        240.0,
+        max_w,
+        &theme,
+        |ui| {
             let can_apply = state.selection.is_some() && !state.host_busy;
             let is_bound = state.bound_target().is_some();
-            let footer_h = if is_bound { 164.0 } else { 138.0 }
+            let bound_t = animate_bool(
+                ui.ctx(),
+                egui::Id::new("selector_bound_footer_h"),
+                is_bound,
+                DURATION_CONTROL,
+                Easing::EaseOutCubic,
+            );
+            let footer_h = 138.0
+                + 26.0 * bound_t
                 + if !state.status_message.is_empty() {
                     18.0
                 } else {
@@ -113,17 +122,7 @@ pub fn draw_side_panel(ctx: &egui::Context, state: &mut SelectorState) -> UiActi
             if footer_action != UiAction::None {
                 action = footer_action;
             }
-        });
-
-    // Crisp 1px Blender editor divider along the sidebar's left seam.
-    let rect = panel_resp.response.rect;
-    ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Foreground,
-        egui::Id::new("selector_sidebar_seam"),
-    ))
-    .line_segment(
-        [rect.left_top(), rect.left_bottom()],
-        Stroke::new(1.0_f32, border_col),
+        },
     );
 
     action
@@ -667,45 +666,57 @@ fn draw_world_anchor_body(ui: &mut Ui, state: &mut SelectorState) -> UiAction {
             "Keep meshes visually stationary by moving container origin and inverse-compensating non-MTK children",
         ));
 
-        if state.anchor.editing {
-            ui.add_space(3.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                let w_ok = (row_w - 4.0) * 0.62;
-                let w_cancel = row_w - 4.0 - w_ok;
-                if ui
-                    .add_enabled_ui(!state.host_busy, |ui| {
-                        blender_icon_button(
-                            ui,
-                            Some(BlenderIcon::Checkmark),
-                            state.tr.get("panel.anchor_apply", "Apply as Center"),
-                            &theme,
-                            false,
-                            true,
-                            SegmentPos::Single,
-                            w_ok,
-                        )
-                    })
-                    .inner
+        if let Some(a) = animated_collapse(
+            ui,
+            "anchor_edit_commit_row",
+            state.anchor.editing,
+            DURATION_CONTROL,
+            |ui| {
+                let mut row_action = UiAction::None;
+                ui.add_space(3.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let w_ok = (row_w - 4.0) * 0.62;
+                    let w_cancel = row_w - 4.0 - w_ok;
+                    if ui
+                        .add_enabled_ui(!state.host_busy, |ui| {
+                            blender_icon_button(
+                                ui,
+                                Some(BlenderIcon::Checkmark),
+                                state.tr.get("panel.anchor_apply", "Apply as Center"),
+                                &theme,
+                                false,
+                                true,
+                                SegmentPos::Single,
+                                w_ok,
+                            )
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        row_action = UiAction::CommitAnchor;
+                    }
+                    if blender_icon_button(
+                        ui,
+                        Some(BlenderIcon::X),
+                        state.tr.get("panel.cancel", "Cancel"),
+                        &theme,
+                        false,
+                        false,
+                        SegmentPos::Single,
+                        w_cancel,
+                    )
                     .clicked()
-                {
-                    action = UiAction::CommitAnchor;
-                }
-                if blender_icon_button(
-                    ui,
-                    Some(BlenderIcon::X),
-                    state.tr.get("panel.cancel", "Cancel"),
-                    &theme,
-                    false,
-                    false,
-                    SegmentPos::Single,
-                    w_cancel,
-                )
-                .clicked()
-                {
-                    action = UiAction::CancelAnchorEdit;
-                }
-            });
+                    {
+                        row_action = UiAction::CancelAnchorEdit;
+                    }
+                });
+                row_action
+            },
+        ) {
+            if a != UiAction::None {
+                action = a;
+            }
         }
     }
 
@@ -796,48 +807,60 @@ fn draw_pinned_footer(
                 action = UiAction::SelectTarget(chosen_target);
             }
 
-            if is_bound {
-                ui.add_space(3.0);
-                let half_w = ((full_w + 1.0) * 0.5).max(60.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = -1.0;
-                    if blender_icon_button(
-                        ui,
-                        Some(BlenderIcon::ZoomSelected),
-                        state.tr.get("panel.target_load_bounds", "Focus Bounds"),
-                        &theme,
-                        false,
-                        false,
-                        SegmentPos::Left,
-                        half_w,
-                    )
-                    .on_hover_text(state.tr.get(
-                        "panel.target_load_bounds_tip",
-                        "Load and focus this container's current selection bounds (undoable with Ctrl+Z)",
-                    ))
-                    .clicked()
-                    {
-                        action = UiAction::LoadTargetBounds;
-                    }
-                    if blender_icon_button(
-                        ui,
-                        Some(BlenderIcon::Unlinked),
-                        state.tr.get("panel.target_unbind", "Unbind"),
-                        &theme,
-                        false,
-                        false,
-                        SegmentPos::Right,
-                        (full_w - half_w + 1.0).max(60.0),
-                    )
-                    .on_hover_text(state.tr.get(
-                        "panel.target_unbind_tip",
-                        "Unbind container and switch back to creating a new container",
-                    ))
-                    .clicked()
-                    {
-                        action = UiAction::SelectTarget(None);
-                    }
-                });
+            if let Some(a) = animated_collapse(
+                ui,
+                "bound_target_actions_row",
+                is_bound,
+                DURATION_CONTROL,
+                |ui| {
+                    let mut row_action = UiAction::None;
+                    ui.add_space(3.0);
+                    let half_w = ((full_w + 1.0) * 0.5).max(60.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = -1.0;
+                        if blender_icon_button(
+                            ui,
+                            Some(BlenderIcon::ZoomSelected),
+                            state.tr.get("panel.target_load_bounds", "Focus Bounds"),
+                            &theme,
+                            false,
+                            false,
+                            SegmentPos::Left,
+                            half_w,
+                        )
+                        .on_hover_text(state.tr.get(
+                            "panel.target_load_bounds_tip",
+                            "Load and focus this container's current selection bounds (undoable with Ctrl+Z)",
+                        ))
+                        .clicked()
+                        {
+                            row_action = UiAction::LoadTargetBounds;
+                        }
+                        if blender_icon_button(
+                            ui,
+                            Some(BlenderIcon::Unlinked),
+                            state.tr.get("panel.target_unbind", "Unbind"),
+                            &theme,
+                            false,
+                            false,
+                            SegmentPos::Right,
+                            (full_w - half_w + 1.0).max(60.0),
+                        )
+                        .on_hover_text(state.tr.get(
+                            "panel.target_unbind_tip",
+                            "Unbind container and switch back to creating a new container",
+                        ))
+                        .clicked()
+                        {
+                            row_action = UiAction::SelectTarget(None);
+                        }
+                    });
+                    row_action
+                },
+            ) {
+                if a != UiAction::None {
+                    action = a;
+                }
             }
 
             if !state.status_message.is_empty() {

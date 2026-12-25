@@ -45,13 +45,11 @@ pub fn draw_ui(
     // 1. Bottom status bar spans the full window width.
     let status_vp = status_bar::draw_status_bar(ctx, state, camera);
 
-    // 2. Right sidebar spans from top of window down to status bar, genuinely squeezing
-    //    both the top header bar and the central 3D viewport when open.
-    if state.sidebar_open {
-        let side_action = side_panel::draw_side_panel(ctx, state);
-        if side_action != UiAction::None {
-            action = side_action;
-        }
+    // 2. Right sidebar spans from top of window down to status bar, smoothly sliding in/out
+    //    while squeezing both the top header bar and the central 3D viewport.
+    let side_action = side_panel::draw_side_panel(ctx, state);
+    if side_action != UiAction::None {
+        action = side_action;
     }
 
     // 3. Top viewport header bar occupies only the width left of the sidebar.

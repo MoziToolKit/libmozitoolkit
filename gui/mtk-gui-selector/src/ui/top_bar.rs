@@ -2,8 +2,8 @@
 
 use egui::RichText;
 use mtk_gui_core::{
-    blender_checkbox, blender_combo, blender_icon_button, blender_num_slider_i32,
-    header_icon_toggle, top_bar_frame, BlenderIcon, SegmentPos,
+    animate_bool, blender_checkbox, blender_combo, blender_icon_button, blender_num_slider_i32,
+    header_icon_toggle, top_bar_frame, BlenderIcon, Easing, SegmentPos, DURATION_CONTROL,
 };
 
 use crate::state::{SelectorState, ViewMode};
@@ -135,13 +135,34 @@ pub fn draw_top_bar(ctx: &egui::Context, state: &mut SelectorState) -> UiAction 
                             state.tr.get("top.y_clip", "Y-Clip"),
                             &theme,
                         );
-                        if state.y_clip_enabled {
+                        let y_clip_t = animate_bool(
+                            ui.ctx(),
+                            ui.id().with("y_clip_reveal"),
+                            state.y_clip_enabled,
+                            DURATION_CONTROL,
+                            Easing::EaseOutCubic,
+                        );
+                        if y_clip_t > 0.01 {
+                            let full_slider_w = 92.0;
+                            let cur_w = (full_slider_w * y_clip_t).max(1.0);
+                            let (slot, _) = ui
+                                .allocate_exact_size(egui::vec2(cur_w, 20.0), egui::Sense::hover());
+                            let mut child = ui.new_child(
+                                egui::UiBuilder::new()
+                                    .max_rect(egui::Rect::from_min_size(
+                                        slot.min,
+                                        egui::vec2(full_slider_w, 20.0),
+                                    ))
+                                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                            );
+                            child.set_clip_rect(ui.clip_rect().intersect(slot));
+                            child.multiply_opacity(y_clip_t.clamp(0.0, 1.0));
                             blender_num_slider_i32(
-                                ui,
+                                &mut child,
                                 &mut state.y_clip_max,
                                 -64..=320,
                                 "Y≤",
-                                92.0,
+                                full_slider_w,
                                 &theme,
                             );
                         }
