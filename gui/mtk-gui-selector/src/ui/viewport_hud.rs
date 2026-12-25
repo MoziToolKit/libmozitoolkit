@@ -232,3 +232,124 @@ pub fn draw_viewport_pill(ctx: &egui::Context, state: &SelectorState, viewport_r
                 });
         });
 }
+
+/// Renders a non-blocking, centered Blender-styled loading progress card inside `viewport_rect`
+/// while world metadata, `.mtkcache` assets, GPU atlases, or initial chunks stream in.
+pub fn draw_loading_overlay(ctx: &egui::Context, state: &SelectorState, viewport_rect: egui::Rect) {
+    if !viewport_rect.is_positive() {
+        return;
+    }
+    let cache_id = egui::Id::new("mtk_loading_last_state");
+    let vis_t = animate_bool(
+        ctx,
+        egui::Id::new("mtk_loading_vis"),
+        state.loading.is_some(),
+        DURATION_PANEL,
+        Easing::EaseOutCubic,
+    );
+    if let Some(ref cur) = state.loading {
+        ctx.data_mut(|d| d.insert_temp(cache_id, cur.clone()));
+    }
+    if vis_t <= 0.01 {
+        return;
+    }
+    let Some(loading) = state
+        .loading
+        .clone()
+        .or_else(|| ctx.data(|d| d.get_temp(cache_id)))
+    else {
+        return;
+    };
+
+    let target_frac = if state.loading.is_none() {
+        1.0
+    } else {
+        loading.fraction.clamp(0.0, 1.0)
+    };
+    let smooth_frac = ctx.animate_value_with_time(
+        egui::Id::new("mtk_loading_frac"),
+        target_frac,
+        DURATION_CONTROL,
+    );
+    let is_error = loading.error.is_some();
+    let theme = &state.config.theme;
+    let base_bg = mtk_gui_core::rgba_to_opaque_color32(theme.panel_bg);
+    let base_border = mtk_gui_core::rgba_to_opaque_color32(theme.panel_outline());
+    let base_text = mtk_gui_core::rgba_to_opaque_color32(theme.text);
+    let base_track = mtk_gui_core::rgba_to_opaque_color32(theme.input_bg());
+    let base_accent = if is_error {
+        mtk_gui_core::rgba_to_opaque_color32(theme.error)
+    } else {
+        mtk_gui_core::rgba_to_opaque_color32(theme.accent)
+    };
+
+    let bg = scale_alpha(
+        Color32::from_rgba_unmultiplied(base_bg.r(), base_bg.g(), base_bg.b(), 236),
+        vis_t,
+    );
+    let border = scale_alpha(base_border, vis_t);
+    let text_col = scale_alpha(base_text, vis_t);
+    let muted_col = scale_alpha(base_text, vis_t * 0.72);
+    let track_col = scale_alpha(base_track, vis_t);
+    let fill_col = scale_alpha(base_accent, vis_t);
+    let stage_label = state.tr.get(loading.stage_key, loading.stage_fallback);
+    let icon = if is_error {
+        BlenderIcon::Error
+    } else {
+        BlenderIcon::World
+    };
+
+    let center = viewport_rect.center();
+    egui::Area::new(egui::Id::new("mtk_viewport_loading_overlay"))
+        .fixed_pos(center)
+        .pivot(egui::Align2::CENTER_CENTER)
+        .interactable(false)
+        .show(ctx, |ui| {
+            egui::Frame::NONE
+                .fill(bg)
+                .stroke(egui::Stroke::new(1.0_f32, border))
+                .corner_radius(6.0)
+                .inner_margin(egui::Margin::symmetric(18, 14))
+                .show(ui, |ui| {
+                    ui.set_min_width(276.0);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 8.0;
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            ui.add(blender_icon_image(ui.ctx(), icon, 14.0, fill_col));
+                            ui.label(RichText::new(stage_label).strong().color(text_col));
+                            if !is_error {
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        let pct = (smooth_frac * 100.0).round() as i32;
+                                        ui.label(
+                                            RichText::new(format!("{pct}%"))
+                                                .small()
+                                                .color(muted_col),
+                                        );
+                                    },
+                                );
+                            }
+                        });
+
+                        if !is_error {
+                            let (bar_rect, _) = ui
+                                .allocate_exact_size(egui::vec2(260.0, 6.0), egui::Sense::hover());
+                            let painter = ui.painter();
+                            painter.rect_filled(bar_rect, 3.0, track_col);
+                            let fill_w = (bar_rect.width() * smooth_frac).max(6.0);
+                            let fill_rect = egui::Rect::from_min_size(
+                                bar_rect.min,
+                                egui::vec2(fill_w.min(bar_rect.width()), bar_rect.height()),
+                            );
+                            painter.rect_filled(fill_rect, 3.0, fill_col);
+                        }
+
+                        if !loading.detail.is_empty() {
+                            ui.label(RichText::new(&loading.detail).small().color(muted_col));
+                        }
+                    });
+                });
+        });
+}

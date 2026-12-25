@@ -58,13 +58,15 @@ pub fn draw_top_bar(ctx: &egui::Context, state: &mut SelectorState) -> UiAction 
                             13.0,
                             mtk_gui_core::rgba_to_opaque_color32(theme.text),
                         ));
-                        ui.label(
-                            RichText::new(format!(
+                        let world_label = if state.level_data.version_name.is_empty() {
+                            state.level_data.level_name.clone()
+                        } else {
+                            format!(
                                 "{} ({})",
                                 state.level_data.level_name, state.level_data.version_name
-                            ))
-                            .strong(),
-                        );
+                            )
+                        };
+                        ui.label(RichText::new(world_label).strong());
                         ui.separator();
 
                         // Dimension selector

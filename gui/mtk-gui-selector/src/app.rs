@@ -11,14 +11,17 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use clap::Args;
-use crossbeam_channel::{bounded, Receiver};
-use glam::{Vec2, Vec3};
+use crossbeam_channel::{unbounded, Receiver};
+use glam::{IVec3, Vec2, Vec3};
 use mtk_gui_core::{
     apply_theme, can_begin_lmb_viewport_action, install_cjk_fallback_font, is_point_in_viewport,
-    normalize_wheel_steps, AssetFileKey, GuiToolWindow, NavDragMode, SharedAssetHub, Translations,
-    ViewportRectPx, WindowOutbox, WindowViewport,
+    normalize_wheel_steps, AssetFileKey, GuiToolWindow, NavDragMode, SharedAssetHub,
+    SharedGpuAtlas, Translations, ViewportRectPx, WindowOutbox, WindowViewport,
 };
-use mtk_save::{load_yefira_selection, normalize_dimension, resolve_world_directory, SaveLoader};
+use mtk_save::{
+    load_yefira_selection, normalize_dimension, resolve_world_directory, LevelData, PlayerLocation,
+    SaveLoader, YefiraSelection,
+};
 use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
 use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 use winit::window::Window;
@@ -36,7 +39,7 @@ use crate::state::gizmo::{
     begin_anchor_drag, begin_drag, pick_anchor_handle_with_dist, pick_gizmo_handle_with_dist,
     ray_intersect_plane, update_anchor_drag, update_drag, AnchorHandle, GizmoHandle,
 };
-use crate::state::{BoxCreateDrag, SelectorState, ViewMode};
+use crate::state::{BoxCreateDrag, SelectorState, ViewMode, ViewportLoadingState};
 use crate::ui::{self, UiAction};
 
 /// Command-line arguments for the standalone `mtk-gui selector` subcommand.
@@ -127,15 +130,45 @@ pub fn create_selector_window(
     Ok(Box::new(SelectorWindow::new(cfg, asset_hub)?))
 }
 
+enum BootstrapEvent {
+    Progress {
+        gen: u64,
+        fraction: f32,
+        stage_key: &'static str,
+        stage_fallback: &'static str,
+        detail: String,
+    },
+    WorldMetaReady {
+        gen: u64,
+        level_data: LevelData,
+        dimensions: Vec<String>,
+        players: Vec<PlayerLocation>,
+        yefira_sel: Option<YefiraSelection>,
+    },
+    AssetsReady {
+        gen: u64,
+        assets: Arc<SharedSelectorAssets>,
+    },
+    Error {
+        gen: u64,
+        message: String,
+    },
+}
+
 struct SelectorWindow {
     state: SelectorState,
     camera: SelectorCamera,
     asset_hub: Arc<SharedAssetHub>,
-    assets: Arc<SharedSelectorAssets>,
-    pending_asset_reload: Option<Receiver<Arc<SharedSelectorAssets>>>,
+    assets: Option<Arc<SharedSelectorAssets>>,
+    bootstrap_rx: Receiver<BootstrapEvent>,
+    bootstrap_tx: crossbeam_channel::Sender<BootstrapEvent>,
+    load_generation: u64,
+    in_flight_asset_load: bool,
+    has_explicit_initial_focus: bool,
+    streamer_started_at: Option<Instant>,
     last_launch_dim: Option<String>,
     last_launch_sel: Option<[i32; 6]>,
-    streamer: ChunkStreamer,
+    streamer: Option<ChunkStreamer>,
     window: Option<Arc<Window>>,
     renderer: Option<SelectorRenderer>,
     egui_ctx: egui::Context,
@@ -166,15 +199,22 @@ struct SelectorWindow {
 }
 
 impl SelectorWindow {
+    /// Creates a new selector window immediately without blocking on `level.dat` or `.mtkcache`.
+    /// Heavy I/O, parallel PNG decoding, and GPU atlas upload run asynchronously after Frame 1.
     fn new(config: SessionConfig, asset_hub: Arc<SharedAssetHub>) -> Result<Self, String> {
-        let level_data = SaveLoader::read_level_data(&config.world_dir)
-            .map_err(|e| format!("Failed reading level.dat: {e}"))?;
-        let dimensions = SaveLoader::discover_dimensions(&config.world_dir);
-        let players = SaveLoader::read_player_locations(&config.world_dir);
-        let yefira_sel = load_yefira_selection(&config.world_dir);
+        let world_name = config
+            .world_dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Minecraft World")
+            .to_string();
         let recovery = config.recovery_snapshot.clone();
         let last_launch_dim = config.dimension.clone();
         let last_launch_sel = config.initial_selection;
+        let has_explicit_initial_focus = recovery.is_some()
+            || config.initial_selection.is_some()
+            || config.active_target_id.is_some();
 
         let (initial_dim, initial_selection, mut camera) = if let Some(ref snap) = recovery {
             let dim = normalize_dimension(Some(snap.dimension.as_str()));
@@ -198,48 +238,29 @@ impl SelectorWindow {
             let mut cam = SelectorCamera::new(sel.center(), 48.0);
             cam.frame_box(&sel);
             (dim, Some(sel), cam)
-        } else if let Some(ref yef) = yefira_sel {
-            let dim = yef.dimension.clone();
-            let sel = SelectionBox::from_corners(dim.clone(), yef.min_coord, yef.max_coord);
-            let mut cam = SelectorCamera::new(sel.center(), 48.0);
-            cam.frame_box(&sel);
-            (dim, Some(sel), cam)
-        } else if let Some(player) = players.first() {
-            let dim = config
-                .dimension
-                .as_deref()
-                .map(|d| normalize_dimension(Some(d)))
-                .unwrap_or_else(|| player.dimension.clone());
-            let px = player.position[0].floor() as i32;
-            let py = (player.position[1].floor() as i32).clamp(-64, 300);
-            let pz = player.position[2].floor() as i32;
-            let sel = SelectionBox::from_corners(
-                dim.clone(),
-                [px - 24, (py - 8).max(-64), pz - 24],
-                [px + 24, (py + 40).min(320), pz + 24],
-            );
-            let mut cam = SelectorCamera::new(sel.center(), 42.0);
-            cam.focus_player(player.position, player.rotation);
-            (dim, Some(sel), cam)
         } else {
             let dim = normalize_dimension(config.dimension.as_deref());
-            let sp = level_data.spawn;
-            let sel = SelectionBox::from_corners(
-                dim.clone(),
-                [sp.x - 24, (sp.y - 8).max(-64), sp.z - 24],
-                [sp.x + 24, (sp.y + 40).min(320), sp.z + 24],
-            );
-            let mut cam = SelectorCamera::new(sel.center(), 48.0);
-            cam.frame_box(&sel);
-            (dim, Some(sel), cam)
+            let cam = SelectorCamera::new(Vec3::new(0.0, 64.0, 0.0), 48.0);
+            (dim, None, cam)
         };
 
-        let assets = SharedSelectorAssets::load_or_reuse(config.cache_path.as_deref(), &asset_hub);
+        let placeholder_level = LevelData {
+            level_name: world_name.clone(),
+            version_name: String::new(),
+            data_version: 0,
+            spawn: IVec3::new(0, 64, 0),
+            player: None,
+            time: 0,
+            day_time: 0,
+            hardcore: false,
+            game_type: 0,
+        };
+        let placeholder_dims = vec![initial_dim.clone()];
         let mut state = SelectorState::new(
             config,
-            level_data,
-            dimensions,
-            players,
+            placeholder_level,
+            placeholder_dims,
+            Vec::new(),
             initial_dim,
             initial_selection,
         );
@@ -257,27 +278,86 @@ impl SelectorWindow {
         } else {
             camera.set_mode(state.view_mode);
         }
+        state.loading = Some(ViewportLoadingState {
+            fraction: 0.05,
+            stage_key: "loading.world_meta",
+            stage_fallback: "Reading world metadata…",
+            detail: world_name,
+            error: None,
+        });
 
         let initial_preview_flags = PreviewRemeshFlags::from_options(&state.meshing_options);
-        let streamer = ChunkStreamer::spawn(
-            state.config.world_dir.clone(),
-            assets.to_streamer_assets(state.config.skin_cache_dir.clone(), initial_preview_flags),
-        );
 
         let egui_ctx = egui::Context::default();
         install_cjk_fallback_font(&egui_ctx);
         apply_theme(&egui_ctx, &state.config.theme, state.config.ui_scale);
+
+        let (bootstrap_tx, bootstrap_rx) = unbounded::<BootstrapEvent>();
+        let load_generation = 1_u64;
+        {
+            let tx = bootstrap_tx.clone();
+            let world_dir = state.config.world_dir.clone();
+            let cache_path = state.config.cache_path.clone();
+            let hub = Arc::clone(&asset_hub);
+            let _ = thread::Builder::new()
+                .name("mtk-gui-selector-bootstrap".to_string())
+                .spawn(move || {
+                    let level_data = match SaveLoader::read_level_data(&world_dir) {
+                        Ok(d) => d,
+                        Err(e) => {
+                            let _ = tx.send(BootstrapEvent::Error {
+                                gen: load_generation,
+                                message: format!("Failed reading level.dat: {e}"),
+                            });
+                            return;
+                        }
+                    };
+                    let dimensions = SaveLoader::discover_dimensions(&world_dir);
+                    let players = SaveLoader::read_player_locations(&world_dir);
+                    let yefira_sel = load_yefira_selection(&world_dir);
+                    let _ = tx.send(BootstrapEvent::WorldMetaReady {
+                        gen: load_generation,
+                        level_data,
+                        dimensions,
+                        players,
+                        yefira_sel,
+                    });
+
+                    let assets = SharedSelectorAssets::load_or_reuse_with_progress(
+                        cache_path.as_deref(),
+                        &hub,
+                        |prog| {
+                            let _ = tx.send(BootstrapEvent::Progress {
+                                gen: load_generation,
+                                fraction: prog.fraction,
+                                stage_key: prog.stage_key,
+                                stage_fallback: prog.stage_fallback,
+                                detail: prog.detail,
+                            });
+                        },
+                    );
+                    let _ = tx.send(BootstrapEvent::AssetsReady {
+                        gen: load_generation,
+                        assets,
+                    });
+                });
+        }
 
         let now = Instant::now();
         Ok(Self {
             state,
             camera,
             asset_hub,
-            assets,
-            pending_asset_reload: None,
+            assets: None,
+            bootstrap_rx,
+            bootstrap_tx,
+            load_generation,
+            in_flight_asset_load: true,
+            has_explicit_initial_focus,
+            streamer_started_at: None,
             last_launch_dim,
             last_launch_sel,
-            streamer,
+            streamer: None,
             window: None,
             renderer: None,
             egui_ctx,
@@ -326,24 +406,146 @@ impl SelectorWindow {
     }
 
     fn apply_reloaded_assets(&mut self, new_assets: Arc<SharedSelectorAssets>) {
-        self.assets = Arc::clone(&new_assets);
+        if let Some(ref mut loading) = self.state.loading {
+            loading.fraction = loading.fraction.max(0.90);
+            loading.stage_key = "loading.gpu_upload";
+            loading.stage_fallback = "Uploading GPU textures…";
+            loading.detail.clear();
+        }
+        self.assets = Some(Arc::clone(&new_assets));
         if let Some(ref mut renderer) = self.renderer {
             let static_atlas = renderer
                 .viewport()
                 .gpu()
-                .get_or_upload_atlas(self.assets.asset_key.as_ref(), || {
-                    self.assets.take_or_decode_atlas_rgba()
+                .get_or_upload_atlas(new_assets.asset_key.as_ref(), || {
+                    new_assets.take_or_decode_atlas_rgba()
                 });
             renderer.replace_static_atlas(static_atlas);
         }
         let flags = PreviewRemeshFlags::from_options(&self.state.meshing_options);
         self.last_preview_flags = flags;
-        self.streamer.reload_assets(
-            self.assets
-                .to_streamer_assets(self.state.config.skin_cache_dir.clone(), flags),
-        );
+        let streamer_assets =
+            new_assets.to_streamer_assets(self.state.config.skin_cache_dir.clone(), flags);
+        if let Some(ref mut streamer) = self.streamer {
+            streamer.reload_assets(streamer_assets);
+            self.state.status_message = "Assets reloaded".to_string();
+        } else {
+            self.streamer = Some(ChunkStreamer::spawn(
+                self.state.config.world_dir.clone(),
+                streamer_assets,
+            ));
+        }
+        self.streamer_started_at = Some(Instant::now());
+        if let Some(ref mut loading) = self.state.loading {
+            loading.fraction = loading.fraction.max(0.96);
+            loading.stage_key = "loading.chunks";
+            loading.stage_fallback = "Streaming visible chunks…";
+            loading.detail.clear();
+        }
+        if self.play_intro_settle {
+            self.camera.start_intro_settle();
+            self.play_intro_settle = false;
+        }
         self.state.unknown_blocks.clear();
-        self.state.status_message = "Assets reloaded".to_string();
+    }
+
+    fn drain_bootstrap_events(&mut self, out: &mut WindowOutbox) {
+        while let Ok(evt) = self.bootstrap_rx.try_recv() {
+            match evt {
+                BootstrapEvent::Progress {
+                    gen,
+                    fraction,
+                    stage_key,
+                    stage_fallback,
+                    detail,
+                } if gen == self.load_generation => {
+                    let prev_frac = self.state.loading.as_ref().map_or(0.0, |l| l.fraction);
+                    self.state.loading = Some(ViewportLoadingState {
+                        fraction: fraction.clamp(prev_frac, 0.99),
+                        stage_key,
+                        stage_fallback,
+                        detail,
+                        error: None,
+                    });
+                }
+                BootstrapEvent::WorldMetaReady {
+                    gen,
+                    level_data,
+                    dimensions,
+                    players,
+                    yefira_sel,
+                } if gen == self.load_generation => {
+                    let spawn = level_data.spawn;
+                    self.state
+                        .apply_loaded_world_metadata(level_data, dimensions, players);
+                    if self.state.config.window_title.is_none() {
+                        out.set_window_title(self.window_title());
+                    }
+                    if !self.has_explicit_initial_focus && self.state.selection.is_none() {
+                        if let Some(yef) = yefira_sel {
+                            let dim = yef.dimension;
+                            let sel = SelectionBox::from_corners(
+                                dim.clone(),
+                                yef.min_coord,
+                                yef.max_coord,
+                            );
+                            self.state.dimension = dim;
+                            self.state.selection = Some(sel.clone());
+                            self.camera.frame_box(&sel);
+                        } else if let Some(player) = self.state.players.first().cloned() {
+                            let dim = self
+                                .last_launch_dim
+                                .as_deref()
+                                .map(|d| normalize_dimension(Some(d)))
+                                .unwrap_or_else(|| player.dimension.clone());
+                            let px = player.position[0].floor() as i32;
+                            let py = (player.position[1].floor() as i32).clamp(-64, 300);
+                            let pz = player.position[2].floor() as i32;
+                            let sel = SelectionBox::from_corners(
+                                dim.clone(),
+                                [px - 24, (py - 8).max(-64), pz - 24],
+                                [px + 24, (py + 40).min(320), pz + 24],
+                            );
+                            self.state.dimension = dim;
+                            self.state.selection = Some(sel);
+                            self.camera.focus_player(player.position, player.rotation);
+                        } else {
+                            let dim = normalize_dimension(self.last_launch_dim.as_deref());
+                            let sel = SelectionBox::from_corners(
+                                dim.clone(),
+                                [spawn.x - 24, (spawn.y - 8).max(-64), spawn.z - 24],
+                                [spawn.x + 24, (spawn.y + 40).min(320), spawn.z + 24],
+                            );
+                            self.state.dimension = dim;
+                            self.state.selection = Some(sel.clone());
+                            self.camera.frame_box(&sel);
+                        }
+                        self.state.sync_emitted_draft_baseline();
+                    }
+                    if let Some(ref mut loading) = self.state.loading {
+                        loading.fraction = loading.fraction.max(0.18);
+                        loading.stage_key = "loading.assets_models";
+                        loading.stage_fallback = "Loading block models & atlases…";
+                        loading.detail.clear();
+                    }
+                }
+                BootstrapEvent::AssetsReady { gen, assets } if gen == self.load_generation => {
+                    self.in_flight_asset_load = false;
+                    self.apply_reloaded_assets(assets);
+                }
+                BootstrapEvent::Error { gen, message } if gen == self.load_generation => {
+                    self.in_flight_asset_load = false;
+                    self.state.loading = Some(ViewportLoadingState {
+                        fraction: 0.0,
+                        stage_key: "loading.error_title",
+                        stage_fallback: "Failed to load world",
+                        detail: message,
+                        error: Some("load_failed".to_string()),
+                    });
+                }
+                _ => {}
+            }
+        }
     }
 
     fn scale_factor(&self) -> f32 {
@@ -413,6 +615,7 @@ impl SelectorWindow {
         let ray = self.current_ray()?;
         let y_clip = self.state.y_clip_enabled.then_some(self.state.y_clip_max);
         self.streamer
+            .as_ref()?
             .raycast_surface(ray, 512.0, y_clip)
             .map(|[x, y, z]| Vec3::new(x as f32 + 0.5, y as f32 + 1.0, z as f32 + 0.5))
     }
@@ -513,6 +716,7 @@ impl SelectorWindow {
         let tz = world_z.div_euclid(TILE_BLOCKS);
         let mut y = self
             .streamer
+            .as_ref()?
             .heightmaps
             .get(&(tx, tz))?
             .sample(world_x, world_z)?;
@@ -542,7 +746,7 @@ impl SelectorWindow {
         }
         let ray = self.camera.screen_to_ray(0.0, 0.0, vp.aspect());
         let y_clip = self.state.y_clip_enabled.then_some(self.state.y_clip_max);
-        self.streamer.raycast_surface(ray, 512.0, y_clip)
+        self.streamer.as_ref()?.raycast_surface(ray, 512.0, y_clip)
     }
 
     /// Creates the default 49×49×49 preset box (matching initial world open) grounded on visible
@@ -748,15 +952,8 @@ impl SelectorWindow {
         let dt = (now - self.last_frame_time).as_secs_f32().clamp(0.001, 0.1);
         self.last_frame_time = now;
 
-        // 0. Poll any in-flight background asset hot-reload without stalling sibling windows.
-        let reloaded = self
-            .pending_asset_reload
-            .as_ref()
-            .and_then(|rx| rx.try_recv().ok());
-        if let Some(new_assets) = reloaded {
-            self.pending_asset_reload = None;
-            self.apply_reloaded_assets(new_assets);
-        }
+        // 0. Drain background world metadata & asset bootstrap / hot-reload events.
+        self.drain_bootstrap_events(out);
 
         // 1. Advance Blender-style SmoothView / startup inertial camera transitions.
         self.camera.update_transition(dt);
@@ -830,40 +1027,42 @@ impl SelectorWindow {
             let viewport_xz = self.camera.visible_xz_footprint(aspect, effective_horizon);
 
             let y_clip = self.state.y_clip_enabled.then_some(self.state.y_clip_max);
-            self.streamer.update_view(StreamViewParams {
-                dimension: self.state.dimension.clone(),
-                frustum,
-                viewport_xz,
-                eye_pos,
-                target_pos: self.camera.target,
-                yaw: self.camera.yaw,
-                pitch: self.camera.pitch,
-                top_down_ortho,
-                ortho_half_height: ortho_hh,
-                y_clip,
-                preview_flags: current_preview_flags,
-            });
+            if let Some(ref mut streamer) = self.streamer {
+                streamer.update_view(StreamViewParams {
+                    dimension: self.state.dimension.clone(),
+                    frustum,
+                    viewport_xz,
+                    eye_pos,
+                    target_pos: self.camera.target,
+                    yaw: self.camera.yaw,
+                    pitch: self.camera.pitch,
+                    top_down_ortho,
+                    ortho_half_height: ortho_hh,
+                    y_clip,
+                    preview_flags: current_preview_flags,
+                });
 
-            // Upload up to 128 lightweight tiles/caps per frame so Y-Clip slider updates feel instant.
-            let ready_tiles = self.streamer.poll_tiles(128);
-            for tile in ready_tiles {
-                for (tex_name, buf) in &tile.dynamic_atlases {
-                    renderer.upsert_dynamic_texture(tex_name, buf);
-                }
-                if let Some(unknowns) = tile.unknown_states {
-                    self.state
-                        .unknown_blocks
-                        .record_chunk(tile.tx, tile.tz, unknowns);
-                }
-                match tile.payload {
-                    StreamedTilePayload::Lod { level, mesh } => {
-                        renderer.upload_tile_lod(tile.tx, tile.tz, level, mesh);
+                // Upload up to 128 lightweight tiles/caps per frame so Y-Clip slider updates feel instant.
+                let ready_tiles = streamer.poll_tiles(128);
+                for tile in ready_tiles {
+                    for (tex_name, buf) in &tile.dynamic_atlases {
+                        renderer.upsert_dynamic_texture(tex_name, buf);
                     }
-                    StreamedTilePayload::Near(batches) => {
-                        renderer.upload_tile_near(tile.tx, tile.tz, batches);
+                    if let Some(unknowns) = tile.unknown_states {
+                        self.state
+                            .unknown_blocks
+                            .record_chunk(tile.tx, tile.tz, unknowns);
                     }
-                    StreamedTilePayload::ClipCap { clip_y, mesh } => {
-                        renderer.upload_tile_cap(tile.tx, tile.tz, clip_y, mesh);
+                    match tile.payload {
+                        StreamedTilePayload::Lod { level, mesh } => {
+                            renderer.upload_tile_lod(tile.tx, tile.tz, level, mesh);
+                        }
+                        StreamedTilePayload::Near(batches) => {
+                            renderer.upload_tile_near(tile.tx, tile.tz, batches);
+                        }
+                        StreamedTilePayload::ClipCap { clip_y, mesh } => {
+                            renderer.upload_tile_cap(tile.tx, tile.tz, clip_y, mesh);
+                        }
                     }
                 }
             }
@@ -884,12 +1083,31 @@ impl SelectorWindow {
                 for &(ex, ez) in &evict.full_evicts {
                     self.state.unknown_blocks.remove_chunk(ex, ez);
                 }
-                self.streamer
-                    .notify_evicted(&evict.full_evicts, &evict.near_evicts);
+                if let Some(ref mut streamer) = self.streamer {
+                    streamer.notify_evicted(&evict.full_evicts, &evict.near_evicts);
+                }
             }
             let (total, near) = renderer.voxel_pass.tile_counts();
             self.state.loaded_tile_count = total;
             self.state.near_tile_count = near;
+
+            // Fade out the viewport loading card once tiles arrive (or after a short timeout
+            // for empty/ungenerated dimensions so the overlay never gets stuck).
+            if self.streamer.is_some()
+                && !self.in_flight_asset_load
+                && self
+                    .state
+                    .loading
+                    .as_ref()
+                    .is_some_and(|l| l.error.is_none())
+            {
+                let timed_out = self
+                    .streamer_started_at
+                    .is_some_and(|t| t.elapsed() >= Duration::from_millis(700));
+                if self.state.loaded_tile_count > 0 || timed_out {
+                    self.state.loading = None;
+                }
+            }
         }
 
         // 4. Build egui UI frame & render.
@@ -984,20 +1202,20 @@ impl GuiToolWindow for SelectorWindow {
             None,
             None,
         );
-        let static_atlas = viewport
-            .gpu()
-            .get_or_upload_atlas(self.assets.asset_key.as_ref(), || {
-                self.assets.take_or_decode_atlas_rgba()
-            });
-        let renderer = SelectorRenderer::new(viewport, static_atlas)?;
+        // Never block window creation decoding/uploading atlas PNGs; reuse only if already on GPU.
+        let initial_atlas = self
+            .state
+            .config
+            .cache_path
+            .as_deref()
+            .and_then(AssetFileKey::from_path)
+            .and_then(|k| viewport.gpu().asset_hub().get_gpu_atlas(&k))
+            .unwrap_or_else(SharedGpuAtlas::empty);
+        let renderer = SelectorRenderer::new(viewport, initial_atlas)?;
         self.renderer = Some(renderer);
         self.window = Some(window);
         self.egui_state = Some(egui_state);
         self.last_frame_time = Instant::now();
-        if self.play_intro_settle {
-            self.camera.start_intro_settle();
-            self.play_intro_settle = false;
-        }
         Ok(())
     }
 
@@ -1090,36 +1308,61 @@ impl GuiToolWindow for SelectorWindow {
 
         // 3. Hot-reload assets in-place when `.mtkcache` path/size/mtime or skin cache changed.
         let next_key = cfg.cache_path.as_deref().and_then(AssetFileKey::from_path);
+        let current_key = self.assets.as_ref().and_then(|a| a.asset_key.as_ref());
         let cache_changed =
-            next_key != self.assets.asset_key || cfg.cache_path != self.state.config.cache_path;
+            next_key.as_ref() != current_key || cfg.cache_path != self.state.config.cache_path;
         let skin_changed = cfg.skin_cache_dir != self.state.config.skin_cache_dir;
         if cache_changed || skin_changed {
             self.state.config.cache_path = cfg.cache_path.clone();
             self.state.config.skin_cache_dir = cfg.skin_cache_dir.clone();
             if cache_changed {
+                self.load_generation = self.load_generation.saturating_add(1);
                 if let Some(ref k) = next_key {
                     if let Some(hit) = self.asset_hub.get_cpu::<SharedSelectorAssets>(k) {
-                        self.pending_asset_reload = None;
+                        self.in_flight_asset_load = false;
                         self.apply_reloaded_assets(hit);
                         return Ok(());
                     }
                 }
-                let (tx, rx) = bounded(1);
+                let gen = self.load_generation;
+                let tx = self.bootstrap_tx.clone();
                 let hub = Arc::clone(&self.asset_hub);
                 let path = cfg.cache_path.clone();
-                self.pending_asset_reload = Some(rx);
-                self.state.status_message = "Reloading assets...".to_string();
+                self.in_flight_asset_load = true;
+                self.state.loading = Some(ViewportLoadingState {
+                    fraction: 0.10,
+                    stage_key: "loading.reloading_assets",
+                    stage_fallback: "Reloading asset pack…",
+                    detail: String::new(),
+                    error: None,
+                });
                 let _ = thread::Builder::new()
                     .name("mtk-gui-selector-asset-reload".to_string())
                     .spawn(move || {
-                        let loaded = SharedSelectorAssets::load_or_reuse(path.as_deref(), &hub);
-                        let _ = tx.send(loaded);
+                        let loaded = SharedSelectorAssets::load_or_reuse_with_progress(
+                            path.as_deref(),
+                            &hub,
+                            |prog| {
+                                let _ = tx.send(BootstrapEvent::Progress {
+                                    gen,
+                                    fraction: prog.fraction,
+                                    stage_key: prog.stage_key,
+                                    stage_fallback: prog.stage_fallback,
+                                    detail: prog.detail,
+                                });
+                            },
+                        );
+                        let _ = tx.send(BootstrapEvent::AssetsReady {
+                            gen,
+                            assets: loaded,
+                        });
                     });
-            } else {
+            } else if let (Some(ref mut streamer), Some(ref assets)) =
+                (&mut self.streamer, &self.assets)
+            {
                 let flags = PreviewRemeshFlags::from_options(&self.state.meshing_options);
-                self.streamer.reload_assets(
-                    self.assets
-                        .to_streamer_assets(self.state.config.skin_cache_dir.clone(), flags),
+                streamer.reload_assets(
+                    assets.to_streamer_assets(self.state.config.skin_cache_dir.clone(), flags),
                 );
             }
         }
@@ -1260,7 +1503,11 @@ impl GuiToolWindow for SelectorWindow {
                     } else if let Some(ref mut bc) = self.state.box_create {
                         // Yefira-aligned 3D raycast to end block, with start-plane fallback when aiming at sky.
                         let y_clip = self.state.y_clip_enabled.then_some(self.state.y_clip_max);
-                        if let Some(hit_block) = self.streamer.raycast_surface(ray, 512.0, y_clip) {
+                        if let Some(hit_block) = self
+                            .streamer
+                            .as_ref()
+                            .and_then(|s| s.raycast_surface(ray, 512.0, y_clip))
+                        {
                             bc.current_block = hit_block;
                         } else if let Some(hit) =
                             ray_intersect_plane(ray, Vec3::new(0.0, bc.plane_y, 0.0), Vec3::Y)
@@ -1281,8 +1528,10 @@ impl GuiToolWindow for SelectorWindow {
                             && !self.modifiers.shift_key();
                         if should_hover_block {
                             let y_clip = self.state.y_clip_enabled.then_some(self.state.y_clip_max);
-                            self.state.hovered_block =
-                                self.streamer.raycast_surface(ray, 512.0, y_clip);
+                            self.state.hovered_block = self
+                                .streamer
+                                .as_ref()
+                                .and_then(|s| s.raycast_surface(ray, 512.0, y_clip));
                         } else {
                             self.state.hovered_block = None;
                         }
@@ -1397,7 +1646,8 @@ impl GuiToolWindow for SelectorWindow {
                                         (self.camera.target.y.floor() as i32).clamp(-64, 320);
                                     let start = self
                                         .streamer
-                                        .raycast_surface(ray, 512.0, y_clip)
+                                        .as_ref()
+                                        .and_then(|s| s.raycast_surface(ray, 512.0, y_clip))
                                         .or_else(|| {
                                             ray_intersect_plane(
                                                 ray,
@@ -1510,5 +1760,31 @@ impl GuiToolWindow for SelectorWindow {
             _ => {}
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn create_selector_window_returns_immediately_with_loading_state() {
+        let cfg = serde_json::json!({
+            "world_dir": "/tmp/nonexistent-mtk-instant-window-test",
+            "cache_path": "/tmp/nonexistent-mtk-cache.mtkcache",
+            "dimension": "overworld",
+            "initial_selection": [0, 60, 0, 15, 75, 15],
+        });
+        let hub = SharedAssetHub::new();
+        let win = create_selector_window(cfg, hub).expect("window creation must be non-blocking");
+        assert!(win
+            .window_title()
+            .contains("nonexistent-mtk-instant-window-test"));
+        assert_eq!(win.initial_size(), (1360.0, 860.0));
+        let snap = win
+            .export_recovery_snapshot()
+            .expect("recovery snapshot available immediately");
+        assert_eq!(snap["dimension"], "overworld");
+        assert_eq!(snap["selection"]["min"], serde_json::json!([0, 60, 0]));
     }
 }

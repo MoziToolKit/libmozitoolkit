@@ -58,9 +58,10 @@ pub fn draw_ui(
         action = top_action;
     }
 
-    // 4. Floating selection/drag status pill anchored inside the central 3D viewport.
+    // 4. Floating selection/drag status pill and non-blocking loading overlay inside the 3D viewport.
     let viewport_rect = ctx.available_rect();
     viewport_hud::draw_viewport_pill(ctx, state, viewport_rect);
+    viewport_hud::draw_loading_overlay(ctx, state, viewport_rect);
     status_bar::draw_unknown_popover(ctx, state, status_vp.unwrap_or(viewport_rect));
 
     action

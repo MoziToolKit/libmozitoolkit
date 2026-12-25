@@ -12,6 +12,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -59,6 +60,15 @@ const MID_RADIUS_BLOCKS: f32 = 32.0 * 16.0;
 /// Automatic LOD 2 (`Far`, 2x2x2 macro-voxels) outer radius in world blocks (`64` chunks).
 const FAR_RADIUS_BLOCKS: f32 = 64.0 * 16.0;
 
+/// Staged progress report emitted while loading `.mtkcache` assets on a background thread.
+#[derive(Debug, Clone)]
+pub struct AssetLoadProgress {
+    pub fraction: f32,
+    pub stage_key: &'static str,
+    pub stage_fallback: &'static str,
+    pub detail: String,
+}
+
 /// Process-shareable asset bundle read once from `.mtkcache` (models, atlas map, CTM,
 /// colormaps, banners, paintings, and deferred albedo/overlay RGBA buffers for GPU upload).
 pub struct SharedSelectorAssets {
@@ -76,35 +86,90 @@ pub struct SharedSelectorAssets {
     initial_atlas_rgba: Mutex<Option<HashMap<String, (u32, u32, Vec<u8>)>>>,
 }
 
-fn decode_albedo_overlay_rgba(reader: &AssetCacheReader) -> HashMap<String, (u32, u32, Vec<u8>)> {
+fn is_albedo_or_overlay_texture(name: &str) -> bool {
+    let stem = name.strip_suffix(".png").unwrap_or(name);
+    !(stem.ends_with("_normal")
+        || stem.ends_with("_orm")
+        || stem.ends_with("_aux")
+        || stem.ends_with("_specular")
+        || stem.ends_with("_height"))
+}
+
+fn decode_albedo_overlay_rgba_with_progress(
+    reader: &AssetCacheReader,
+    on_progress: &(impl Fn(AssetLoadProgress) + Sync),
+) -> HashMap<String, (u32, u32, Vec<u8>)> {
     // Only decode albedo & overlay atlas PNGs; skip PBR normal/ORM/aux to minimize startup time & VRAM.
-    let mut atlas_textures = HashMap::new();
-    for name in reader.texture_names() {
-        let stem = name.strip_suffix(".png").unwrap_or(&name);
-        let is_pbr_aux = stem.ends_with("_normal")
-            || stem.ends_with("_orm")
-            || stem.ends_with("_aux")
-            || stem.ends_with("_specular")
-            || stem.ends_with("_height");
-        if is_pbr_aux {
-            continue;
-        }
-        if let Ok(rgba) = reader.read_texture_rgba(&name) {
-            atlas_textures.insert(name, (rgba.width, rgba.height, rgba.pixels));
-        }
+    let raw_pngs: Vec<(String, Vec<u8>)> = reader
+        .texture_names()
+        .into_iter()
+        .filter(|name| is_albedo_or_overlay_texture(name))
+        .filter_map(|name| reader.read_texture_png(&name).ok().map(|png| (name, png)))
+        .collect();
+    let total = raw_pngs.len();
+    if total == 0 {
+        return HashMap::new();
     }
-    atlas_textures
+    on_progress(AssetLoadProgress {
+        fraction: 0.52,
+        stage_key: "loading.assets_textures",
+        stage_fallback: "Decoding texture atlases…",
+        detail: format!("0 / {total}"),
+    });
+    let done = AtomicUsize::new(0);
+    let decoded: Vec<(String, (u32, u32, Vec<u8>))> = mtk_core::threading::install(|| {
+        raw_pngs
+            .into_par_iter()
+            .filter_map(|(name, png_bytes)| {
+                let img = image::load_from_memory_with_format(&png_bytes, image::ImageFormat::Png)
+                    .ok()?
+                    .into_rgba8();
+                let (w, h) = img.dimensions();
+                let count = done.fetch_add(1, Ordering::Relaxed) + 1;
+                let frac = 0.52 + 0.32 * (count as f32 / total as f32);
+                on_progress(AssetLoadProgress {
+                    fraction: frac,
+                    stage_key: "loading.assets_textures",
+                    stage_fallback: "Decoding texture atlases…",
+                    detail: format!("{count} / {total}"),
+                });
+                Some((name, (w, h, img.into_raw())))
+            })
+            .collect()
+    });
+    decoded.into_iter().collect()
 }
 
 impl SharedSelectorAssets {
     /// Reuses a live shared asset bundle matching `cache_path`'s `(canonical_path, len, mtime_ns)`,
-    /// or loads `.mtkcache` once and registers it in `hub`.
-    pub fn load_or_reuse(cache_path: Option<&Path>, hub: &SharedAssetHub) -> Arc<Self> {
+    /// or loads `.mtkcache` once and registers it in `hub` while reporting staged progress.
+    pub fn load_or_reuse_with_progress(
+        cache_path: Option<&Path>,
+        hub: &SharedAssetHub,
+        on_progress: impl Fn(AssetLoadProgress) + Sync,
+    ) -> Arc<Self> {
         let asset_key = cache_path.and_then(AssetFileKey::from_path);
+        if let Some(ref k) = asset_key {
+            if let Some(existing) = hub.get_cpu::<Self>(k) {
+                on_progress(AssetLoadProgress {
+                    fraction: 0.85,
+                    stage_key: "loading.assets_textures",
+                    stage_fallback: "Decoding texture atlases…",
+                    detail: String::new(),
+                });
+                return existing;
+            }
+        }
         hub.get_or_load_cpu(asset_key.as_ref(), || {
             let Some(path) = cache_path else {
                 return Self::empty_inner();
             };
+            on_progress(AssetLoadProgress {
+                fraction: 0.20,
+                stage_key: "loading.assets_models",
+                stage_fallback: "Loading block models & atlases…",
+                detail: String::new(),
+            });
             let Ok(reader) = AssetCacheReader::open(path) else {
                 return Self::empty_inner();
             };
@@ -115,12 +180,20 @@ impl SharedSelectorAssets {
                 .and_then(|m| m.base_world_version.map(|v| v as i32));
             let model_db = reader.load_models().ok().map(Arc::new);
             let atlas_map = reader.load_atlas_mapping().ok().map(Arc::new);
+
+            on_progress(AssetLoadProgress {
+                fraction: 0.42,
+                stage_key: "loading.assets_rules",
+                stage_fallback: "Loading biomes & CTM rules…",
+                detail: String::new(),
+            });
             let biome_resolver = reader.load_biome_resolver().ok().map(Arc::new);
             let colormaps = reader.load_colormaps().ok().flatten();
             let ctm_solver = reader.load_ctm_solver().ok().flatten().map(Arc::new);
             let painting_variants = reader.load_painting_variants().ok().flatten().map(Arc::new);
             let banner_baker = reader.load_banner_baker().ok().map(Arc::new);
-            let initial_atlas_rgba = decode_albedo_overlay_rgba(&reader);
+            let initial_atlas_rgba =
+                decode_albedo_overlay_rgba_with_progress(&reader, &on_progress);
 
             Self {
                 cache_path: Some(path.to_path_buf()),
@@ -168,7 +241,7 @@ impl SharedSelectorAssets {
         let Ok(reader) = AssetCacheReader::open(path) else {
             return HashMap::new();
         };
-        decode_albedo_overlay_rgba(&reader)
+        decode_albedo_overlay_rgba_with_progress(&reader, &|_| {})
     }
 
     /// Builds lightweight `Arc`-cloned asset handles for a window's background chunk streamer.

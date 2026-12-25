@@ -23,6 +23,16 @@ pub enum ViewMode {
     TopDownOrtho,
 }
 
+/// Non-blocking startup/hot-reload progress overlay state displayed inside the central 3D viewport.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ViewportLoadingState {
+    pub fraction: f32,
+    pub stage_key: &'static str,
+    pub stage_fallback: &'static str,
+    pub detail: String,
+    pub error: Option<String>,
+}
+
 /// Tracks unknown blockstates encountered across currently loaded chunks.
 #[derive(Debug, Clone, Default)]
 pub struct UnknownBlocksTracker {
@@ -153,6 +163,8 @@ pub struct SelectorState {
     pub show_unknown_popover: bool,
     pub loaded_tile_count: usize,
     pub near_tile_count: usize,
+    /// Active background world/asset bootstrap or hot-reload progress shown over the 3D viewport.
+    pub loading: Option<ViewportLoadingState>,
     pub host_busy: bool,
     pub status_message: String,
     /// Same-world Blender containers available for binding / updating.
@@ -238,6 +250,7 @@ impl SelectorState {
             show_unknown_popover: false,
             loaded_tile_count: 0,
             near_tile_count: 0,
+            loading: None,
             host_busy: false,
             status_message: String::new(),
             targets,
@@ -252,6 +265,20 @@ impl SelectorState {
         };
         state.sync_emitted_draft_baseline();
         state
+    }
+
+    /// Applies world metadata loaded asynchronously off the main thread without disturbing user edits.
+    pub fn apply_loaded_world_metadata(
+        &mut self,
+        level_data: LevelData,
+        dimensions: Vec<String>,
+        players: Vec<PlayerLocation>,
+    ) {
+        self.level_data = level_data;
+        if !dimensions.is_empty() {
+            self.dimensions = dimensions;
+        }
+        self.players = players;
     }
 
     /// Returns the effective selection for Gizmo display (`drag_preview` during drag, otherwise `selection`).
@@ -817,5 +844,61 @@ mod tests {
         state.apply_host_state_sync(4, vec![t2], None);
         assert!(state.bound_target().is_none());
         assert_eq!(state.meshing_options, MeshingOptions::default());
+    }
+
+    #[test]
+    fn apply_loaded_world_metadata_preserves_selection_and_updates_lists() {
+        let placeholder = mtk_save::LevelData {
+            level_name: "WorldFolder".to_string(),
+            version_name: String::new(),
+            data_version: 0,
+            spawn: glam::IVec3::new(0, 64, 0),
+            player: None,
+            time: 0,
+            day_time: 0,
+            hardcore: false,
+            game_type: 0,
+        };
+        let mut state = SelectorState::new(
+            SessionConfig::default(),
+            placeholder,
+            vec!["overworld".to_string()],
+            Vec::new(),
+            "overworld".to_string(),
+            Some(SelectionBox::from_corners(
+                "overworld",
+                [10, 60, 10],
+                [20, 70, 20],
+            )),
+        );
+        state.loading = Some(ViewportLoadingState {
+            fraction: 0.05,
+            stage_key: "loading.world_meta",
+            stage_fallback: "Reading world metadata…",
+            detail: "WorldFolder".to_string(),
+            error: None,
+        });
+
+        let real_level = mtk_save::LevelData {
+            level_name: "My Real World".to_string(),
+            version_name: "1.21.4".to_string(),
+            data_version: 4189,
+            spawn: glam::IVec3::new(100, 70, -50),
+            player: None,
+            time: 0,
+            day_time: 0,
+            hardcore: false,
+            game_type: 1,
+        };
+        state.apply_loaded_world_metadata(
+            real_level,
+            vec!["overworld".to_string(), "the_nether".to_string()],
+            Vec::new(),
+        );
+        assert_eq!(state.level_data.level_name, "My Real World");
+        assert_eq!(state.level_data.version_name, "1.21.4");
+        assert_eq!(state.dimensions, vec!["overworld", "the_nether"]);
+        assert_eq!(state.selection.as_ref().map(|s| s.min), Some([10, 60, 10]));
+        assert_eq!(state.loading.as_ref().map(|l| l.fraction), Some(0.05));
     }
 }
