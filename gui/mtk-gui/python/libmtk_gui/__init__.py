@@ -4,13 +4,13 @@
 
 """Host-agnostic Python launcher and zero-network local IPC client for `mtk-gui`."""
 
-from ._process import binary_path, close_all_sessions, is_available
+from ._host import binary_path, close_all_sessions, is_available
 from ._selector import SelectorSession, open_selector_session
 from ._version import __version__
 
-# v1: initial unified `libmtk_gui` wheel bundling the `mtk-gui` multicall binary
-#     (`selector` subcommand + `open_selector_session` / `SelectorSession`).
-_API_VERSION = 1
+# v2: single-process multi-window `mtk-gui host` daemon with deduplicated foreground raise,
+#     shared CPU/GPU assets, in-place hot reload, per-window fault isolation, and crash recovery.
+_API_VERSION = 2
 
 
 def api_version() -> int:

@@ -17,4 +17,6 @@ workspace = true
 
 [dependencies]
 clap = { workspace = true }
+mtk-gui-core = { workspace = true }
 mtk-gui-selector = { workspace = true }
+serde_json = { workspace = true }

@@ -128,6 +128,31 @@ impl SelectorCamera {
         }
     }
 
+    /// Restores a saved camera pose (used when recovering a window after a hard crash).
+    pub fn restore_pose(
+        &mut self,
+        target: Vec3,
+        distance: f32,
+        yaw: f32,
+        pitch: f32,
+        top_down_ortho: bool,
+    ) {
+        self.transition = None;
+        self.target = target;
+        self.distance = distance.clamp(MIN_DISTANCE, MAX_DISTANCE);
+        self.yaw = yaw;
+        self.pitch = pitch;
+        if top_down_ortho {
+            self.mode = ViewMode::TopDownOrtho;
+            self.ortho_blend = 1.0;
+        } else {
+            self.mode = ViewMode::Perspective3D;
+            self.ortho_blend = 0.0;
+            self.saved_3d_yaw = yaw;
+            self.saved_3d_pitch = pitch;
+        }
+    }
+
     /// Returns the intended view mode (reflects the destination mode while a transition is in flight).
     #[inline]
     pub fn intended_mode(&self) -> ViewMode {

@@ -1,15 +1,19 @@
-//! Reusable `wgpu` surface, `Depth32Float` buffer, Auto-Depth picker, and `egui-wgpu` overlay shell.
+//! Reusable per-window `wgpu` swapchain, `Depth32Float` buffer, Auto-Depth picker,
+//! and `egui-wgpu` overlay shell backed by a shared [`SharedGpuContext`].
 
 mod depth_pick;
 pub(crate) mod input;
 pub(crate) mod math;
+mod shared_gpu;
 
 use std::sync::Arc;
 
 use egui_wgpu::ScreenDescriptor;
-use winit::window::Window;
 
-use depth_pick::{create_depth_view, DepthPicker, DEPTH_FORMAT};
+use depth_pick::{create_depth_view, DEPTH_FORMAT};
+pub use shared_gpu::{
+    AssetFileKey, GpuTextureEntry, SharedAssetHub, SharedGpuAtlas, SharedGpuContext,
+};
 
 /// Physical pixel sub-rectangle for the central 3D viewport inside the swapchain surface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,106 +88,34 @@ impl ViewportRectPx {
     }
 }
 
-/// Owns the core `wgpu` swapchain, depth attachment, GPU depth picker, and `egui` renderer
-/// shared across every `mtk-gui` 3D viewer tool.
-pub struct ViewportGpu {
-    surface: wgpu::Surface<'static>,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    config: wgpu::SurfaceConfiguration,
-    depth_view: wgpu::TextureView,
-    depth_picker: DepthPicker,
-    egui_renderer: egui_wgpu::Renderer,
-    last_inv_view_proj: Option<glam::Mat4>,
-    last_viewport_px: ViewportRectPx,
-    has_rendered_depth: bool,
+/// Per-window swapchain, depth attachment, GPU depth picker, and `egui` renderer
+/// sharing one [`SharedGpuContext`] across all windows in the `mtk-gui` process.
+pub struct WindowViewport {
+    pub(crate) gpu: Arc<SharedGpuContext>,
+    pub(crate) surface: wgpu::Surface<'static>,
+    pub(crate) config: wgpu::SurfaceConfiguration,
+    pub(crate) depth_view: wgpu::TextureView,
+    pub(crate) depth_picker: depth_pick::DepthPicker,
+    pub(crate) egui_renderer: egui_wgpu::Renderer,
+    pub(crate) last_inv_view_proj: Option<glam::Mat4>,
+    pub(crate) last_viewport_px: ViewportRectPx,
+    pub(crate) has_rendered_depth: bool,
 }
 
-impl ViewportGpu {
-    /// Initializes a `wgpu` surface, high-performance device, depth buffer, depth picker, and
-    /// `egui-wgpu` renderer for `window`.
-    pub fn new(window: Arc<Window>, device_label: &str) -> Result<Self, String> {
-        let size = window.inner_size();
-        let width = size.width.max(1);
-        let height = size.height.max(1);
-
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
-        let surface = instance
-            .create_surface(window)
-            .map_err(|e| format!("Failed creating wgpu surface: {e}"))?;
-
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: Some(&surface),
-            force_fallback_adapter: false,
-        }))
-        .map_err(|e| format!("No compatible GPU adapter found: {e}"))?;
-
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some(device_label),
-            required_features: wgpu::Features::empty(),
-            required_limits: wgpu::Limits::default(),
-            memory_hints: wgpu::MemoryHints::Performance,
-            trace: wgpu::Trace::Off,
-            experimental_features: wgpu::ExperimentalFeatures::disabled(),
-        }))
-        .map_err(|e| format!("Failed creating wgpu device: {e}"))?;
-
-        let caps = surface.get_capabilities(&adapter);
-        let format = caps
-            .formats
-            .iter()
-            .copied()
-            .find(|f| f.is_srgb())
-            .unwrap_or(caps.formats[0]);
-
-        let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
-            width,
-            height,
-            present_mode: wgpu::PresentMode::AutoVsync,
-            alpha_mode: caps.alpha_modes[0],
-            view_formats: vec![],
-            desired_maximum_frame_latency: 2,
-        };
-        surface.configure(&device, &config);
-
-        let depth_view = create_depth_view(&device, width, height);
-        let depth_picker = DepthPicker::new(&device, &depth_view);
-        let egui_renderer = egui_wgpu::Renderer::new(
-            &device,
-            format,
-            egui_wgpu::RendererOptions {
-                depth_stencil_format: None,
-                msaa_samples: 1,
-                dithering: false,
-                predictable_texture_filtering: false,
-            },
-        );
-
-        Ok(Self {
-            surface,
-            device,
-            queue,
-            config,
-            depth_view,
-            depth_picker,
-            egui_renderer,
-            last_inv_view_proj: None,
-            last_viewport_px: ViewportRectPx::full(width, height),
-            has_rendered_depth: false,
-        })
+impl WindowViewport {
+    #[inline]
+    pub fn gpu(&self) -> &Arc<SharedGpuContext> {
+        &self.gpu
     }
 
     #[inline]
     pub fn device(&self) -> &wgpu::Device {
-        &self.device
+        self.gpu.device()
     }
 
     #[inline]
     pub fn queue(&self) -> &wgpu::Queue {
-        &self.queue
+        self.gpu.queue()
     }
 
     #[inline]
@@ -218,9 +150,10 @@ impl ViewportGpu {
         }
         self.config.width = width;
         self.config.height = height;
-        self.surface.configure(&self.device, &self.config);
-        self.depth_view = create_depth_view(&self.device, width, height);
-        self.depth_picker.resize(&self.device, &self.depth_view);
+        self.surface.configure(self.gpu.device(), &self.config);
+        self.depth_view = create_depth_view(self.gpu.device(), width, height);
+        self.depth_picker
+            .resize(self.gpu.device(), &self.depth_view);
         self.has_rendered_depth = false;
     }
 
@@ -244,12 +177,16 @@ impl ViewportGpu {
             pixels_per_point,
         };
         for (id, image_delta) in &full_output.textures_delta.set {
-            self.egui_renderer
-                .update_texture(&self.device, &self.queue, *id, image_delta);
+            self.egui_renderer.update_texture(
+                self.gpu.device(),
+                self.gpu.queue(),
+                *id,
+                image_delta,
+            );
         }
         self.egui_renderer.update_buffers(
-            &self.device,
-            &self.queue,
+            self.gpu.device(),
+            self.gpu.queue(),
             encoder,
             &paint_jobs,
             &screen_desc,
@@ -303,8 +240,8 @@ impl ViewportGpu {
         }
         let inv_vp = self.last_inv_view_proj?;
         self.depth_picker.pick_world_pos(
-            &self.device,
-            &self.queue,
+            self.gpu.device(),
+            self.gpu.queue(),
             self.config.width,
             self.config.height,
             self.last_viewport_px,

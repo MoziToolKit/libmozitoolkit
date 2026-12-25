@@ -135,7 +135,8 @@ opt-level = 3
 # into full Fat LTO (`CARGO_PROFILE_RELEASE_LTO=fat`, `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1`).
 lto = "thin"
 codegen-units = 16
-panic = "abort"
+# Unwinding enables per-window `catch_unwind` fault isolation in the multi-window `mtk-gui` host.
+panic = "unwind"
 strip = true
 
 [profile.dev.package."*"]

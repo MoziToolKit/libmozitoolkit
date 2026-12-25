@@ -620,8 +620,11 @@ mod tests {
             depth_format,
             &camera_bgl,
             oit.peel_bind_group_layout(),
-            &textures,
+            mtk_gui_core::SharedGpuAtlas::empty(),
         );
+        for (name, buf) in &textures {
+            voxel_pass.upsert_texture(&device, &queue, name, buf);
+        }
 
         // Intentionally submit ICE (y=3.0) BEFORE WATER (y=1.89) in different atlas chunks,
         // the exact worst-case draw order that previously blended water ON TOP OF ice!

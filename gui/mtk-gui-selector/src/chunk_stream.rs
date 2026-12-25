@@ -12,7 +12,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use crossbeam_channel::{unbounded, Receiver, Sender};
@@ -23,6 +23,7 @@ use mtk_core::constants::voxel::block_index;
 use mtk_core::{CoordinateSystem, WeldMode};
 use mtk_ctm::CtmSolver;
 use mtk_cull::FaceCuller;
+use mtk_gui_core::{AssetFileKey, SharedAssetHub};
 use mtk_material::{BiomeResolver, VanillaColormaps};
 use mtk_model::{BakedModelDatabase, StaticEntityData};
 use mtk_package::AssetCacheReader;
@@ -58,75 +59,89 @@ const MID_RADIUS_BLOCKS: f32 = 32.0 * 16.0;
 /// Automatic LOD 2 (`Far`, 2x2x2 macro-voxels) outer radius in world blocks (`64` chunks).
 const FAR_RADIUS_BLOCKS: f32 = 64.0 * 16.0;
 
-/// Preloaded asset bundle read once from `.mtkcache` (albedo & overlay atlases, CTM, banners, paintings).
-pub struct SelectorAssets {
+/// Process-shareable asset bundle read once from `.mtkcache` (models, atlas map, CTM,
+/// colormaps, banners, paintings, and deferred albedo/overlay RGBA buffers for GPU upload).
+pub struct SharedSelectorAssets {
+    pub cache_path: Option<PathBuf>,
+    pub asset_key: Option<AssetFileKey>,
     pub model_db: Option<Arc<BakedModelDatabase>>,
     pub atlas_map: Option<Arc<AtlasAddressMap>>,
     pub biome_resolver: Option<Arc<BiomeResolver>>,
     pub colormaps: Option<Arc<VanillaColormaps>>,
     pub ctm_solver: Option<Arc<CtmSolver>>,
     pub painting_variants: Option<Arc<HashMap<String, (u8, u8, String)>>>,
-    pub banner_baker: Option<BannerBaker>,
+    pub banner_baker: Option<Arc<BannerBaker>>,
     pub target_data_version: Option<i32>,
-    /// Decoded RGBA8 albedo & overlay atlas textures keyed by chunk ID.
-    pub atlas_textures: HashMap<String, RgbaBuffer>,
+    /// Decoded RGBA8 albedo & overlay atlas textures consumed once on GPU upload.
+    initial_atlas_rgba: Mutex<Option<HashMap<String, (u32, u32, Vec<u8>)>>>,
 }
 
-impl SelectorAssets {
-    /// Loads models, atlas mapping, biome resolver, colormaps, CTM rules, painting variants,
-    /// banner baker, and Albedo/Overlay textures from `.mtkcache`.
-    pub fn load_from_cache(cache_path: Option<&Path>) -> Self {
-        let Some(path) = cache_path else {
-            return Self::empty();
-        };
-        let Ok(reader) = AssetCacheReader::open(path) else {
-            return Self::empty();
-        };
-
-        let target_data_version = reader
-            .manifest()
-            .ok()
-            .and_then(|m| m.base_world_version.map(|v| v as i32));
-        let model_db = reader.load_models().ok().map(Arc::new);
-        let atlas_map = reader.load_atlas_mapping().ok().map(Arc::new);
-        let biome_resolver = reader.load_biome_resolver().ok().map(Arc::new);
-        let colormaps = reader.load_colormaps().ok().flatten();
-        let ctm_solver = reader.load_ctm_solver().ok().flatten().map(Arc::new);
-        let painting_variants = reader.load_painting_variants().ok().flatten().map(Arc::new);
-        let banner_baker = reader.load_banner_baker().ok();
-
-        // Only decode albedo & overlay atlas PNGs; skip PBR normal/ORM/aux to minimize startup time & VRAM.
-        let mut atlas_textures = HashMap::new();
-        for name in reader.texture_names() {
-            let stem = name.strip_suffix(".png").unwrap_or(&name);
-            let is_pbr_aux = stem.ends_with("_normal")
-                || stem.ends_with("_orm")
-                || stem.ends_with("_aux")
-                || stem.ends_with("_specular")
-                || stem.ends_with("_height");
-            if is_pbr_aux {
-                continue;
-            }
-            if let Ok(rgba) = reader.read_texture_rgba(&name) {
-                atlas_textures.insert(name, rgba);
-            }
+fn decode_albedo_overlay_rgba(reader: &AssetCacheReader) -> HashMap<String, (u32, u32, Vec<u8>)> {
+    // Only decode albedo & overlay atlas PNGs; skip PBR normal/ORM/aux to minimize startup time & VRAM.
+    let mut atlas_textures = HashMap::new();
+    for name in reader.texture_names() {
+        let stem = name.strip_suffix(".png").unwrap_or(&name);
+        let is_pbr_aux = stem.ends_with("_normal")
+            || stem.ends_with("_orm")
+            || stem.ends_with("_aux")
+            || stem.ends_with("_specular")
+            || stem.ends_with("_height");
+        if is_pbr_aux {
+            continue;
         }
-
-        Self {
-            model_db,
-            atlas_map,
-            biome_resolver,
-            colormaps,
-            ctm_solver,
-            painting_variants,
-            banner_baker,
-            target_data_version,
-            atlas_textures,
+        if let Ok(rgba) = reader.read_texture_rgba(&name) {
+            atlas_textures.insert(name, (rgba.width, rgba.height, rgba.pixels));
         }
     }
+    atlas_textures
+}
 
-    pub fn empty() -> Self {
+impl SharedSelectorAssets {
+    /// Reuses a live shared asset bundle matching `cache_path`'s `(canonical_path, len, mtime_ns)`,
+    /// or loads `.mtkcache` once and registers it in `hub`.
+    pub fn load_or_reuse(cache_path: Option<&Path>, hub: &SharedAssetHub) -> Arc<Self> {
+        let asset_key = cache_path.and_then(AssetFileKey::from_path);
+        hub.get_or_load_cpu(asset_key.as_ref(), || {
+            let Some(path) = cache_path else {
+                return Self::empty_inner();
+            };
+            let Ok(reader) = AssetCacheReader::open(path) else {
+                return Self::empty_inner();
+            };
+
+            let target_data_version = reader
+                .manifest()
+                .ok()
+                .and_then(|m| m.base_world_version.map(|v| v as i32));
+            let model_db = reader.load_models().ok().map(Arc::new);
+            let atlas_map = reader.load_atlas_mapping().ok().map(Arc::new);
+            let biome_resolver = reader.load_biome_resolver().ok().map(Arc::new);
+            let colormaps = reader.load_colormaps().ok().flatten();
+            let ctm_solver = reader.load_ctm_solver().ok().flatten().map(Arc::new);
+            let painting_variants = reader.load_painting_variants().ok().flatten().map(Arc::new);
+            let banner_baker = reader.load_banner_baker().ok().map(Arc::new);
+            let initial_atlas_rgba = decode_albedo_overlay_rgba(&reader);
+
+            Self {
+                cache_path: Some(path.to_path_buf()),
+                asset_key: asset_key.clone(),
+                model_db,
+                atlas_map,
+                biome_resolver,
+                colormaps,
+                ctm_solver,
+                painting_variants,
+                banner_baker,
+                target_data_version,
+                initial_atlas_rgba: Mutex::new(Some(initial_atlas_rgba)),
+            }
+        })
+    }
+
+    fn empty_inner() -> Self {
         Self {
+            cache_path: None,
+            asset_key: None,
             model_db: None,
             atlas_map: None,
             biome_resolver: None,
@@ -135,7 +150,44 @@ impl SelectorAssets {
             painting_variants: None,
             banner_baker: None,
             target_data_version: None,
-            atlas_textures: HashMap::new(),
+            initial_atlas_rgba: Mutex::new(None),
+        }
+    }
+
+    /// Consumes cached CPU RGBA atlas buffers once for GPU upload, freeing CPU RAM immediately.
+    /// Re-decodes albedo/overlay PNGs from disk only if a GPU cache miss happens after consumption.
+    pub fn take_or_decode_atlas_rgba(&self) -> HashMap<String, (u32, u32, Vec<u8>)> {
+        if let Ok(mut guard) = self.initial_atlas_rgba.lock() {
+            if let Some(rgba) = guard.take() {
+                return rgba;
+            }
+        }
+        let Some(ref path) = self.cache_path else {
+            return HashMap::new();
+        };
+        let Ok(reader) = AssetCacheReader::open(path) else {
+            return HashMap::new();
+        };
+        decode_albedo_overlay_rgba(&reader)
+    }
+
+    /// Builds lightweight `Arc`-cloned asset handles for a window's background chunk streamer.
+    pub fn to_streamer_assets(
+        &self,
+        skin_cache_dir: Option<PathBuf>,
+        preview_flags: PreviewRemeshFlags,
+    ) -> StreamerAssets {
+        StreamerAssets {
+            model_db: self.model_db.clone(),
+            atlas_map: self.atlas_map.clone(),
+            biome_resolver: self.biome_resolver.clone(),
+            colormaps: self.colormaps.clone(),
+            ctm_solver: self.ctm_solver.clone(),
+            painting_variants: self.painting_variants.clone(),
+            banner_baker: self.banner_baker.as_deref().cloned(),
+            skin_cache_dir,
+            target_data_version: self.target_data_version,
+            preview_flags,
         }
     }
 }
@@ -234,6 +286,10 @@ enum StreamCommand {
         generation: u64,
         full_evicts: Vec<(i32, i32)>,
         near_evicts: Vec<(i32, i32)>,
+    },
+    ReloadAssets {
+        generation: u64,
+        assets: StreamerAssets,
     },
     Shutdown,
 }
@@ -402,6 +458,22 @@ impl ChunkStreamer {
         });
     }
 
+    /// Hot-swaps the worker's asset bundle (models, atlas map, CTM, colormaps, banners) in-place,
+    /// forcing the next `update_view` to re-stream visible tiles against the new assets.
+    pub fn reload_assets(&mut self, assets: StreamerAssets) {
+        self.generation += 1;
+        self.heightmaps.clear();
+        self.last_eye = None;
+        self.last_target = None;
+        self.last_yaw_pitch = None;
+        self.last_viewport_xz = None;
+        self.last_preview_flags = assets.preview_flags;
+        let _ = self.cmd_tx.send(StreamCommand::ReloadAssets {
+            generation: self.generation,
+            assets,
+        });
+    }
+
     /// Synchronizes GPU evictions (full evictions and LOD 0 downgrades) back to the worker.
     pub fn notify_evicted(&mut self, full_evicts: &[(i32, i32)], near_evicts: &[(i32, i32)]) {
         if full_evicts.is_empty() && near_evicts.is_empty() {
@@ -515,7 +587,7 @@ fn worker_loop(
     tile_tx: Sender<StreamedTile>,
 ) {
     let StreamerAssets {
-        model_db,
+        mut model_db,
         atlas_map,
         biome_resolver,
         colormaps,
@@ -523,12 +595,12 @@ fn worker_loop(
         painting_variants,
         banner_baker,
         skin_cache_dir,
-        target_data_version,
+        mut target_data_version,
         preview_flags: initial_flags,
     } = assets;
 
     let culler = FaceCuller::default();
-    let lod_resolver = Arc::new(BlockAppearanceResolver::new(
+    let mut lod_resolver = Arc::new(BlockAppearanceResolver::new(
         model_db.clone(),
         atlas_map.clone(),
         biome_resolver.clone(),
@@ -549,7 +621,7 @@ fn worker_loop(
     let mut live_atlas_map: Option<AtlasAddressMap> = atlas_map.as_deref().cloned();
     let mut current_atlas_arc: Option<Arc<AtlasAddressMap>> = atlas_map;
     let mut uploaded_dynamic_hashes: FxHashMap<u16, u64> = FxHashMap::default();
-    let base_ctm_solver = ctm_solver;
+    let mut base_ctm_solver = ctm_solver;
 
     let mut mesher_config = MesherConfig {
         coordinate_system: CoordinateSystem::Minecraft,
@@ -637,6 +709,75 @@ fn worker_loop(
                             }
                         }
                     }
+                    StreamCommand::ReloadAssets { generation, assets } => {
+                        let StreamerAssets {
+                            model_db: new_model_db,
+                            atlas_map: new_atlas_map,
+                            biome_resolver: new_biome_resolver,
+                            colormaps: new_colormaps,
+                            ctm_solver: new_ctm_solver,
+                            painting_variants: new_painting_variants,
+                            banner_baker: new_banner_baker,
+                            skin_cache_dir: new_skin_cache_dir,
+                            target_data_version: new_data_version,
+                            preview_flags: new_flags,
+                        } = assets;
+                        let version_changed = new_data_version != target_data_version;
+                        target_data_version = new_data_version;
+                        model_db = new_model_db;
+                        live_atlas_map = new_atlas_map.as_deref().cloned();
+                        current_atlas_arc = new_atlas_map;
+                        base_ctm_solver = new_ctm_solver;
+                        active_flags = new_flags;
+                        lod_resolver = Arc::new(BlockAppearanceResolver::new(
+                            model_db.clone(),
+                            current_atlas_arc.clone(),
+                            new_biome_resolver.clone(),
+                            new_colormaps.clone(),
+                        ));
+
+                        block_textures = BlockEntityTextures::default();
+                        block_textures.set_allow_network(false);
+                        if let Some(dir) = new_skin_cache_dir {
+                            block_textures.set_skin_cache_dir(Some(dir));
+                        }
+                        if let Some(baker) = new_banner_baker {
+                            block_textures.set_banner_baker(baker);
+                        }
+
+                        mesher_config.mesh_fluids = active_flags.mesh_fluids;
+                        mesher_config.ctm_solver = active_flags
+                            .enable_ctm
+                            .then(|| base_ctm_solver.clone())
+                            .flatten();
+                        mesher_config.atlas_address_map = current_atlas_arc.clone();
+                        mesher_config.biome_resolver = new_biome_resolver;
+                        mesher_config.colormaps = new_colormaps;
+                        mesher_config.painting_variants = new_painting_variants;
+                        mesher_config.enable_animated_textures =
+                            active_flags.enable_animated_textures;
+                        mesher_config.smooth_biome_blend = active_flags.smooth_biome_blend;
+
+                        uploaded_dynamic_hashes.clear();
+                        tile_states.clear();
+                        queue.clear();
+                        active_gen = generation;
+                        if version_changed {
+                            decoded_chunks.clear();
+                            decoded_entities.clear();
+                            decoded_order.clear();
+                            if !active_dim.is_empty() {
+                                loader = SaveBoxStreamLoader::open(
+                                    &world_dir,
+                                    &active_dim,
+                                    IVec3::new(-30_000_000, -64, -30_000_000),
+                                    IVec3::new(30_000_000, 320, 30_000_000),
+                                    target_data_version,
+                                )
+                                .ok();
+                            }
+                        }
+                    }
                     StreamCommand::UpdateView { generation, params } => {
                         latest_view = Some((generation, params));
                     }
@@ -644,7 +785,7 @@ fn worker_loop(
             }
 
             if let Some((generation, params)) = latest_view {
-                if generation != active_gen || params.dimension != active_dim {
+                if params.dimension != active_dim {
                     active_gen = generation;
                     active_dim = params.dimension.clone();
                     decoded_chunks.clear();
@@ -660,6 +801,8 @@ fn worker_loop(
                         target_data_version,
                     )
                     .ok();
+                } else if generation != active_gen {
+                    active_gen = generation;
                 }
 
                 if params.preview_flags != active_flags {

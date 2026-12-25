@@ -7,9 +7,9 @@
 mod anim;
 mod blender_icons;
 mod fonts;
+mod host;
 mod i18n;
 mod icon;
-mod ipc;
 mod theme;
 mod viewport;
 mod widgets;
@@ -20,15 +20,16 @@ pub use anim::{
 };
 pub use blender_icons::{blender_icon_image, BlenderIcon};
 pub use fonts::install_cjk_fallback_font;
+pub use host::{run_host_daemon, run_standalone_window, GuiToolWindow, ToolFactory, WindowOutbox};
 pub use i18n::Translations;
-pub use icon::{apply_window_icon, install_macos_dock_icon};
-pub use ipc::LocalIpcBridge;
 pub use theme::{apply_theme, rgba_to_opaque_color32, viewport_clear_color, ThemePalette};
 pub use viewport::input::{
     can_begin_lmb_viewport_action, is_point_in_viewport, normalize_wheel_steps, NavDragMode,
 };
 pub use viewport::math::{ray_intersect_plane, Frustum, Ray};
-pub use viewport::{ViewportGpu, ViewportRectPx};
+pub use viewport::{
+    AssetFileKey, GpuTextureEntry, SharedAssetHub, SharedGpuAtlas, ViewportRectPx, WindowViewport,
+};
 pub use widgets::{
     blender_box, blender_checkbox, blender_combo, blender_icon_button, blender_num_slider_i32,
     blender_panel, blender_property_row, danger_pill_button, format_thousands, header_icon_toggle,

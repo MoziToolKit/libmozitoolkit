@@ -1,11 +1,11 @@
-"""Host-agnostic launcher and IPC session for `mtk-gui selector`."""
+"""Host-agnostic logical window handle for `mtk-gui selector` inside `mtk-gui host`."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any, Optional, Sequence, Tuple, Union
 
-from ._process import GuiProcessSession, _PathLike
+from ._host import _HOST, _IpcServerFactory, _LogicalWindow, _PathLike
 
 _Bounds3 = Tuple[int, int, int]
 _SelectionInput = Union[Tuple[_Bounds3, _Bounds3], Sequence[int]]
@@ -197,11 +197,24 @@ def _normalize_event(raw: dict[str, Any]) -> Optional[dict[str, Any]]:
         }
     if mtype == "cancel":
         return {"type": "cancel", "close_after": True}
+    if mtype == "window_faulted":
+        return {
+            "type": "window_faulted",
+            "error": str(raw.get("error") or "window faulted"),
+            "recovery_snapshot": raw.get("recovery_snapshot"),
+            "stderr": str(raw.get("stderr") or ""),
+        }
+    if mtype == "host_recovered":
+        return {
+            "type": "host_recovered",
+            "exit_code": raw.get("exit_code"),
+            "stderr": str(raw.get("stderr") or ""),
+        }
     return None
 
 
-class SelectorSession(GuiProcessSession):
-    """Manages one live `mtk-gui selector` child process and its local IPC control plane."""
+class SelectorSession:
+    """Handle to one logical 3D Selector window hosted inside the shared `mtk-gui host` process."""
 
     def __init__(
         self,
@@ -218,15 +231,9 @@ class SelectorSession(GuiProcessSession):
         meshing_options: Optional[dict[str, Any]] = None,
         targets: Optional[Sequence[dict[str, Any]]] = None,
         active_target_id: Optional[str] = None,
-        ipc_server: Optional[Any] = None,
+        ipc_server_factory: Optional[_IpcServerFactory] = None,
         binary: Optional[_PathLike] = None,
     ) -> None:
-        super().__init__(
-            subcommand="selector",
-            ipc_prefix="mtk-gui",
-            ipc_server=ipc_server,
-            binary=binary,
-        )
         self.world_dir = Path(world_dir).resolve()
         self.cache_path = Path(cache_path).resolve() if cache_path else None
         self.skin_cache_dir = Path(skin_cache_dir).resolve() if skin_cache_dir else None
@@ -239,10 +246,14 @@ class SelectorSession(GuiProcessSession):
         self.meshing_options = _normalize_meshing_options(meshing_options)
         self.targets = [_normalize_target(t) for t in targets] if targets else []
         self.active_target_id = str(active_target_id) if active_target_id else None
+        self._ipc_server_factory = ipc_server_factory
+        self._binary_override = binary
+        self._window: Optional[_LogicalWindow] = None
+        self._was_reused = False
+        self._closed = False
 
-    def start(self) -> "SelectorSession":
-        """Starts the native OS local IPC server and spawns `mtk-gui selector --session-stdin`."""
-        payload: dict[str, Any] = {
+    def _build_payload(self) -> dict[str, Any]:
+        return {
             "world_dir": str(self.world_dir),
             "cache_path": str(self.cache_path) if self.cache_path else None,
             "skin_cache_dir": str(self.skin_cache_dir) if self.skin_cache_dir else None,
@@ -256,13 +267,96 @@ class SelectorSession(GuiProcessSession):
             "targets": self.targets,
             "active_target_id": self.active_target_id,
         }
-        self._start_process(payload)
+
+    @property
+    def was_reused(self) -> bool:
+        """True if `start()` raised and updated an already-open window for the same `world_dir`."""
+        return self._was_reused
+
+    @property
+    def window_id(self) -> Optional[str]:
+        return self._window.window_id if self._window is not None else None
+
+    def start(self) -> "SelectorSession":
+        """Opens (or focuses and hot-updates) a selector window inside the shared `mtk-gui host`."""
+        if self._window is not None:
+            return self
+        win, reused = _HOST.open_or_reuse_window(
+            tool="selector",
+            dedup_key=str(self.world_dir),
+            config=self._build_payload(),
+            binary=self._binary_override,
+            ipc_server_factory=self._ipc_server_factory,
+        )
+        self._window = win
+        self._was_reused = reused
+        self._closed = False
         return self
 
+    def focus(self) -> bool:
+        """Raises this selector window to the foreground."""
+        if self._window is None or self._closed:
+            return False
+        return _HOST.focus_window(self._window.window_id)
+
+    def update_session(
+        self,
+        *,
+        cache_path: Optional[_PathLike] = None,
+        skin_cache_dir: Optional[_PathLike] = None,
+        dimension: Optional[str] = None,
+        initial_selection: Optional[_SelectionInput] = None,
+        window_title: Optional[str] = None,
+        translation_file: Optional[_PathLike] = None,
+        ui_scale: Optional[float] = None,
+        theme: Optional[dict[str, Any]] = None,
+        meshing_options: Optional[dict[str, Any]] = None,
+        targets: Optional[Sequence[dict[str, Any]]] = None,
+        active_target_id: Optional[str] = None,
+        focus: bool = True,
+    ) -> bool:
+        """Hot-updates parameters/assets in-place on the live selector window."""
+        if cache_path is not None:
+            self.cache_path = Path(cache_path).resolve()
+        if skin_cache_dir is not None:
+            self.skin_cache_dir = Path(skin_cache_dir).resolve()
+        if dimension is not None:
+            self.dimension = dimension
+        if initial_selection is not None:
+            self.initial_selection = _normalize_initial_selection(initial_selection)
+        if window_title is not None:
+            self.window_title = window_title
+        if translation_file is not None:
+            self.translation_file = Path(translation_file).resolve()
+        if ui_scale is not None and float(ui_scale) > 0.25:
+            self.ui_scale = float(ui_scale)
+        if theme is not None:
+            self.theme = dict(theme)
+        if meshing_options is not None:
+            self.meshing_options = _normalize_meshing_options(meshing_options)
+        if targets is not None:
+            self.targets = [_normalize_target(t) for t in targets]
+        self.active_target_id = str(active_target_id) if active_target_id else None
+
+        if self._window is None or self._closed:
+            return False
+        return _HOST.update_window(
+            self._window.window_id,
+            self._build_payload(),
+            focus=focus,
+        )
+
     def poll_events(self) -> list[dict[str, Any]]:
-        """Drains all pending IPC control events without blocking."""
+        """Drains all pending control events for this logical selector window without blocking."""
+        if self._window is None:
+            return []
         events: list[dict[str, Any]] = []
-        for parsed in self._poll_raw_frames():
+        raw_frames = _HOST.poll_window_frames(self._window.window_id)
+        if not raw_frames and self._window.queue:
+            # Drain terminal fault/recovery events attached right as the window was removed.
+            while self._window.queue:
+                raw_frames.append(self._window.queue.popleft())
+        for parsed in raw_frames:
             event = _normalize_event(parsed)
             if event is not None:
                 events.append(event)
@@ -270,12 +364,15 @@ class SelectorSession(GuiProcessSession):
 
     def send_status(self, *, busy: bool, message: str) -> bool:
         """Sends a `sync_status` feedback line back to the running selector HUD."""
-        return self._send_host_message(
+        if self._window is None or self._closed:
+            return False
+        return _HOST.send_window_message(
+            self._window.window_id,
             {
                 "type": "sync_status",
                 "busy": bool(busy),
                 "message": str(message),
-            }
+            },
         )
 
     def send_state_sync(
@@ -286,18 +383,46 @@ class SelectorSession(GuiProcessSession):
         active_target_id: Optional[str] = None,
     ) -> bool:
         """Pushes an authoritative host state snapshot (targets, meshing options, draft bounds, anchor)."""
-        return self._send_host_message(
+        if self._window is None or self._closed:
+            return False
+        return _HOST.send_window_message(
+            self._window.window_id,
             {
                 "type": "state_sync",
                 "revision": int(revision),
                 "targets": [_normalize_target(t) for t in targets],
                 "active_target_id": str(active_target_id) if active_target_id else None,
-            }
+            },
         )
 
     def send_close(self) -> bool:
-        """Requests the running selector window to exit gracefully."""
-        return self._send_host_message({"type": "close"})
+        """Requests this selector window to exit gracefully."""
+        if self._window is None or self._closed:
+            return False
+        return _HOST.send_window_message(self._window.window_id, {"type": "close"})
+
+    def is_running(self) -> bool:
+        """Returns True while this logical selector window is alive inside `mtk-gui host`."""
+        return (
+            not self._closed
+            and self._window is not None
+            and _HOST.is_window_running(self._window.window_id)
+        )
+
+    def exit_code(self) -> Optional[int]:
+        if self._window is None:
+            return None
+        return _HOST.window_exit_code(self._window.window_id)
+
+    def recent_stderr(self) -> str:
+        return _HOST.recent_stderr()
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        if self._window is not None:
+            _HOST.close_window(self._window.window_id)
 
     def __enter__(self) -> "SelectorSession":
         return self.start()
@@ -320,10 +445,10 @@ def open_selector_session(
     meshing_options: Optional[dict[str, Any]] = None,
     targets: Optional[Sequence[dict[str, Any]]] = None,
     active_target_id: Optional[str] = None,
-    ipc_server: Optional[Any] = None,
+    ipc_server_factory: Optional[_IpcServerFactory] = None,
     binary: Optional[_PathLike] = None,
 ) -> SelectorSession:
-    """Starts a new `mtk-gui selector` session and returns its live `SelectorSession` handle."""
+    """Opens (or reuses and raises) a `mtk-gui selector` window inside the shared host process."""
     session = SelectorSession(
         world_dir=world_dir,
         cache_path=cache_path,
@@ -337,7 +462,7 @@ def open_selector_session(
         meshing_options=meshing_options,
         targets=targets,
         active_target_id=active_target_id,
-        ipc_server=ipc_server,
+        ipc_server_factory=ipc_server_factory,
         binary=binary,
     )
     return session.start()

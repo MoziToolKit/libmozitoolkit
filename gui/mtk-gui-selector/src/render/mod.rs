@@ -4,13 +4,11 @@ pub mod gizmo_pass;
 mod oit;
 pub mod voxel_pass;
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
-use mtk_gui_core::{viewport_clear_color, ViewportGpu, ViewportRectPx};
+use mtk_gui_core::{viewport_clear_color, SharedGpuAtlas, ViewportRectPx, WindowViewport};
 use mtk_texture::RgbaBuffer;
 use wgpu::util::DeviceExt;
-use winit::window::Window;
 
 use crate::camera::SelectorCamera;
 use crate::state::{SelectorState, ViewMode};
@@ -19,7 +17,7 @@ use oit::{DepthPeelOit, PEEL_LAYERS};
 use voxel_pass::{CameraUniform, VoxelPass};
 
 pub struct SelectorRenderer {
-    gpu: ViewportGpu,
+    viewport: WindowViewport,
     camera_buf: wgpu::Buffer,
     camera_bg: wgpu::BindGroup,
     pub voxel_pass: VoxelPass,
@@ -29,15 +27,14 @@ pub struct SelectorRenderer {
 
 impl SelectorRenderer {
     pub fn new(
-        window: Arc<Window>,
-        atlas_textures: &HashMap<String, RgbaBuffer>,
+        viewport: WindowViewport,
+        static_atlas: Arc<SharedGpuAtlas>,
     ) -> Result<Self, String> {
-        let gpu = ViewportGpu::new(window, "mtk_gui_selector_device")?;
-        let (width, height) = gpu.size();
-        let format = gpu.surface_format();
-        let depth_format = gpu.depth_format();
-        let device = gpu.device();
-        let queue = gpu.queue();
+        let (width, height) = viewport.size();
+        let format = viewport.surface_format();
+        let depth_format = viewport.depth_format();
+        let device = viewport.device();
+        let queue = viewport.queue();
 
         let camera_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("camera_bgl"),
@@ -80,7 +77,7 @@ impl SelectorRenderer {
             height,
             format,
             depth_format,
-            gpu.depth_view(),
+            viewport.depth_view(),
         );
         let voxel_pass = VoxelPass::new(
             device,
@@ -89,12 +86,12 @@ impl SelectorRenderer {
             depth_format,
             &camera_bgl,
             oit.peel_bind_group_layout(),
-            atlas_textures,
+            static_atlas,
         );
         let gizmo_pass = GizmoPass::new(device, format, depth_format, &camera_bgl);
 
         Ok(Self {
-            gpu,
+            viewport,
             camera_buf,
             camera_bg,
             voxel_pass,
@@ -103,14 +100,22 @@ impl SelectorRenderer {
         })
     }
 
+    pub fn viewport(&self) -> &WindowViewport {
+        &self.viewport
+    }
+
+    pub fn replace_static_atlas(&mut self, static_atlas: Arc<SharedGpuAtlas>) {
+        self.voxel_pass.replace_static_atlas(static_atlas);
+    }
+
     pub fn upsert_dynamic_texture(&mut self, name: &str, buf: &RgbaBuffer) {
         self.voxel_pass
-            .upsert_texture(self.gpu.device(), self.gpu.queue(), name, buf);
+            .upsert_texture(self.viewport.device(), self.viewport.queue(), name, buf);
     }
 
     pub fn upload_tile_near(&mut self, tx: i32, tz: i32, batches: Vec<libmtk::RenderBatch>) {
         self.voxel_pass
-            .upload_tile_near(self.gpu.device(), tx, tz, batches);
+            .upload_tile_near(self.viewport.device(), tx, tz, batches);
     }
 
     pub fn upload_tile_lod(
@@ -121,7 +126,7 @@ impl SelectorRenderer {
         mesh: crate::lod_mesher::LodMeshData,
     ) {
         self.voxel_pass
-            .upload_tile_lod(self.gpu.device(), tx, tz, level, mesh);
+            .upload_tile_lod(self.viewport.device(), tx, tz, level, mesh);
     }
 
     pub fn upload_tile_cap(
@@ -132,7 +137,7 @@ impl SelectorRenderer {
         mesh: crate::lod_mesher::LodMeshData,
     ) {
         self.voxel_pass
-            .upload_tile_cap(self.gpu.device(), tx, tz, clip_y, mesh);
+            .upload_tile_cap(self.viewport.device(), tx, tz, clip_y, mesh);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -158,10 +163,10 @@ impl SelectorRenderer {
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
-        self.gpu.resize(width, height);
-        let (w, h) = self.gpu.size();
+        self.viewport.resize(width, height);
+        let (w, h) = self.viewport.size();
         self.oit
-            .resize(self.gpu.device(), w, h, self.gpu.depth_view());
+            .resize(self.viewport.device(), w, h, self.viewport.depth_view());
     }
 
     /// Picks the nearest opaque surface world position under `(cursor_x, cursor_y)` via GPU Auto-Depth.
@@ -172,13 +177,13 @@ impl SelectorRenderer {
         cursor_y: f32,
         scale_factor: f32,
     ) -> Option<glam::Vec3> {
-        self.gpu
+        self.viewport
             .pick_world_pos_from_depth(cursor_x, cursor_y, scale_factor)
     }
 
     #[inline]
     pub fn size(&self) -> (u32, u32) {
-        self.gpu.size()
+        self.viewport.size()
     }
 
     pub fn render_frame(
@@ -236,17 +241,17 @@ impl SelectorRenderer {
             sel_min,
             sel_max,
         };
-        self.gpu
+        self.viewport
             .queue()
             .write_buffer(&self.camera_buf, 0, bytemuck::bytes_of(&cam_uniform));
 
-        let output_frame = self.gpu.acquire_frame()?;
+        let output_frame = self.viewport.acquire_frame()?;
         let frame_view = output_frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
 
         let mut encoder =
-            self.gpu
+            self.viewport
                 .device()
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("mtk_gui_selector_encoder"),
@@ -296,7 +301,7 @@ impl SelectorRenderer {
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: self.gpu.depth_view(),
+                    view: self.viewport.depth_view(),
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.0),
                         store: wgpu::StoreOp::Store,
@@ -328,7 +333,7 @@ impl SelectorRenderer {
             // Fast path when no translucent blocks are visible: draw gizmos in the same pass.
             if !visible_frame.has_translucent {
                 self.gizmo_pass.draw(
-                    self.gpu.device(),
+                    self.viewport.device(),
                     &mut rpass,
                     &self.camera_bg,
                     camera,
@@ -415,7 +420,7 @@ impl SelectorRenderer {
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: self.gpu.depth_view(),
+                    view: self.viewport.depth_view(),
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Load,
                         store: wgpu::StoreOp::Store,
@@ -441,7 +446,7 @@ impl SelectorRenderer {
                 1.0,
             );
             self.gizmo_pass.draw(
-                self.gpu.device(),
+                self.viewport.device(),
                 &mut rpass,
                 &self.camera_bg,
                 camera,
@@ -461,7 +466,7 @@ impl SelectorRenderer {
         }
 
         // Pass 2: egui HUD & Status Bar overlay.
-        self.gpu.render_egui_overlay(
+        self.viewport.render_egui_overlay(
             &mut encoder,
             &frame_view,
             egui_ctx,
@@ -469,8 +474,8 @@ impl SelectorRenderer {
             pixels_per_point,
         );
 
-        self.gpu.queue().submit(Some(encoder.finish()));
-        self.gpu.mark_depth_rendered(vp.inverse(), viewport_px);
+        self.viewport.queue().submit(Some(encoder.finish()));
+        self.viewport.mark_depth_rendered(vp.inverse(), viewport_px);
         output_frame.present();
         Ok(())
     }

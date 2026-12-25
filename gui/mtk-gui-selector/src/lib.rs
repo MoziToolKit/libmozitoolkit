@@ -13,4 +13,4 @@ mod render;
 mod state;
 mod ui;
 
-pub use app::{run_selector, SelectorCliArgs};
+pub use app::{create_selector_window, load_selector_cli_config, SelectorCliArgs};

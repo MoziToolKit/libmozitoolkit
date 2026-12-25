@@ -243,7 +243,28 @@ pub struct TargetContainer {
     pub anchor: AnchorSyncState,
 }
 
-/// Launch session payload passed via `--session-stdin`, `--session-file`, or CLI flags.
+/// Serializable camera, selection, and view snapshot for crash recovery.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SelectorRecoverySnapshot {
+    pub dimension: String,
+    #[serde(default)]
+    pub selection: Option<SelectionBox>,
+    #[serde(default)]
+    pub bound_target_id: Option<String>,
+    #[serde(default)]
+    pub meshing_options: MeshingOptions,
+    #[serde(default)]
+    pub anchor: AnchorSyncState,
+    pub camera_target: [f32; 3],
+    pub camera_distance: f32,
+    pub camera_yaw: f32,
+    pub camera_pitch: f32,
+    pub top_down_ortho: bool,
+    pub y_clip_enabled: bool,
+    pub y_clip_max: i32,
+}
+
+/// Launch session payload passed via `mtk-gui host` or `--session-file` / CLI flags.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SessionConfig {
@@ -252,8 +273,6 @@ pub struct SessionConfig {
     pub skin_cache_dir: Option<PathBuf>,
     pub dimension: Option<String>,
     pub initial_selection: Option<[i32; 6]>,
-    /// Local OS IPC endpoint URL (`ipc://...`, UDS on macOS/Linux, Named Pipe on Windows).
-    pub ipc_url: Option<String>,
     pub window_title: Option<String>,
     /// Optional path to an external JSON translation catalog supplied by the host.
     pub translation_file: Option<PathBuf>,
@@ -265,6 +284,8 @@ pub struct SessionConfig {
     pub targets: Vec<TargetContainer>,
     /// Optional container ID initially bound when launching from an existing Blender container.
     pub active_target_id: Option<String>,
+    /// Optional recovery snapshot replayed automatically after an unexpected host crash.
+    pub recovery_snapshot: Option<SelectorRecoverySnapshot>,
 }
 
 impl Default for SessionConfig {
@@ -275,7 +296,6 @@ impl Default for SessionConfig {
             skin_cache_dir: None,
             dimension: None,
             initial_selection: None,
-            ipc_url: None,
             window_title: None,
             translation_file: None,
             ui_scale: 1.0,
@@ -283,6 +303,7 @@ impl Default for SessionConfig {
             meshing_options: MeshingOptions::default(),
             targets: Vec::new(),
             active_target_id: None,
+            recovery_snapshot: None,
         }
     }
 }
@@ -365,14 +386,9 @@ pub enum HostMessage {
     Close,
 }
 
-/// Non-blocking zero-network local IPC bridge backed by `mtk_gui_core::LocalIpcBridge`.
-pub(crate) type IpcBridge = mtk_gui_core::LocalIpcBridge<HostMessage, SelectorMessage>;
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mtk_ipc::LocalIpcServer;
-    use std::time::{Duration, Instant};
 
     #[test]
     fn selection_box_normalizes_and_computes_volume() {
@@ -434,7 +450,6 @@ mod tests {
             skin_cache_dir: Some(PathBuf::from("/tmp/skins")),
             dimension: Some("the_nether".to_string()),
             initial_selection: Some([-16, 32, -16, 16, 96, 16]),
-            ipc_url: Some("ipc:///tmp/mtk-gui-selector-test.sock".to_string()),
             window_title: Some("MTK Selector".to_string()),
             translation_file: Some(PathBuf::from("/tmp/zh_HANS.json")),
             ui_scale: 1.25,
@@ -450,14 +465,28 @@ mod tests {
                 anchor: custom_anchor.clone(),
             }],
             active_target_id: Some("save-uuid-1".to_string()),
+            recovery_snapshot: Some(SelectorRecoverySnapshot {
+                dimension: "the_nether".to_string(),
+                selection: Some(SelectionBox::from_corners(
+                    "the_nether",
+                    [-16, 32, -16],
+                    [16, 96, 16],
+                )),
+                bound_target_id: Some("save-uuid-1".to_string()),
+                meshing_options: custom_opts.clone(),
+                anchor: custom_anchor.clone(),
+                camera_target: [1.0, 64.0, -2.0],
+                camera_distance: 48.0,
+                camera_yaw: 0.7,
+                camera_pitch: 0.5,
+                top_down_ortho: false,
+                y_clip_enabled: true,
+                y_clip_max: 120,
+            }),
         };
         let raw = serde_json::to_string(&cfg).expect("serialize");
         let parsed: SessionConfig = serde_json::from_str(&raw).expect("deserialize");
         assert_eq!(parsed.dimension.as_deref(), Some("the_nether"));
-        assert_eq!(
-            parsed.ipc_url.as_deref(),
-            Some("ipc:///tmp/mtk-gui-selector-test.sock")
-        );
         assert_eq!(parsed.skin_cache_dir, Some(PathBuf::from("/tmp/skins")));
         assert_eq!(parsed.meshing_options, custom_opts);
         assert_eq!(parsed.initial_selection, Some([-16, 32, -16, 16, 96, 16]));
@@ -469,20 +498,18 @@ mod tests {
         assert_eq!(parsed.targets[0].meshing_options, custom_opts);
         assert_eq!(parsed.targets[0].anchor, custom_anchor);
         assert_eq!(parsed.active_target_id.as_deref(), Some("save-uuid-1"));
+        assert_eq!(parsed.recovery_snapshot, cfg.recovery_snapshot);
         assert_eq!(parsed.theme, ThemePalette::default());
     }
 
     #[test]
-    fn ipc_bridge_exchanges_framed_local_ipc_messages() {
-        let server = LocalIpcServer::bind("selector-proto", None).expect("bind server");
-        let bridge = IpcBridge::connect(server.url()).expect("connect");
-
+    fn host_and_selector_messages_roundtrip_json() {
         let expected_opts = MeshingOptions {
             region_chunks: 8,
             enable_ctm: false,
             ..Default::default()
         };
-        bridge.send(SelectorMessage::DraftUpdated {
+        let msg = SelectorMessage::DraftUpdated {
             revision: 3,
             target_id: Some("save-uuid-1".to_string()),
             dimension: "overworld".to_string(),
@@ -490,55 +517,17 @@ mod tests {
             max: Some([15, 75, 15]),
             meshing_options: expected_opts.clone(),
             anchor: AnchorSyncState::default(),
-        });
+        };
+        let raw = serde_json::to_vec(&msg).expect("serialize selector msg");
+        let parsed: SelectorMessage = serde_json::from_slice(&raw).expect("parse selector msg");
+        assert_eq!(parsed, msg);
 
-        let deadline = Instant::now() + Duration::from_secs(3);
-        let mut from_selector = Vec::new();
-        while Instant::now() < deadline && from_selector.is_empty() {
-            from_selector = server.poll_bytes();
-            if from_selector.is_empty() {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-        }
-        assert_eq!(from_selector.len(), 1);
-        let parsed: SelectorMessage =
-            serde_json::from_slice(&from_selector[0]).expect("parse selector msg");
-        assert_eq!(
-            parsed,
-            SelectorMessage::DraftUpdated {
-                revision: 3,
-                target_id: Some("save-uuid-1".to_string()),
-                dimension: "overworld".to_string(),
-                min: Some([0, 60, 0]),
-                max: Some([15, 75, 15]),
-                meshing_options: expected_opts,
-                anchor: AnchorSyncState::default(),
-            }
-        );
-
-        let reply = serde_json::to_vec(&HostMessage::SyncStatus {
+        let reply = HostMessage::SyncStatus {
             busy: false,
             message: "Synced".to_string(),
-        })
-        .expect("serialize reply");
-        assert!(server.send_bytes(reply));
-
-        let mut received = Vec::new();
-        while Instant::now() < deadline && received.is_empty() {
-            received = bridge.poll_messages();
-            if received.is_empty() {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-        }
-        assert_eq!(
-            received,
-            vec![HostMessage::SyncStatus {
-                busy: false,
-                message: "Synced".to_string(),
-            }]
-        );
-
-        bridge.close();
-        server.close();
+        };
+        let raw_reply = serde_json::to_vec(&reply).expect("serialize reply");
+        let parsed_reply: HostMessage = serde_json::from_slice(&raw_reply).expect("parse reply");
+        assert_eq!(parsed_reply, reply);
     }
 }

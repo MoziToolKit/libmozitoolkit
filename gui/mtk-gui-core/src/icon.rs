@@ -72,6 +72,25 @@ pub fn apply_window_icon(attrs: WindowAttributes) -> WindowAttributes {
     attrs
 }
 
+/// Restores, raises, and activates `window` so it comes above the host DCC (e.g. Blender).
+pub fn bring_window_to_front(window: &winit::window::Window) {
+    window.set_minimized(false);
+    window.set_visible(true);
+    window.focus_window();
+
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_app_kit::NSApplication;
+        use objc2_foundation::MainThreadMarker;
+
+        if let Some(mtm) = MainThreadMarker::new() {
+            let app = NSApplication::sharedApplication(mtm);
+            #[allow(deprecated)]
+            app.activateIgnoringOtherApps(true);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

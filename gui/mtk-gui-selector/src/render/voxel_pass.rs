@@ -5,10 +5,12 @@
 //! - Hysteresis-based LRU tile caching & graceful `Near -> Mid` downgrade (never flashes to void).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
 use libmtk::{RenderBatch, RenderLayer};
+use mtk_gui_core::{GpuTextureEntry, SharedGpuAtlas};
 use mtk_texture::RgbaBuffer;
 use rustc_hash::FxHashMap;
 use wgpu::util::DeviceExt;
@@ -68,13 +70,6 @@ impl VoxelVertex {
             attributes: &Self::ATTRS,
         }
     }
-}
-
-struct GpuTextureEntry {
-    texture: wgpu::Texture,
-    view: wgpu::TextureView,
-    width: u32,
-    height: u32,
 }
 
 struct GpuBatch {
@@ -164,7 +159,8 @@ pub struct VoxelPass {
     lod_translucent_peel_pipeline: wgpu::RenderPipeline,
     atlas_bind_group_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
-    textures: HashMap<String, GpuTextureEntry>,
+    static_atlas: Arc<SharedGpuAtlas>,
+    dynamic_textures: HashMap<String, GpuTextureEntry>,
     fallback_white_view: wgpu::TextureView,
     transparent_dummy_view: wgpu::TextureView,
     bind_group_lookup: HashMap<(String, Option<String>), usize>,
@@ -181,7 +177,7 @@ impl VoxelPass {
         depth_format: wgpu::TextureFormat,
         camera_bind_group_layout: &wgpu::BindGroupLayout,
         peel_bind_group_layout: &wgpu::BindGroupLayout,
-        atlas_textures: &HashMap<String, RgbaBuffer>,
+        static_atlas: Arc<SharedGpuAtlas>,
     ) -> Self {
         let atlas_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -326,15 +322,6 @@ impl VoxelPass {
         let transparent_dummy_view =
             upload_rgba_texture(device, queue, "transparent_dummy", 1, 1, &[0, 0, 0, 0]).view;
 
-        let mut textures = HashMap::with_capacity(atlas_textures.len());
-        for (name, buf) in atlas_textures {
-            if buf.width > 0 && buf.height > 0 && !buf.pixels.is_empty() {
-                let entry =
-                    upload_rgba_texture(device, queue, name, buf.width, buf.height, &buf.pixels);
-                textures.insert(name.clone(), entry);
-            }
-        }
-
         Self {
             opaque_pipeline,
             cutout_pipeline,
@@ -343,13 +330,30 @@ impl VoxelPass {
             lod_translucent_peel_pipeline,
             atlas_bind_group_layout,
             sampler,
-            textures,
+            static_atlas,
+            dynamic_textures: HashMap::new(),
             fallback_white_view,
             transparent_dummy_view,
             bind_group_lookup: HashMap::new(),
             bind_groups: Vec::new(),
             tiles: FxHashMap::default(),
         }
+    }
+
+    #[inline]
+    fn get_texture(&self, name: &str) -> Option<&GpuTextureEntry> {
+        self.dynamic_textures
+            .get(name)
+            .or_else(|| self.static_atlas.get(name))
+    }
+
+    /// Hot-swaps the shared immutable static atlas, dropping stale bind groups and tiles.
+    pub fn replace_static_atlas(&mut self, new_atlas: Arc<SharedGpuAtlas>) {
+        self.static_atlas = new_atlas;
+        self.dynamic_textures.clear();
+        self.bind_group_lookup.clear();
+        self.bind_groups.clear();
+        self.tiles.clear();
     }
 
     pub fn clear_tiles(&mut self) {
@@ -377,14 +381,14 @@ impl VoxelPass {
         if buf.width == 0 || buf.height == 0 || buf.pixels.is_empty() {
             return;
         }
-        if let Some(existing) = self.textures.get(name) {
+        if let Some(existing) = self.dynamic_textures.get(name) {
             if existing.width == buf.width && existing.height == buf.height {
                 write_rgba_to_texture(queue, &existing.texture, buf.width, buf.height, &buf.pixels);
                 return;
             }
         }
         let entry = upload_rgba_texture(device, queue, name, buf.width, buf.height, &buf.pixels);
-        self.textures.insert(name.to_string(), entry);
+        self.dynamic_textures.insert(name.to_string(), entry);
         // Rebuild any previously created bind groups referencing this key (e.g. if a batch had
         // bound `fallback_white_view` before the first dynamic atlas chunk arrived).
         let stale_keys: Vec<((String, Option<String>), usize)> = self
@@ -395,13 +399,12 @@ impl VoxelPass {
             .collect();
         for ((albedo_key, overlay_key), idx) in stale_keys {
             let albedo_view = self
-                .textures
-                .get(&albedo_key)
+                .get_texture(&albedo_key)
                 .map(|e| &e.view)
                 .unwrap_or(&self.fallback_white_view);
             let overlay_view = overlay_key
                 .as_deref()
-                .and_then(|k| self.textures.get(k))
+                .and_then(|k| self.get_texture(k))
                 .map(|e| &e.view)
                 .unwrap_or(&self.transparent_dummy_view);
             self.bind_groups[idx] = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -493,8 +496,7 @@ impl VoxelPass {
             let albedo_key = batch.albedo_chunk_id.unwrap_or_default();
             let overlay_key = batch.overlay_chunk_id;
             let atlas_height = self
-                .textures
-                .get(&albedo_key)
+                .get_texture(&albedo_key)
                 .map(|e| e.height as f32)
                 .unwrap_or(512.0)
                 .max(1.0);
@@ -699,12 +701,11 @@ impl VoxelPass {
             return idx;
         }
         let albedo_view = self
-            .textures
-            .get(albedo_key)
+            .get_texture(albedo_key)
             .map(|e| &e.view)
             .unwrap_or(&self.fallback_white_view);
         let overlay_view = overlay_key
-            .and_then(|k| self.textures.get(k))
+            .and_then(|k| self.get_texture(k))
             .map(|e| &e.view)
             .unwrap_or(&self.transparent_dummy_view);
 

@@ -1640,7 +1640,9 @@ name = "mtk-gui"
 version = "2.0.0"
 dependencies = [
  "clap",
+ "mtk-gui-core",
  "mtk-gui-selector",
+ "serde_json",
 ]
 
 [[package]]
@@ -1648,6 +1650,7 @@ name = "mtk-gui-core"
 version = "2.0.0"
 dependencies = [
  "bytemuck",
+ "crossbeam-channel",
  "egui",
  "egui-wgpu",
  "glam",

@@ -2,35 +2,35 @@
 // Copyright (C) 2024-2026 Mozi Arasaka (mozi1924)
 // Additional terms under GNU AGPLv3 Section 7 apply; see ADDITIONAL_TERMS.md.
 
-//! `mtk-gui selector` standalone native 3D Minecraft save region selector.
+//! `mtk-gui selector` 3D Minecraft save region selector hosted as a [`GuiToolWindow`].
 
 use std::collections::HashSet;
-use std::io::Read;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use clap::Args;
+use crossbeam_channel::{bounded, Receiver};
 use glam::{Vec2, Vec3};
 use mtk_gui_core::{
-    apply_theme, apply_window_icon, can_begin_lmb_viewport_action, install_cjk_fallback_font,
-    install_macos_dock_icon, is_point_in_viewport, normalize_wheel_steps, NavDragMode,
-    ViewportRectPx,
+    apply_theme, can_begin_lmb_viewport_action, install_cjk_fallback_font, is_point_in_viewport,
+    normalize_wheel_steps, AssetFileKey, GuiToolWindow, NavDragMode, SharedAssetHub, Translations,
+    ViewportRectPx, WindowOutbox, WindowViewport,
 };
 use mtk_save::{load_yefira_selection, normalize_dimension, resolve_world_directory, SaveLoader};
-use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
 use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
-use winit::window::{Window, WindowAttributes, WindowId};
+use winit::window::Window;
 
 use crate::camera::{OrbitAnchor, SelectorCamera, WHEEL_ZOOM_FACTOR};
 use crate::chunk_stream::{
-    ChunkStreamer, PreviewRemeshFlags, SelectorAssets, StreamViewParams, StreamedTilePayload,
-    StreamerAssets, DETAIL_RADIUS_CHUNKS, TILE_BLOCKS,
+    ChunkStreamer, PreviewRemeshFlags, SharedSelectorAssets, StreamViewParams, StreamedTilePayload,
+    DETAIL_RADIUS_CHUNKS, TILE_BLOCKS,
 };
-use crate::protocol::{HostMessage, IpcBridge, SelectionBox, SelectorMessage, SessionConfig};
+use crate::protocol::{
+    HostMessage, SelectionBox, SelectorMessage, SelectorRecoverySnapshot, SessionConfig,
+};
 use crate::render::SelectorRenderer;
 use crate::state::gizmo::{
     begin_anchor_drag, begin_drag, pick_anchor_handle_with_dist, pick_gizmo_handle_with_dist,
@@ -39,12 +39,9 @@ use crate::state::gizmo::{
 use crate::state::{BoxCreateDrag, SelectorState, ViewMode};
 use crate::ui::{self, UiAction};
 
-/// Command-line arguments for the `mtk-gui selector` subcommand.
+/// Command-line arguments for the standalone `mtk-gui selector` subcommand.
 #[derive(Args, Debug)]
 pub struct SelectorCliArgs {
-    /// Read SessionConfig JSON payload from stdin.
-    #[arg(long)]
-    pub session_stdin: bool,
     /// Read SessionConfig JSON payload from a file path.
     #[arg(long)]
     pub session_file: Option<PathBuf>,
@@ -60,9 +57,6 @@ pub struct SelectorCliArgs {
     /// Standalone mode: initial dimension (`overworld`, `the_nether`, `the_end`).
     #[arg(long)]
     pub dimension: Option<String>,
-    /// Optional host OS local IPC endpoint URL (`ipc://...`).
-    #[arg(long)]
-    pub ipc: Option<String>,
     /// Optional external JSON translation file (`{ "key": "translated text" }`).
     #[arg(long)]
     pub translation_file: Option<PathBuf>,
@@ -71,15 +65,9 @@ pub struct SelectorCliArgs {
     pub animated_textures: bool,
 }
 
-fn load_session_config(args: SelectorCliArgs) -> Result<SessionConfig, String> {
-    let mut cfg = if args.session_stdin {
-        let mut raw = String::new();
-        std::io::stdin()
-            .read_to_string(&mut raw)
-            .map_err(|e| format!("Failed reading session JSON from stdin: {e}"))?;
-        serde_json::from_str::<SessionConfig>(&raw)
-            .map_err(|e| format!("Invalid session JSON on stdin: {e}"))?
-    } else if let Some(path) = args.session_file {
+/// Parses standalone CLI flags into a normalized `SessionConfig` JSON payload.
+pub fn load_selector_cli_config(args: SelectorCliArgs) -> Result<serde_json::Value, String> {
+    let mut cfg = if let Some(path) = args.session_file {
         let raw = std::fs::read_to_string(&path)
             .map_err(|e| format!("Failed reading session file {}: {e}", path.display()))?;
         serde_json::from_str::<SessionConfig>(&raw)
@@ -100,9 +88,6 @@ fn load_session_config(args: SelectorCliArgs) -> Result<SessionConfig, String> {
     if let Some(dim) = args.dimension {
         cfg.dimension = Some(dim);
     }
-    if let Some(ipc) = args.ipc {
-        cfg.ipc_url = Some(ipc);
-    }
     if let Some(tr_file) = args.translation_file {
         cfg.translation_file = Some(tr_file);
     }
@@ -112,7 +97,18 @@ fn load_session_config(args: SelectorCliArgs) -> Result<SessionConfig, String> {
     cfg.meshing_options = cfg.meshing_options.normalized();
 
     if cfg.world_dir.as_os_str().is_empty() {
-        return Err("Missing world directory (--world or --session-stdin / --session-file)".into());
+        return Err("Missing world directory (--world or --session-file)".into());
+    }
+    if let Some(resolved) = resolve_world_directory(&cfg.world_dir) {
+        cfg.world_dir = resolved;
+    }
+    serde_json::to_value(cfg).map_err(|e| format!("Failed serializing session config: {e}"))
+}
+
+fn normalize_session_config(mut cfg: SessionConfig) -> Result<SessionConfig, String> {
+    cfg.meshing_options = cfg.meshing_options.normalized();
+    if cfg.world_dir.as_os_str().is_empty() {
+        return Err("Missing world_dir in selector SessionConfig".into());
     }
     if let Some(resolved) = resolve_world_directory(&cfg.world_dir) {
         cfg.world_dir = resolved;
@@ -120,12 +116,26 @@ fn load_session_config(args: SelectorCliArgs) -> Result<SessionConfig, String> {
     Ok(cfg)
 }
 
-struct SelectorApp {
+/// Instantiates a new [`SelectorWindow`] backed by the process-wide `asset_hub`.
+pub fn create_selector_window(
+    config: serde_json::Value,
+    asset_hub: Arc<SharedAssetHub>,
+) -> Result<Box<dyn GuiToolWindow>, String> {
+    let parsed: SessionConfig = serde_json::from_value(config)
+        .map_err(|e| format!("Invalid selector SessionConfig JSON: {e}"))?;
+    let cfg = normalize_session_config(parsed)?;
+    Ok(Box::new(SelectorWindow::new(cfg, asset_hub)?))
+}
+
+struct SelectorWindow {
     state: SelectorState,
     camera: SelectorCamera,
-    assets: Option<SelectorAssets>,
+    asset_hub: Arc<SharedAssetHub>,
+    assets: Arc<SharedSelectorAssets>,
+    pending_asset_reload: Option<Receiver<Arc<SharedSelectorAssets>>>,
+    last_launch_dim: Option<String>,
+    last_launch_sel: Option<[i32; 6]>,
     streamer: ChunkStreamer,
-    ipc: Option<IpcBridge>,
     window: Option<Arc<Window>>,
     renderer: Option<SelectorRenderer>,
     egui_ctx: egui::Context,
@@ -148,67 +158,84 @@ struct SelectorApp {
     start_time: Instant,
     last_frame_time: Instant,
     last_draft_emit: Instant,
+    last_recovery_emit: Instant,
+    last_emitted_recovery: Option<SelectorRecoverySnapshot>,
     last_preview_flags: PreviewRemeshFlags,
+    /// Set when `attach_gpu` finishes so we can play the initial landing transition once (skipped on recovery).
+    play_intro_settle: bool,
 }
 
-impl SelectorApp {
-    fn new(config: SessionConfig) -> Result<Self, String> {
+impl SelectorWindow {
+    fn new(config: SessionConfig, asset_hub: Arc<SharedAssetHub>) -> Result<Self, String> {
         let level_data = SaveLoader::read_level_data(&config.world_dir)
             .map_err(|e| format!("Failed reading level.dat: {e}"))?;
         let dimensions = SaveLoader::discover_dimensions(&config.world_dir);
         let players = SaveLoader::read_player_locations(&config.world_dir);
         let yefira_sel = load_yefira_selection(&config.world_dir);
+        let recovery = config.recovery_snapshot.clone();
+        let last_launch_dim = config.dimension.clone();
+        let last_launch_sel = config.initial_selection;
 
-        let (initial_dim, initial_selection, mut camera) =
-            if let Some([x0, y0, z0, x1, y1, z1]) = config.initial_selection {
-                let dim = normalize_dimension(config.dimension.as_deref());
-                let sel = SelectionBox::from_corners(dim.clone(), [x0, y0, z0], [x1, y1, z1]);
-                let mut cam = SelectorCamera::new(sel.center(), 48.0);
-                cam.frame_box(&sel);
-                (dim, Some(sel), cam)
-            } else if let Some(ref yef) = yefira_sel {
-                let dim = yef.dimension.clone();
-                let sel = SelectionBox::from_corners(dim.clone(), yef.min_coord, yef.max_coord);
-                let mut cam = SelectorCamera::new(sel.center(), 48.0);
-                cam.frame_box(&sel);
-                (dim, Some(sel), cam)
-            } else if let Some(player) = players.first() {
-                let dim = config
-                    .dimension
-                    .as_deref()
-                    .map(|d| normalize_dimension(Some(d)))
-                    .unwrap_or_else(|| player.dimension.clone());
-                let px = player.position[0].floor() as i32;
-                let py = (player.position[1].floor() as i32).clamp(-64, 300);
-                let pz = player.position[2].floor() as i32;
-                let sel = SelectionBox::from_corners(
-                    dim.clone(),
-                    [px - 24, (py - 8).max(-64), pz - 24],
-                    [px + 24, (py + 40).min(320), pz + 24],
-                );
-                let mut cam = SelectorCamera::new(sel.center(), 42.0);
-                cam.focus_player(player.position, player.rotation);
-                (dim, Some(sel), cam)
-            } else {
-                let dim = normalize_dimension(config.dimension.as_deref());
-                let sp = level_data.spawn;
-                let sel = SelectionBox::from_corners(
-                    dim.clone(),
-                    [sp.x - 24, (sp.y - 8).max(-64), sp.z - 24],
-                    [sp.x + 24, (sp.y + 40).min(320), sp.z + 24],
-                );
-                let mut cam = SelectorCamera::new(sel.center(), 48.0);
-                cam.frame_box(&sel);
-                (dim, Some(sel), cam)
-            };
+        let (initial_dim, initial_selection, mut camera) = if let Some(ref snap) = recovery {
+            let dim = normalize_dimension(Some(snap.dimension.as_str()));
+            let sel = snap.selection.clone().map(|mut s| {
+                s.normalize();
+                s
+            });
+            let mut cam =
+                SelectorCamera::new(Vec3::from_array(snap.camera_target), snap.camera_distance);
+            cam.restore_pose(
+                Vec3::from_array(snap.camera_target),
+                snap.camera_distance,
+                snap.camera_yaw,
+                snap.camera_pitch,
+                snap.top_down_ortho,
+            );
+            (dim, sel, cam)
+        } else if let Some([x0, y0, z0, x1, y1, z1]) = config.initial_selection {
+            let dim = normalize_dimension(config.dimension.as_deref());
+            let sel = SelectionBox::from_corners(dim.clone(), [x0, y0, z0], [x1, y1, z1]);
+            let mut cam = SelectorCamera::new(sel.center(), 48.0);
+            cam.frame_box(&sel);
+            (dim, Some(sel), cam)
+        } else if let Some(ref yef) = yefira_sel {
+            let dim = yef.dimension.clone();
+            let sel = SelectionBox::from_corners(dim.clone(), yef.min_coord, yef.max_coord);
+            let mut cam = SelectorCamera::new(sel.center(), 48.0);
+            cam.frame_box(&sel);
+            (dim, Some(sel), cam)
+        } else if let Some(player) = players.first() {
+            let dim = config
+                .dimension
+                .as_deref()
+                .map(|d| normalize_dimension(Some(d)))
+                .unwrap_or_else(|| player.dimension.clone());
+            let px = player.position[0].floor() as i32;
+            let py = (player.position[1].floor() as i32).clamp(-64, 300);
+            let pz = player.position[2].floor() as i32;
+            let sel = SelectionBox::from_corners(
+                dim.clone(),
+                [px - 24, (py - 8).max(-64), pz - 24],
+                [px + 24, (py + 40).min(320), pz + 24],
+            );
+            let mut cam = SelectorCamera::new(sel.center(), 42.0);
+            cam.focus_player(player.position, player.rotation);
+            (dim, Some(sel), cam)
+        } else {
+            let dim = normalize_dimension(config.dimension.as_deref());
+            let sp = level_data.spawn;
+            let sel = SelectionBox::from_corners(
+                dim.clone(),
+                [sp.x - 24, (sp.y - 8).max(-64), sp.z - 24],
+                [sp.x + 24, (sp.y + 40).min(320), sp.z + 24],
+            );
+            let mut cam = SelectorCamera::new(sel.center(), 48.0);
+            cam.frame_box(&sel);
+            (dim, Some(sel), cam)
+        };
 
-        let ipc = config
-            .ipc_url
-            .as_deref()
-            .and_then(|url| IpcBridge::connect(url).ok());
-
-        let mut assets = SelectorAssets::load_from_cache(config.cache_path.as_deref());
-        let state = SelectorState::new(
+        let assets = SharedSelectorAssets::load_or_reuse(config.cache_path.as_deref(), &asset_hub);
+        let mut state = SelectorState::new(
             config,
             level_data,
             dimensions,
@@ -216,34 +243,41 @@ impl SelectorApp {
             initial_dim,
             initial_selection,
         );
+        if let Some(ref snap) = recovery {
+            state.bound_target_id = snap
+                .bound_target_id
+                .clone()
+                .filter(|id| state.targets.iter().any(|t| t.id == *id));
+            state.meshing_options = snap.meshing_options.clone().normalized();
+            state.anchor = snap.anchor.clone().normalized();
+            state.y_clip_enabled = snap.y_clip_enabled;
+            state.y_clip_max = snap.y_clip_max;
+            state.view_mode = camera.mode;
+            state.sync_emitted_draft_baseline();
+        } else {
+            camera.set_mode(state.view_mode);
+        }
+
         let initial_preview_flags = PreviewRemeshFlags::from_options(&state.meshing_options);
         let streamer = ChunkStreamer::spawn(
             state.config.world_dir.clone(),
-            StreamerAssets {
-                model_db: assets.model_db.clone(),
-                atlas_map: assets.atlas_map.clone(),
-                biome_resolver: assets.biome_resolver.clone(),
-                colormaps: assets.colormaps.clone(),
-                ctm_solver: assets.ctm_solver.clone(),
-                painting_variants: assets.painting_variants.clone(),
-                banner_baker: assets.banner_baker.take(),
-                skin_cache_dir: state.config.skin_cache_dir.clone(),
-                target_data_version: assets.target_data_version,
-                preview_flags: initial_preview_flags,
-            },
+            assets.to_streamer_assets(state.config.skin_cache_dir.clone(), initial_preview_flags),
         );
-        camera.set_mode(state.view_mode);
 
         let egui_ctx = egui::Context::default();
         install_cjk_fallback_font(&egui_ctx);
         apply_theme(&egui_ctx, &state.config.theme, state.config.ui_scale);
 
+        let now = Instant::now();
         Ok(Self {
             state,
             camera,
-            assets: Some(assets),
+            asset_hub,
+            assets,
+            pending_asset_reload: None,
+            last_launch_dim,
+            last_launch_sel,
             streamer,
-            ipc,
             window: None,
             renderer: None,
             egui_ctx,
@@ -258,11 +292,58 @@ impl SelectorApp {
             pending_ortho_orbit_pivot: None,
             zoom_drag_ndc: (0.0, 0.0),
             last_scroll_depth: None,
-            start_time: Instant::now(),
-            last_frame_time: Instant::now(),
-            last_draft_emit: Instant::now(),
+            start_time: now,
+            last_frame_time: now,
+            last_draft_emit: now,
+            last_recovery_emit: now,
+            last_emitted_recovery: None,
             last_preview_flags: initial_preview_flags,
+            play_intro_settle: recovery.is_none(),
         })
+    }
+
+    fn build_recovery_snapshot(&self) -> SelectorRecoverySnapshot {
+        SelectorRecoverySnapshot {
+            dimension: self.state.dimension.clone(),
+            selection: self.state.effective_selection().cloned(),
+            bound_target_id: self.state.bound_target_id.clone(),
+            meshing_options: self.state.meshing_options.clone().normalized(),
+            anchor: self.state.anchor.clone().normalized(),
+            camera_target: self.camera.target.to_array(),
+            camera_distance: self.camera.distance,
+            camera_yaw: self.camera.yaw,
+            camera_pitch: self.camera.pitch,
+            top_down_ortho: self.camera.mode == ViewMode::TopDownOrtho,
+            y_clip_enabled: self.state.y_clip_enabled,
+            y_clip_max: self.state.y_clip_max,
+        }
+    }
+
+    fn emit_selector_message(out: &mut WindowOutbox, msg: SelectorMessage) {
+        if let Ok(val) = serde_json::to_value(msg) {
+            out.send_json(val);
+        }
+    }
+
+    fn apply_reloaded_assets(&mut self, new_assets: Arc<SharedSelectorAssets>) {
+        self.assets = Arc::clone(&new_assets);
+        if let Some(ref mut renderer) = self.renderer {
+            let static_atlas = renderer
+                .viewport()
+                .gpu()
+                .get_or_upload_atlas(self.assets.asset_key.as_ref(), || {
+                    self.assets.take_or_decode_atlas_rgba()
+                });
+            renderer.replace_static_atlas(static_atlas);
+        }
+        let flags = PreviewRemeshFlags::from_options(&self.state.meshing_options);
+        self.last_preview_flags = flags;
+        self.streamer.reload_assets(
+            self.assets
+                .to_streamer_assets(self.state.config.skin_cache_dir.clone(), flags),
+        );
+        self.state.unknown_blocks.clear();
+        self.state.status_message = "Assets reloaded".to_string();
     }
 
     fn scale_factor(&self) -> f32 {
@@ -531,7 +612,7 @@ impl SelectorApp {
         }
     }
 
-    fn handle_ui_action(&mut self, action: UiAction) {
+    fn handle_ui_action(&mut self, action: UiAction, out: &mut WindowOutbox) {
         match action {
             UiAction::None => {}
             UiAction::Apply => {
@@ -540,16 +621,18 @@ impl SelectorApp {
                     sel.normalize();
                     let target_id = self.state.bound_target_id.clone();
                     let meshing_options = self.state.meshing_options.clone().normalized();
-                    if let Some(ref ipc) = self.ipc {
-                        self.state.host_busy = true;
-                        ipc.send(SelectorMessage::Apply {
+                    self.state.host_busy = true;
+                    Self::emit_selector_message(
+                        out,
+                        SelectorMessage::Apply {
                             target_id,
                             dimension: sel.dimension.clone(),
                             min: sel.min,
                             max: sel.max,
                             meshing_options,
-                        });
-                    } else if let Ok(line) = serde_json::to_string(sel) {
+                        },
+                    );
+                    if let Ok(line) = serde_json::to_string(sel) {
                         println!("{line}");
                     }
                 }
@@ -560,26 +643,24 @@ impl SelectorApp {
                     sel.normalize();
                     let target_id = self.state.bound_target_id.clone();
                     let meshing_options = self.state.meshing_options.clone().normalized();
-                    if let Some(ref ipc) = self.ipc {
-                        ipc.send(SelectorMessage::ApplyAndClose {
+                    Self::emit_selector_message(
+                        out,
+                        SelectorMessage::ApplyAndClose {
                             target_id,
                             dimension: sel.dimension.clone(),
                             min: sel.min,
                             max: sel.max,
                             meshing_options,
-                        });
-                        ipc.close();
-                    } else if let Ok(line) = serde_json::to_string(sel) {
+                        },
+                    );
+                    if let Ok(line) = serde_json::to_string(sel) {
                         println!("{line}");
                     }
                     self.state.should_close = true;
                 }
             }
             UiAction::Cancel => {
-                if let Some(ref ipc) = self.ipc {
-                    ipc.send(SelectorMessage::Cancel);
-                    ipc.close();
-                }
+                Self::emit_selector_message(out, SelectorMessage::Cancel);
                 self.state.should_close = true;
             }
             UiAction::ClearSelection => {
@@ -620,11 +701,12 @@ impl SelectorApp {
                     self.camera.animate_frame_box(&sel);
                 }
                 if self.state.bound_target_id != prev_id {
-                    if let Some(ref ipc) = self.ipc {
-                        ipc.send(SelectorMessage::TargetSelected {
+                    Self::emit_selector_message(
+                        out,
+                        SelectorMessage::TargetSelected {
                             target_id: self.state.bound_target_id.clone(),
-                        });
-                    }
+                        },
+                    );
                 }
             }
             UiAction::LoadTargetBounds => {
@@ -645,13 +727,14 @@ impl SelectorApp {
                     self.state.meshing_options.origin_mode = "manual".to_string();
                     self.state.meshing_options.origin_anchor = anchor_mc;
                     self.state.sync_emitted_draft_baseline();
-                    if let Some(ref ipc) = self.ipc {
-                        ipc.send(SelectorMessage::CommitAnchor {
+                    Self::emit_selector_message(
+                        out,
+                        SelectorMessage::CommitAnchor {
                             target_id,
                             anchor_mc,
                             compensate_in_place: compensate,
-                        });
-                    }
+                        },
+                    );
                 }
             }
             UiAction::CancelAnchorEdit => {
@@ -660,37 +743,24 @@ impl SelectorApp {
         }
     }
 
-    fn tick_frame(&mut self, event_loop: &ActiveEventLoop) {
+    fn render_and_step(&mut self, out: &mut WindowOutbox) -> Result<bool, String> {
         let now = Instant::now();
         let dt = (now - self.last_frame_time).as_secs_f32().clamp(0.001, 0.1);
         self.last_frame_time = now;
 
-        // 0. Advance Blender-style SmoothView / startup inertial camera transitions.
+        // 0. Poll any in-flight background asset hot-reload without stalling sibling windows.
+        let reloaded = self
+            .pending_asset_reload
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok());
+        if let Some(new_assets) = reloaded {
+            self.pending_asset_reload = None;
+            self.apply_reloaded_assets(new_assets);
+        }
+
+        // 1. Advance Blender-style SmoothView / startup inertial camera transitions.
         self.camera.update_transition(dt);
         self.state.view_mode = self.camera.mode;
-
-        // 1. Poll IPC messages from Blender host.
-        if let Some(ref ipc) = self.ipc {
-            for msg in ipc.poll_messages() {
-                match msg {
-                    HostMessage::SyncStatus { busy, message } => {
-                        self.state.host_busy = busy;
-                        self.state.status_message = message;
-                    }
-                    HostMessage::StateSync {
-                        revision,
-                        targets,
-                        active_target_id,
-                    } => {
-                        self.state
-                            .apply_host_state_sync(revision, targets, active_target_id);
-                    }
-                    HostMessage::Close => {
-                        self.state.should_close = true;
-                    }
-                }
-            }
-        }
 
         // 2. RMB + WASD/QE free-fly camera navigation.
         if self.nav_drag == NavDragMode::Fly {
@@ -825,7 +895,7 @@ impl SelectorApp {
         // 4. Build egui UI frame & render.
         let (Some(window), Some(egui_state)) = (self.window.as_ref(), self.egui_state.as_mut())
         else {
-            return;
+            return Ok(self.state.should_close);
         };
         let raw_input = egui_state.take_egui_input(window);
         let mut pending_action = UiAction::None;
@@ -859,53 +929,53 @@ impl SelectorApp {
             }
         }
 
-        self.handle_ui_action(pending_action);
+        self.handle_ui_action(pending_action, out);
 
         // Push local control-plane draft changes back to host in real time (throttled during
         // continuous drags, immediate on discrete option clicks / drag completion).
         if !self.state.should_close {
-            if let Some(ref ipc) = self.ipc {
-                let is_dragging = self.state.active_drag.is_some()
-                    || self.state.active_anchor_drag.is_some()
-                    || self.state.box_create.is_some();
-                let can_emit = !is_dragging || self.last_draft_emit.elapsed().as_millis() >= 33;
-                if can_emit {
-                    if let Some(draft_msg) = self.state.take_outgoing_draft_update() {
-                        ipc.send(draft_msg);
-                        self.last_draft_emit = Instant::now();
-                    }
+            let is_dragging = self.state.active_drag.is_some()
+                || self.state.active_anchor_drag.is_some()
+                || self.state.box_create.is_some();
+            let can_emit = !is_dragging || self.last_draft_emit.elapsed().as_millis() >= 33;
+            if can_emit {
+                if let Some(draft_msg) = self.state.take_outgoing_draft_update() {
+                    Self::emit_selector_message(out, draft_msg);
+                    self.last_draft_emit = Instant::now();
                 }
+            }
+
+            // Emit throttled recovery snapshot so a hard host crash preserves camera & edit state.
+            if self.last_recovery_emit.elapsed() >= Duration::from_millis(500) {
+                let snap = self.build_recovery_snapshot();
+                if self.last_emitted_recovery.as_ref() != Some(&snap) {
+                    if let Ok(val) = serde_json::to_value(&snap) {
+                        out.emit_recovery_snapshot(val);
+                    }
+                    self.last_emitted_recovery = Some(snap);
+                }
+                self.last_recovery_emit = Instant::now();
             }
         }
 
-        if self.state.should_close {
-            event_loop.exit();
-        }
+        Ok(self.state.should_close)
     }
 }
 
-impl ApplicationHandler for SelectorApp {
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_some() {
-            return;
-        }
-        let title =
-            self.state.config.window_title.clone().unwrap_or_else(|| {
-                format!("MTK 3D Selector — {}", self.state.level_data.level_name)
-            });
+impl GuiToolWindow for SelectorWindow {
+    fn window_title(&self) -> String {
+        self.state
+            .config
+            .window_title
+            .clone()
+            .unwrap_or_else(|| format!("MTK 3D Selector — {}", self.state.level_data.level_name))
+    }
 
-        install_macos_dock_icon();
-        let attrs = apply_window_icon(
-            WindowAttributes::default()
-                .with_title(title)
-                .with_inner_size(LogicalSize::new(1360.0, 860.0)),
-        );
-        let Ok(win) = event_loop.create_window(attrs) else {
-            event_loop.exit();
-            return;
-        };
-        let window = Arc::new(win);
+    fn initial_size(&self) -> (f64, f64) {
+        (1360.0, 860.0)
+    }
 
+    fn attach_gpu(&mut self, window: Arc<Window>, viewport: WindowViewport) -> Result<(), String> {
         let egui_state = egui_winit::State::new(
             self.egui_ctx.clone(),
             egui::ViewportId::ROOT,
@@ -914,35 +984,163 @@ impl ApplicationHandler for SelectorApp {
             None,
             None,
         );
+        let static_atlas = viewport
+            .gpu()
+            .get_or_upload_atlas(self.assets.asset_key.as_ref(), || {
+                self.assets.take_or_decode_atlas_rgba()
+            });
+        let renderer = SelectorRenderer::new(viewport, static_atlas)?;
+        self.renderer = Some(renderer);
+        self.window = Some(window);
+        self.egui_state = Some(egui_state);
+        self.last_frame_time = Instant::now();
+        if self.play_intro_settle {
+            self.camera.start_intro_settle();
+            self.play_intro_settle = false;
+        }
+        Ok(())
+    }
 
-        let atlas_textures = self
-            .assets
-            .as_ref()
-            .map(|a| &a.atlas_textures)
-            .cloned()
-            .unwrap_or_default();
-        match SelectorRenderer::new(window.clone(), &atlas_textures) {
-            Ok(renderer) => {
-                self.renderer = Some(renderer);
-                self.assets = None;
-                self.window = Some(window);
-                self.egui_state = Some(egui_state);
-                self.last_frame_time = Instant::now();
-                self.camera.start_intro_settle();
+    fn on_host_message(&mut self, payload: serde_json::Value, _out: &mut WindowOutbox) {
+        let Ok(msg) = serde_json::from_value::<HostMessage>(payload) else {
+            return;
+        };
+        match msg {
+            HostMessage::SyncStatus { busy, message } => {
+                self.state.host_busy = busy;
+                self.state.status_message = message;
             }
-            Err(err) => {
-                eprintln!("[mtk-gui] GPU initialization failed: {err}");
-                event_loop.exit();
+            HostMessage::StateSync {
+                revision,
+                targets,
+                active_target_id,
+            } => {
+                self.state
+                    .apply_host_state_sync(revision, targets, active_target_id);
+            }
+            HostMessage::Close => {
+                self.state.should_close = true;
             }
         }
     }
 
-    fn window_event(
+    fn on_update_config(
         &mut self,
-        event_loop: &ActiveEventLoop,
-        _window_id: WindowId,
-        event: WindowEvent,
-    ) {
+        raw_config: serde_json::Value,
+        out: &mut WindowOutbox,
+    ) -> Result<(), String> {
+        let parsed: SessionConfig = serde_json::from_value(raw_config)
+            .map_err(|e| format!("Invalid selector update config JSON: {e}"))?;
+        let cfg = normalize_session_config(parsed)?;
+
+        // 1. Live theme / UI scale / language / title updates (no window restart).
+        if cfg.theme != self.state.config.theme
+            || (cfg.ui_scale - self.state.config.ui_scale).abs() > 1e-4
+        {
+            self.state.config.theme = cfg.theme.clone();
+            self.state.config.ui_scale = cfg.ui_scale;
+            apply_theme(
+                &self.egui_ctx,
+                &self.state.config.theme,
+                self.state.config.ui_scale,
+            );
+        }
+        if cfg.translation_file != self.state.config.translation_file {
+            self.state.config.translation_file = cfg.translation_file.clone();
+            self.state.tr = self
+                .state
+                .config
+                .translation_file
+                .as_deref()
+                .map(Translations::load_file)
+                .unwrap_or_default();
+        }
+        if cfg.window_title != self.state.config.window_title {
+            self.state.config.window_title = cfg.window_title.clone();
+            out.set_window_title(self.window_title());
+        }
+
+        // 2. Reconcile targets & explicit target switch (preserves camera unless target changed).
+        let prev_target = self.state.bound_target_id.clone();
+        self.state.config.meshing_options = cfg.meshing_options.clone();
+        self.state
+            .apply_host_state_sync(0, cfg.targets, cfg.active_target_id.clone());
+        if cfg.active_target_id.is_some() && cfg.active_target_id != prev_target {
+            if let Some(ref sel) = self.state.selection {
+                self.camera.animate_frame_box(sel);
+            }
+        } else if cfg.active_target_id.is_none()
+            && self.state.active_drag.is_none()
+            && self.state.active_anchor_drag.is_none()
+            && self.state.box_create.is_none()
+            && (cfg.initial_selection != self.last_launch_sel
+                || cfg.dimension != self.last_launch_dim)
+        {
+            if let Some([x0, y0, z0, x1, y1, z1]) = cfg.initial_selection {
+                let dim = normalize_dimension(cfg.dimension.as_deref());
+                let sel = SelectionBox::from_corners(dim, [x0, y0, z0], [x1, y1, z1]);
+                self.camera.animate_frame_box(&sel);
+                self.state.set_selection(sel);
+            } else if let Some(ref dim) = cfg.dimension {
+                self.state.switch_dimension(normalize_dimension(Some(dim)));
+            }
+        }
+        self.last_launch_dim = cfg.dimension;
+        self.last_launch_sel = cfg.initial_selection;
+
+        // 3. Hot-reload assets in-place when `.mtkcache` path/size/mtime or skin cache changed.
+        let next_key = cfg.cache_path.as_deref().and_then(AssetFileKey::from_path);
+        let cache_changed =
+            next_key != self.assets.asset_key || cfg.cache_path != self.state.config.cache_path;
+        let skin_changed = cfg.skin_cache_dir != self.state.config.skin_cache_dir;
+        if cache_changed || skin_changed {
+            self.state.config.cache_path = cfg.cache_path.clone();
+            self.state.config.skin_cache_dir = cfg.skin_cache_dir.clone();
+            if cache_changed {
+                if let Some(ref k) = next_key {
+                    if let Some(hit) = self.asset_hub.get_cpu::<SharedSelectorAssets>(k) {
+                        self.pending_asset_reload = None;
+                        self.apply_reloaded_assets(hit);
+                        return Ok(());
+                    }
+                }
+                let (tx, rx) = bounded(1);
+                let hub = Arc::clone(&self.asset_hub);
+                let path = cfg.cache_path.clone();
+                self.pending_asset_reload = Some(rx);
+                self.state.status_message = "Reloading assets...".to_string();
+                let _ = thread::Builder::new()
+                    .name("mtk-gui-selector-asset-reload".to_string())
+                    .spawn(move || {
+                        let loaded = SharedSelectorAssets::load_or_reuse(path.as_deref(), &hub);
+                        let _ = tx.send(loaded);
+                    });
+            } else {
+                let flags = PreviewRemeshFlags::from_options(&self.state.meshing_options);
+                self.streamer.reload_assets(
+                    self.assets
+                        .to_streamer_assets(self.state.config.skin_cache_dir.clone(), flags),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn tick_and_render(&mut self, out: &mut WindowOutbox) -> Result<bool, String> {
+        self.render_and_step(out)
+    }
+
+    fn export_recovery_snapshot(&self) -> Option<serde_json::Value> {
+        serde_json::to_value(self.build_recovery_snapshot()).ok()
+    }
+
+    fn on_closing(&mut self, out: &mut WindowOutbox) {
+        if let Ok(val) = serde_json::to_value(self.build_recovery_snapshot()) {
+            out.emit_recovery_snapshot(val);
+        }
+    }
+
+    fn on_window_event(&mut self, event: &WindowEvent, out: &mut WindowOutbox) -> bool {
         let active_viewport_drag = self.nav_drag != NavDragMode::None
             || self.state.active_drag.is_some()
             || self.state.active_anchor_drag.is_some()
@@ -953,7 +1151,7 @@ impl ApplicationHandler for SelectorApp {
             if let (Some(window), Some(egui_state)) =
                 (self.window.as_ref(), self.egui_state.as_mut())
             {
-                let resp = egui_state.on_window_event(window, &event);
+                let resp = egui_state.on_window_event(window, event);
                 egui_consumed = resp.consumed;
             }
         }
@@ -961,11 +1159,8 @@ impl ApplicationHandler for SelectorApp {
 
         match event {
             WindowEvent::CloseRequested => {
-                if let Some(ref ipc) = self.ipc {
-                    ipc.send(SelectorMessage::Cancel);
-                    ipc.close();
-                }
-                event_loop.exit();
+                Self::emit_selector_message(out, SelectorMessage::Cancel);
+                return true;
             }
             WindowEvent::Resized(size) => {
                 if let Some(ref mut renderer) = self.renderer {
@@ -999,14 +1194,14 @@ impl ApplicationHandler for SelectorApp {
                 self.cursor_pos = (x, y);
 
                 let Some((px, py)) = prev else {
-                    return;
+                    return false;
                 };
                 let scale = self.scale_factor();
                 let logical_dx = (x - px) / scale;
                 let logical_dy = (y - py) / scale;
 
                 if logical_dx.abs() > 240.0 || logical_dy.abs() > 240.0 {
-                    return;
+                    return false;
                 }
 
                 match self.nav_drag {
@@ -1023,17 +1218,17 @@ impl ApplicationHandler for SelectorApp {
                             self.camera.orbit(logical_dx, logical_dy);
                         }
                         self.state.view_mode = self.camera.mode;
-                        return;
+                        return false;
                     }
                     NavDragMode::Fly => {
                         self.camera.orbit(logical_dx, logical_dy);
                         self.state.view_mode = self.camera.mode;
-                        return;
+                        return false;
                     }
                     NavDragMode::Pan => {
                         let logical_h = (self.viewport_px().height as f32) / scale;
                         self.camera.pan(logical_dx, logical_dy, logical_h);
-                        return;
+                        return false;
                     }
                     NavDragMode::Zoom => {
                         let factor = (logical_dy * 0.008).exp();
@@ -1048,7 +1243,7 @@ impl ApplicationHandler for SelectorApp {
                             self.zoom_drag_ndc.1,
                             aspect,
                         );
-                        return;
+                        return false;
                     }
                     NavDragMode::None => {}
                 }
@@ -1099,7 +1294,7 @@ impl ApplicationHandler for SelectorApp {
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                let pressed = state == ElementState::Pressed;
+                let pressed = *state == ElementState::Pressed;
                 match button {
                     MouseButton::Middle => {
                         if pressed && !ui_blocked {
@@ -1144,7 +1339,7 @@ impl ApplicationHandler for SelectorApp {
                         if pressed {
                             // Yefira parity: RMB cancels any active box-create or gizmo drag anywhere.
                             if self.state.cancel_active_gesture() {
-                                return;
+                                return false;
                             }
                             if !ui_blocked {
                                 self.camera.cancel_transition();
@@ -1164,7 +1359,7 @@ impl ApplicationHandler for SelectorApp {
                                 self.nav_drag,
                                 self.modifiers.shift_key(),
                             ) {
-                                return;
+                                return false;
                             }
                             if let Some(ray) = self.current_ray() {
                                 // 1. Gizmo handle picking (World Anchor or Selection Box).
@@ -1179,7 +1374,7 @@ impl ApplicationHandler for SelectorApp {
                                             self.state.anchor.snap_step,
                                         ) {
                                             self.state.active_anchor_drag = Some(drag);
-                                            return;
+                                            return false;
                                         }
                                     }
                                 }
@@ -1188,7 +1383,7 @@ impl ApplicationHandler for SelectorApp {
                                         if let Some(drag) = begin_drag(handle, ray, sel) {
                                             self.state.drag_preview = Some(sel.clone());
                                             self.state.active_drag = Some(drag);
-                                            return;
+                                            return false;
                                         }
                                     }
                                 }
@@ -1247,7 +1442,7 @@ impl ApplicationHandler for SelectorApp {
             }
             WindowEvent::MouseWheel { delta, .. } if !ui_blocked => {
                 if let Some(steps) =
-                    normalize_wheel_steps(delta, self.scale_factor(), self.modifiers.shift_key())
+                    normalize_wheel_steps(*delta, self.scale_factor(), self.modifiers.shift_key())
                 {
                     self.camera.cancel_transition();
                     let factor = WHEEL_ZOOM_FACTOR.powf(-steps);
@@ -1257,7 +1452,7 @@ impl ApplicationHandler for SelectorApp {
             WindowEvent::PinchGesture { delta, .. } if !ui_blocked => {
                 if delta.is_finite() && delta.abs() > 1e-5 {
                     self.camera.cancel_transition();
-                    let factor = (-(delta as f32)).exp().clamp(0.75, 1.33);
+                    let factor = (-(*delta as f32)).exp().clamp(0.75, 1.33);
                     self.zoom_at_cursor(factor);
                 }
             }
@@ -1271,8 +1466,8 @@ impl ApplicationHandler for SelectorApp {
                     },
                 ..
             } => {
-                if key_state == ElementState::Pressed {
-                    self.pressed_keys.insert(code);
+                if *key_state == ElementState::Pressed {
+                    self.pressed_keys.insert(*code);
                     if !repeat && !self.egui_ctx.wants_keyboard_input() {
                         let cmd_or_ctrl =
                             self.modifiers.control_key() || self.modifiers.super_key();
@@ -1309,30 +1504,11 @@ impl ApplicationHandler for SelectorApp {
                         }
                     }
                 } else {
-                    self.pressed_keys.remove(&code);
+                    self.pressed_keys.remove(code);
                 }
-            }
-            WindowEvent::RedrawRequested => {
-                self.tick_frame(event_loop);
             }
             _ => {}
         }
+        false
     }
-
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
-        if let Some(ref window) = self.window {
-            window.request_redraw();
-        }
-    }
-}
-
-/// Runs the 3D Minecraft save region selector desktop window.
-pub fn run_selector(args: SelectorCliArgs) -> Result<(), String> {
-    let config = load_session_config(args)?;
-    let mut app = SelectorApp::new(config)?;
-    let event_loop = EventLoop::new().map_err(|e| format!("Failed creating event loop: {e}"))?;
-    event_loop.set_control_flow(ControlFlow::Poll);
-    event_loop
-        .run_app(&mut app)
-        .map_err(|e| format!("Event loop terminated with error: {e}"))
 }
